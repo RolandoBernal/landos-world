@@ -60,6 +60,78 @@
     return write(STORAGE_KEY, timer);
   }
 
+  // Native mirror (Capacitor shell only): keep one local notification in
+  // step with the timer so expiry still reaches the user when the phone is
+  // locked or the app is backgrounded. In the PWA/browser there is no
+  // Capacitor bridge, so every call below is a no-op. Convenience reminder
+  // only — a notification failure must never break the timer.
+  //
+  // Plugin calls complete asynchronously and not necessarily in issue
+  // order, so every schedule/cancel runs through one serialized operation
+  // queue: an operation starts only after the previous one has fully
+  // settled. Scheduling also re-validates against the stored timer after
+  // its permission wait — a stop, dismiss, adjustment, or replacement
+  // that landed in between invalidates the pending request. Together:
+  // the latest timer state always wins.
+  const NOTIFICATION_ID = 7331;
+
+  let nativeOperationQueue = Promise.resolve();
+
+  function enqueueNativeOperation(operation) {
+    nativeOperationQueue = nativeOperationQueue.then(operation, operation);
+  }
+
+  function nativeNotifications() {
+    try {
+      if (!window.Capacitor?.isNativePlatform?.()) return null;
+      return window.Capacitor.Plugins?.LocalNotifications || null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async function cancelNativeNotification(plugin) {
+    try {
+      await plugin.cancel({ notifications: [{ id: NOTIFICATION_ID }] });
+    } catch (_error) { /* ignore */ }
+  }
+
+  function syncNativeNotification(timer) {
+    const plugin = nativeNotifications();
+    if (!plugin) return;
+    enqueueNativeOperation(async () => {
+      if (!timer || timer.status !== 'active') {
+        await cancelNativeNotification(plugin);
+        return;
+      }
+      try {
+        let permission = await plugin.checkPermissions();
+        if (permission.display !== 'granted') {
+          if (permission.display === 'denied') return;
+          permission = await plugin.requestPermissions();
+          if (permission.display !== 'granted') return;
+        }
+        // The waits above are a race window: if the stored timer is no
+        // longer this exact active timer, this request is superseded.
+        const current = getTimer();
+        if (!current || current.status !== 'active'
+          || current.startedAt !== timer.startedAt
+          || current.endsAt !== timer.endsAt) return;
+        const copy = timer.purpose === 'low-glucose-recheck'
+          ? { title: 'Recheck Glucose', body: 'The 15-minute reminder has finished.' }
+          : { title: 'Pre-Meal Timer', body: 'Ready to eat.' };
+        await plugin.schedule({
+          notifications: [{
+            id: NOTIFICATION_ID,
+            title: copy.title,
+            body: copy.body,
+            schedule: { at: new Date(timer.endsAt), allowWhileIdle: true },
+          }],
+        });
+      } catch (_error) { /* convenience reminder only */ }
+    });
+  }
+
   function normalize(now = Date.now()) {
     const timer = getTimer();
     if (!timer || timer.status !== 'active' || timer.endsAt > now) return timer;
@@ -91,19 +163,25 @@
         administeredInsulinUnits: sourceEntry.administeredInsulinUnits,
       } : null,
     };
-    return persist(timer) ? timer : null;
+    if (!persist(timer)) return null;
+    syncNativeNotification(timer);
+    return timer;
   }
 
   function stop() {
     const timer = getTimer();
     if (!timer) return null;
     const stopped = { ...timer, status: 'stopped', stoppedAt: new Date().toISOString() };
-    return persist(stopped) ? stopped : null;
+    if (!persist(stopped)) return null;
+    syncNativeNotification(stopped);
+    return stopped;
   }
 
   function dismiss() {
     try {
       localStorage.removeItem(STORAGE_KEY);
+      const plugin = nativeNotifications();
+      if (plugin) enqueueNativeOperation(() => cancelNativeNotification(plugin));
       return true;
     } catch (_error) {
       return false;
@@ -115,7 +193,9 @@
     if (!timer || timer.status !== 'active') return timer;
     const nextEndsAt = Math.max(Date.now() + 1000, timer.endsAt + Number(delta || 0) * 60 * 1000);
     const adjusted = { ...timer, endsAt: nextEndsAt };
-    return persist(adjusted) ? adjusted : timer;
+    if (!persist(adjusted)) return timer;
+    syncNativeNotification(adjusted);
+    return adjusted;
   }
 
   window.LeeLeePreMealTimer = Object.freeze({
