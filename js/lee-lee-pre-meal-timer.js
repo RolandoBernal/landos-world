@@ -66,11 +66,20 @@
   // Capacitor bridge, so every call below is a no-op. Convenience reminder
   // only — a notification failure must never break the timer.
   //
-  // Scheduling waits on the async permission flow, so it re-validates
-  // against the stored timer before it schedules: a stop, dismiss,
-  // adjustment, or replacement that landed during the wait invalidates the
-  // pending request, and the latest timer state always wins.
+  // Plugin calls complete asynchronously and not necessarily in issue
+  // order, so every schedule/cancel runs through one serialized operation
+  // queue: an operation starts only after the previous one has fully
+  // settled. Scheduling also re-validates against the stored timer after
+  // its permission wait — a stop, dismiss, adjustment, or replacement
+  // that landed in between invalidates the pending request. Together:
+  // the latest timer state always wins.
   const NOTIFICATION_ID = 7331;
+
+  let nativeOperationQueue = Promise.resolve();
+
+  function enqueueNativeOperation(operation) {
+    nativeOperationQueue = nativeOperationQueue.then(operation, operation);
+  }
 
   function nativeNotifications() {
     try {
@@ -81,21 +90,20 @@
     }
   }
 
-  function cancelNativeNotification(plugin) {
+  async function cancelNativeNotification(plugin) {
     try {
-      const pending = plugin.cancel({ notifications: [{ id: NOTIFICATION_ID }] });
-      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+      await plugin.cancel({ notifications: [{ id: NOTIFICATION_ID }] });
     } catch (_error) { /* ignore */ }
   }
 
   function syncNativeNotification(timer) {
     const plugin = nativeNotifications();
     if (!plugin) return;
-    if (!timer || timer.status !== 'active') {
-      cancelNativeNotification(plugin);
-      return;
-    }
-    (async () => {
+    enqueueNativeOperation(async () => {
+      if (!timer || timer.status !== 'active') {
+        await cancelNativeNotification(plugin);
+        return;
+      }
       try {
         let permission = await plugin.checkPermissions();
         if (permission.display !== 'granted') {
@@ -103,7 +111,7 @@
           permission = await plugin.requestPermissions();
           if (permission.display !== 'granted') return;
         }
-        // The wait above is a race window: if the stored timer is no
+        // The waits above are a race window: if the stored timer is no
         // longer this exact active timer, this request is superseded.
         const current = getTimer();
         if (!current || current.status !== 'active'
@@ -121,7 +129,7 @@
           }],
         });
       } catch (_error) { /* convenience reminder only */ }
-    })();
+    });
   }
 
   function normalize(now = Date.now()) {
@@ -173,7 +181,7 @@
     try {
       localStorage.removeItem(STORAGE_KEY);
       const plugin = nativeNotifications();
-      if (plugin) cancelNativeNotification(plugin);
+      if (plugin) enqueueNativeOperation(() => cancelNativeNotification(plugin));
       return true;
     } catch (_error) {
       return false;

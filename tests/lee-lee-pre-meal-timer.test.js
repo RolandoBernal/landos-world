@@ -200,38 +200,46 @@ function createGatedNativeTimerService() {
   return { service: context.window.LeeLeePreMealTimer, calls, gates };
 }
 
+async function releaseAllGates(gates) {
+  for (let i = 0; i < 10; i += 1) {
+    await flushNative();
+    if (!gates.length) return;
+    while (gates.length) gates.shift()({ display: 'granted' });
+  }
+}
+
 test('native race: stopping during the permission check prevents scheduling', async () => {
   const { service, calls, gates } = createGatedNativeTimerService();
   service.start({ durationMinutes: 15, sourceEntryId: 'race-1' });
+  await flushNative();
   assert.equal(gates.length, 1);
   service.stop();
   await flushNative();
-  assert.equal(calls.cancel.length, 1);
-  gates[0]({ display: 'granted' });
-  await flushNative();
+  // Serialized: the cancel waits behind the in-flight start operation.
+  assert.equal(calls.cancel.length, 0);
+  await releaseAllGates(gates);
   assert.equal(calls.schedule.length, 0);
+  assert.equal(calls.cancel.length, 1);
 });
 
 test('native race: dismissing during the permission check prevents scheduling', async () => {
   const { service, calls, gates } = createGatedNativeTimerService();
   service.start({ durationMinutes: 15, sourceEntryId: 'race-2' });
+  await flushNative();
   assert.equal(gates.length, 1);
   service.dismiss();
   await flushNative();
-  assert.equal(calls.cancel.length, 1);
-  gates[0]({ display: 'granted' });
-  await flushNative();
+  assert.equal(calls.cancel.length, 0);
+  await releaseAllGates(gates);
   assert.equal(calls.schedule.length, 0);
+  assert.equal(calls.cancel.length, 1);
 });
 
 test('native race: rapid adjustments leave only the latest schedule', async () => {
   const { service, calls, gates } = createGatedNativeTimerService();
   service.start({ durationMinutes: 15, sourceEntryId: 'race-3' });
   const adjusted = service.adjustMinutes(5);
-  assert.equal(gates.length, 2);
-  gates[0]({ display: 'granted' });
-  gates[1]({ display: 'granted' });
-  await flushNative();
+  await releaseAllGates(gates);
   assert.equal(calls.schedule.length, 1);
   assert.equal(calls.schedule[0].notifications[0].schedule.at.getTime(), adjusted.endsAt);
 });
@@ -240,12 +248,124 @@ test('native race: replacing the timer while scheduling is pending schedules onl
   const { service, calls, gates } = createGatedNativeTimerService();
   service.start({ durationMinutes: 15, sourceEntryId: 'race-4a' });
   const replacement = service.start({ durationMinutes: 30, sourceEntryId: 'race-4b' });
-  assert.equal(gates.length, 2);
-  gates[0]({ display: 'granted' });
-  gates[1]({ display: 'granted' });
-  await flushNative();
+  await releaseAllGates(gates);
   assert.equal(calls.schedule.length, 1);
   assert.equal(calls.schedule[0].notifications[0].schedule.at.getTime(), replacement.endsAt);
+});
+
+// --- Native mirror: serialization (deferred schedule completion) ---
+// The stub models the native side: a scheduled notification only becomes
+// pending when its schedule call completes, and cancel removes pending
+// entries at the moment it runs. On the pre-fix code a cancel issued
+// while a schedule was in flight ran first and removed nothing, so the
+// notification landed anyway once the schedule completed.
+
+function createDeferredScheduleTimerService() {
+  const values = new Map();
+  const events = [];
+  const pending = new Map();
+  const scheduleGates = [];
+  const plugin = {
+    checkPermissions: async () => ({ display: 'granted' }),
+    requestPermissions: async () => ({ display: 'granted' }),
+    schedule: (arg) => {
+      const [notification] = arg.notifications;
+      events.push('schedule-invoked');
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      scheduleGates.push(() => {
+        pending.set(notification.id, notification);
+        events.push('schedule-completed');
+        release();
+      });
+      return gate;
+    },
+    cancel: async (arg) => {
+      events.push('cancel-invoked');
+      for (const notification of arg.notifications) pending.delete(notification.id);
+    },
+  };
+  const context = {
+    localStorage: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    },
+    window: {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: { LocalNotifications: plugin },
+      },
+    },
+    Date,
+    Number,
+    JSON,
+    Math,
+  };
+  vm.runInNewContext(fs.readFileSync('js/lee-lee-pre-meal-timer.js', 'utf8'), context);
+  return { service: context.window.LeeLeePreMealTimer, events, pending, scheduleGates };
+}
+
+test('native serialization: stopping while a schedule is in flight still cancels it', async () => {
+  const { service, events, pending, scheduleGates } = createDeferredScheduleTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'ser-1' });
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked']);
+  service.stop();
+  await flushNative();
+  // The cancel is serialized behind the in-flight schedule, not run past it.
+  assert.deepEqual(events, ['schedule-invoked']);
+  scheduleGates[0]();
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked', 'schedule-completed', 'cancel-invoked']);
+  assert.equal(pending.size, 0);
+});
+
+test('native serialization: dismissing while a schedule is in flight still cancels it', async () => {
+  const { service, events, pending, scheduleGates } = createDeferredScheduleTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'ser-2' });
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked']);
+  service.dismiss();
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked']);
+  scheduleGates[0]();
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked', 'schedule-completed', 'cancel-invoked']);
+  assert.equal(pending.size, 0);
+});
+
+test('native serialization: adjusting while a schedule is in flight ends with the adjusted time pending', async () => {
+  const { service, events, pending, scheduleGates } = createDeferredScheduleTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'ser-3' });
+  await flushNative();
+  const adjusted = service.adjustMinutes(5);
+  await flushNative();
+  // The adjustment's schedule waits for the in-flight one to settle.
+  assert.deepEqual(events, ['schedule-invoked']);
+  scheduleGates[0]();
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked', 'schedule-completed', 'schedule-invoked']);
+  scheduleGates[1]();
+  await flushNative();
+  assert.equal(pending.size, 1);
+  assert.equal([...pending.values()][0].schedule.at.getTime(), adjusted.endsAt);
+});
+
+test('native serialization: replacing the timer while a schedule is in flight ends with the replacement pending', async () => {
+  const { service, events, pending, scheduleGates } = createDeferredScheduleTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'ser-4a' });
+  await flushNative();
+  const replacement = service.start({ durationMinutes: 30, sourceEntryId: 'ser-4b' });
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked']);
+  scheduleGates[0]();
+  await flushNative();
+  assert.deepEqual(events, ['schedule-invoked', 'schedule-completed', 'schedule-invoked']);
+  scheduleGates[1]();
+  await flushNative();
+  assert.equal(pending.size, 1);
+  assert.equal([...pending.values()][0].schedule.at.getTime(), replacement.endsAt);
 });
 
 test('native: no plugin calls when the shell is not native', async () => {
