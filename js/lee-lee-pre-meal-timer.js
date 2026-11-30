@@ -65,6 +65,11 @@
   // locked or the app is backgrounded. In the PWA/browser there is no
   // Capacitor bridge, so every call below is a no-op. Convenience reminder
   // only — a notification failure must never break the timer.
+  //
+  // Scheduling waits on the async permission flow, so it re-validates
+  // against the stored timer before it schedules: a stop, dismiss,
+  // adjustment, or replacement that landed during the wait invalidates the
+  // pending request, and the latest timer state always wins.
   const NOTIFICATION_ID = 7331;
 
   function nativeNotifications() {
@@ -98,6 +103,12 @@
           permission = await plugin.requestPermissions();
           if (permission.display !== 'granted') return;
         }
+        // The wait above is a race window: if the stored timer is no
+        // longer this exact active timer, this request is superseded.
+        const current = getTimer();
+        if (!current || current.status !== 'active'
+          || current.startedAt !== timer.startedAt
+          || current.endsAt !== timer.endsAt) return;
         const copy = timer.purpose === 'low-glucose-recheck'
           ? { title: 'Recheck Glucose', body: 'The 15-minute reminder has finished.' }
           : { title: 'Pre-Meal Timer', body: 'Ready to eat.' };

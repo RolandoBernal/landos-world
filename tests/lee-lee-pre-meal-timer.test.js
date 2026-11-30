@@ -161,6 +161,93 @@ test('native: permission is requested when prompted, and denial skips scheduling
   assert.equal(deniedAfterPrompt.calls.schedule.length, 0);
 });
 
+// --- Native mirror: cancellation races (deferred permission promises) ---
+
+function createGatedNativeTimerService() {
+  const values = new Map();
+  const calls = { schedule: [], cancel: [], checkPermissions: 0, requestPermissions: 0 };
+  const gates = [];
+  const plugin = {
+    checkPermissions: () => {
+      calls.checkPermissions += 1;
+      let release;
+      const pending = new Promise((resolve) => { release = resolve; });
+      gates.push(release);
+      return pending;
+    },
+    requestPermissions: async () => { calls.requestPermissions += 1; return { display: 'granted' }; },
+    schedule: async (arg) => { calls.schedule.push(arg); },
+    cancel: async (arg) => { calls.cancel.push(arg); },
+  };
+  const context = {
+    localStorage: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    },
+    window: {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: { LocalNotifications: plugin },
+      },
+    },
+    Date,
+    Number,
+    JSON,
+    Math,
+  };
+  vm.runInNewContext(fs.readFileSync('js/lee-lee-pre-meal-timer.js', 'utf8'), context);
+  return { service: context.window.LeeLeePreMealTimer, calls, gates };
+}
+
+test('native race: stopping during the permission check prevents scheduling', async () => {
+  const { service, calls, gates } = createGatedNativeTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'race-1' });
+  assert.equal(gates.length, 1);
+  service.stop();
+  await flushNative();
+  assert.equal(calls.cancel.length, 1);
+  gates[0]({ display: 'granted' });
+  await flushNative();
+  assert.equal(calls.schedule.length, 0);
+});
+
+test('native race: dismissing during the permission check prevents scheduling', async () => {
+  const { service, calls, gates } = createGatedNativeTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'race-2' });
+  assert.equal(gates.length, 1);
+  service.dismiss();
+  await flushNative();
+  assert.equal(calls.cancel.length, 1);
+  gates[0]({ display: 'granted' });
+  await flushNative();
+  assert.equal(calls.schedule.length, 0);
+});
+
+test('native race: rapid adjustments leave only the latest schedule', async () => {
+  const { service, calls, gates } = createGatedNativeTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'race-3' });
+  const adjusted = service.adjustMinutes(5);
+  assert.equal(gates.length, 2);
+  gates[0]({ display: 'granted' });
+  gates[1]({ display: 'granted' });
+  await flushNative();
+  assert.equal(calls.schedule.length, 1);
+  assert.equal(calls.schedule[0].notifications[0].schedule.at.getTime(), adjusted.endsAt);
+});
+
+test('native race: replacing the timer while scheduling is pending schedules only the replacement', async () => {
+  const { service, calls, gates } = createGatedNativeTimerService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'race-4a' });
+  const replacement = service.start({ durationMinutes: 30, sourceEntryId: 'race-4b' });
+  assert.equal(gates.length, 2);
+  gates[0]({ display: 'granted' });
+  gates[1]({ display: 'granted' });
+  await flushNative();
+  assert.equal(calls.schedule.length, 1);
+  assert.equal(calls.schedule[0].notifications[0].schedule.at.getTime(), replacement.endsAt);
+});
+
 test('native: no plugin calls when the shell is not native', async () => {
   const { service, calls } = createNativeTimerService({ native: false });
   service.start({ durationMinutes: 15, sourceEntryId: 'entry-10' });
