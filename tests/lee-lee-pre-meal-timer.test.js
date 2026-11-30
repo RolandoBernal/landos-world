@@ -96,6 +96,7 @@ test('native: starting a pre-meal timer schedules one notification at endsAt', a
   assert.equal(notification.id, 7331);
   assert.equal(notification.title, 'Pre-Meal Timer');
   assert.equal(notification.body, 'Ready to eat.');
+  assert.equal(notification.sound, 'default');
   assert.equal(notification.schedule.at.getTime(), timer.endsAt);
   assert.equal(notification.schedule.allowWhileIdle, true);
   assert.equal(calls.cancel.length, 0);
@@ -110,6 +111,7 @@ test('native: low-glucose recheck timer uses the recheck copy and 15 minutes', a
   const [notification] = calls.schedule[0].notifications;
   assert.equal(notification.title, 'Recheck Glucose');
   assert.equal(notification.body, 'The 15-minute reminder has finished.');
+  assert.equal(notification.sound, 'default');
   assert.equal(notification.schedule.at.getTime(), startedAt + 15 * 60 * 1000);
 });
 

@@ -125,6 +125,10 @@
             id: NOTIFICATION_ID,
             title: copy.title,
             body: copy.body,
+            // Without a sound the plugin delivers silently on iOS (no
+            // sound, no screen wake); 'default' resolves to the system
+            // alert sound, like other apps' notifications.
+            sound: 'default',
             schedule: { at: new Date(timer.endsAt), allowWhileIdle: true },
           }],
         });
