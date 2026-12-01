@@ -63,11 +63,23 @@ would need separate approval.
 ## Xcode steps (Chief — the extension target is created by Xcode so the
 project file entries are machine-generated, not hand-written)
 
-In the native worktree, on this branch:
+Use a **dedicated clean checkout** for the spike — do not reset or
+reuse an existing worktree (a hard reset could discard local work):
 
-1. `git fetch origin && git reset --hard origin/spike/phase3-live-activities`
-2. `rm -rf dist-pages`, rebuild with the usual stamps (throwaway values
-   are fine for the spike), `npx cap sync ios`.
+1. From any existing clone of the repo:
+   `git fetch origin`, then
+   `git worktree add ../landos-world-spike origin/spike/phase3-live-activities`,
+   then `cd ../landos-world-spike`. This creates a fresh
+   `landos-world-spike` directory beside the clone, checked out at the
+   spike branch; no existing checkout or worktree is modified.
+2. In that checkout: rebuild with the usual stamps (throwaway values
+   are fine for the spike; `rm -rf dist-pages` first on rebuilds),
+   then `npx cap sync ios`.
+
+**iOS floor is 16.2** for this bridge (it uses the `ActivityContent`
+API generation); devices below 16.2 silently keep the Step 1
+notification only. The extension target's deployment target must be
+16.2+ — the Xcode wizard's default satisfies this.
 3. Open `ios/App/App.xcodeproj`. File → New → Target → **Widget
    Extension**: Product Name **LLTTimerWidget**, uncheck "Include
    Configuration App Intent", Finish; activate the scheme when asked.

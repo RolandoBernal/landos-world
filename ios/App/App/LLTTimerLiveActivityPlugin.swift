@@ -32,7 +32,7 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func start(_ call: CAPPluginCall) {
-        guard #available(iOS 16.1, *) else {
+        guard #available(iOS 16.2, *) else {
             call.resolve(["started": false, "reason": "unsupported"])
             return
         }
@@ -72,7 +72,7 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func update(_ call: CAPPluginCall) {
-        guard #available(iOS 16.1, *), let endsAt = call.getDouble("endsAt") else {
+        guard #available(iOS 16.2, *), let endsAt = call.getDouble("endsAt") else {
             call.resolve(["updated": false])
             return
         }
@@ -87,7 +87,7 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func end(_ call: CAPPluginCall) {
-        guard #available(iOS 16.1, *) else {
+        guard #available(iOS 16.2, *) else {
             call.resolve(["ended": 0])
             return
         }
@@ -100,7 +100,7 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    @available(iOS 16.1, *)
+    @available(iOS 16.2, *)
     private static func content(endsAt: Double) -> ActivityContent<LLTTimerActivityAttributes.ContentState> {
         ActivityContent(
             state: LLTTimerActivityAttributes.ContentState(endsAt: endsAt),

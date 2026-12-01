@@ -10,7 +10,7 @@ import Foundation
 ///
 /// Privacy: the activity carries only the timer's purpose, its approved
 /// display title, and timestamps — no record or health data of any kind.
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 struct LLTTimerActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         /// Epoch milliseconds when the timer ends. The only dynamic
