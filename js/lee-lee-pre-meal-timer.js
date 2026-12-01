@@ -141,6 +141,105 @@
     });
   }
 
+  // Live Activity mirror (Phase 3 Step 2, native shell only): mirror the
+  // same timer to an iOS Live Activity so the countdown is visible on the
+  // lock screen and in the Dynamic Island while it runs. Served by a
+  // minimal project-owned bridge (LLTTimerLiveActivityPlugin in the iOS
+  // app target) — no third-party plugin. Fully independent of the
+  // notification mirror above: its own serialized queue, and every call
+  // failure-swallowing, so neither integration can block or break the
+  // other, and a Live Activity problem can never break the timer.
+  //
+  // LLT stays the single source of truth: the bridge is told what the
+  // stored timer says; start is idempotent in the bridge (an activity for
+  // the same startedAt is kept or corrected, anything else is replaced);
+  // and reconcile runs on load and whenever the app returns to the
+  // foreground, so an activity orphaned by a suspension or a relaunch is
+  // ended or re-adopted to match the stored timer. A user dismissing the
+  // activity on the lock screen only removes the display — the timer and
+  // its notification are untouched, and update() then simply no-ops.
+  let liveActivityPluginCache;
+
+  function liveActivityPlugin() {
+    if (liveActivityPluginCache !== undefined) return liveActivityPluginCache;
+    try {
+      if (!window.Capacitor?.isNativePlatform?.()) return null;
+      if (typeof window.Capacitor.registerPlugin !== 'function') return null;
+      liveActivityPluginCache = window.Capacitor.registerPlugin('LLTTimerLiveActivity') || null;
+      return liveActivityPluginCache;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  let liveActivityQueue = Promise.resolve();
+
+  function enqueueLiveActivityOperation(operation) {
+    liveActivityQueue = liveActivityQueue.then(operation, operation);
+  }
+
+  function liveActivityTitle(timer) {
+    return timer.purpose === 'low-glucose-recheck' ? 'Recheck Glucose' : 'Pre-Meal Timer';
+  }
+
+  async function endLiveActivity(plugin) {
+    try { await plugin.end({}); } catch (_error) { /* ignore */ }
+  }
+
+  function syncLiveActivity(timer, action) {
+    const plugin = liveActivityPlugin();
+    if (!plugin) return;
+    enqueueLiveActivityOperation(async () => {
+      try {
+        if (action === 'end') {
+          await endLiveActivity(plugin);
+          return;
+        }
+        // Re-validate against the stored timer, as the notification
+        // mirror does: a stop, dismiss, adjustment, or replacement that
+        // landed while an earlier operation was in flight wins.
+        const current = getTimer();
+        if (!current || current.status !== 'active' || current.startedAt !== timer.startedAt) {
+          if (action === 'start') await endLiveActivity(plugin);
+          return;
+        }
+        if (action === 'start') {
+          await plugin.start({
+            purpose: current.purpose,
+            title: liveActivityTitle(current),
+            startedAt: current.startedAt,
+            endsAt: current.endsAt,
+          });
+        } else if (action === 'update') {
+          // No live activity (e.g. dismissed by the user on the lock
+          // screen) resolves as a no-op in the bridge — the dismissal is
+          // respected and the timer itself is unaffected.
+          await plugin.update({ endsAt: current.endsAt });
+        }
+      } catch (_error) { /* convenience display only */ }
+    });
+  }
+
+  function reconcileLiveActivity() {
+    const plugin = liveActivityPlugin();
+    if (!plugin) return;
+    enqueueLiveActivityOperation(async () => {
+      try {
+        const current = normalize();
+        if (current && current.status === 'active') {
+          await plugin.start({
+            purpose: current.purpose,
+            title: liveActivityTitle(current),
+            startedAt: current.startedAt,
+            endsAt: current.endsAt,
+          });
+        } else {
+          await endLiveActivity(plugin);
+        }
+      } catch (_error) { /* convenience display only */ }
+    });
+  }
+
   function normalize(now = Date.now()) {
     const timer = getTimer();
     if (!timer || timer.status !== 'active' || timer.endsAt > now) return timer;
@@ -174,6 +273,7 @@
     };
     if (!persist(timer)) return null;
     syncNativeNotification(timer);
+    syncLiveActivity(timer, 'start');
     return timer;
   }
 
@@ -183,6 +283,7 @@
     const stopped = { ...timer, status: 'stopped', stoppedAt: new Date().toISOString() };
     if (!persist(stopped)) return null;
     syncNativeNotification(stopped);
+    syncLiveActivity(stopped, 'end');
     return stopped;
   }
 
@@ -191,6 +292,8 @@
       localStorage.removeItem(STORAGE_KEY);
       const plugin = nativeNotifications();
       if (plugin) enqueueNativeOperation(() => cancelNativeNotification(plugin));
+      const laPlugin = liveActivityPlugin();
+      if (laPlugin) enqueueLiveActivityOperation(() => endLiveActivity(laPlugin));
       return true;
     } catch (_error) {
       return false;
@@ -204,6 +307,7 @@
     const adjusted = { ...timer, endsAt: nextEndsAt };
     if (!persist(adjusted)) return timer;
     syncNativeNotification(adjusted);
+    syncLiveActivity(adjusted, 'update');
     return adjusted;
   }
 
@@ -222,5 +326,20 @@
     stop,
     dismiss,
     adjustMinutes,
+    reconcileLiveActivity,
   });
+
+  // Reconcile the Live Activity with the stored timer whenever the app
+  // loads or returns to the foreground: an activity whose timer expired
+  // while iOS had the app suspended is ended here (staleDate marks it
+  // stale at endsAt but does not remove it), and a still-running timer
+  // re-adopts or restarts its activity after a relaunch.
+  reconcileLiveActivity();
+  try {
+    window.addEventListener?.('pageshow', reconcileLiveActivity);
+    const doc = window.document;
+    doc?.addEventListener?.('visibilitychange', () => {
+      if (!doc.hidden) reconcileLiveActivity();
+    });
+  } catch (_error) { /* ignore */ }
 })();

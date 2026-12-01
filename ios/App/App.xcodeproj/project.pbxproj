@@ -9,6 +9,9 @@
 /* Begin PBXBuildFile section */
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		3D7A11CE30C0AB1E00000002 /* llt-timer-alert.wav in Resources */ = {isa = PBXBuildFile; fileRef = 3D7A11CE30C0AB1E00000001 /* llt-timer-alert.wav */; };
+		3D7A11CE30C0AB1E00000012 /* LLTTimerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7A11CE30C0AB1E00000011 /* LLTTimerActivityAttributes.swift */; };
+		3D7A11CE30C0AB1E00000014 /* LLTTimerLiveActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7A11CE30C0AB1E00000013 /* LLTTimerLiveActivityPlugin.swift */; };
+		3D7A11CE30C0AB1E00000016 /* BridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7A11CE30C0AB1E00000015 /* BridgeViewController.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
@@ -22,6 +25,9 @@
 /* Begin PBXFileReference section */
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		3D7A11CE30C0AB1E00000001 /* llt-timer-alert.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "llt-timer-alert.wav"; sourceTree = "<group>"; };
+		3D7A11CE30C0AB1E00000011 /* LLTTimerActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLTTimerActivityAttributes.swift; sourceTree = "<group>"; };
+		3D7A11CE30C0AB1E00000013 /* LLTTimerLiveActivityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLTTimerLiveActivityPlugin.swift; sourceTree = "<group>"; };
+		3D7A11CE30C0AB1E00000015 /* BridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeViewController.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -75,6 +81,9 @@
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				3D7A11CE30C0AB1E00000001 /* llt-timer-alert.wav */,
+				3D7A11CE30C0AB1E00000011 /* LLTTimerActivityAttributes.swift */,
+				3D7A11CE30C0AB1E00000013 /* LLTTimerLiveActivityPlugin.swift */,
+				3D7A11CE30C0AB1E00000015 /* BridgeViewController.swift */,
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
 			path = App;
@@ -164,6 +173,9 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				3D7A11CE30C0AB1E00000012 /* LLTTimerActivityAttributes.swift in Sources */,
+				3D7A11CE30C0AB1E00000014 /* LLTTimerLiveActivityPlugin.swift in Sources */,
+				3D7A11CE30C0AB1E00000016 /* BridgeViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
