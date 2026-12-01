@@ -17,6 +17,9 @@ export const PAGES_RUNTIME_FILES = [
   'clock-favicon.svg',
   'apple-touch-icon-landos-world-v2.png',
   'apple-touch-icon.png',
+  // Alert sound for LLT timer notifications; the iOS local-notifications
+  // plugin plays it from the app bundle's public/ folder by filename.
+  'llt-timer-alert.wav',
   'icon-192.png',
   'icon-512.png',
   'css/app-themes.css',

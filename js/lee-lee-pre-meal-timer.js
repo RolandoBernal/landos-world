@@ -125,10 +125,13 @@
             id: NOTIFICATION_ID,
             title: copy.title,
             body: copy.body,
-            // Without a sound the plugin delivers silently on iOS (no
-            // sound, no screen wake); 'default' resolves to the system
-            // alert sound, like other apps' notifications.
-            sound: 'default',
+            // A real sound file, bundled in the app's web assets. A plain
+            // 'default' does NOT work on iOS: the plugin turns it into a
+            // named-sound lookup for a file that does not exist, and iOS
+            // then delivers silently. This file lands in the app bundle's
+            // public/ folder (see the Pages runtime allowlist), which the
+            // plugin searches by filename and plays as the alert sound.
+            sound: 'llt-timer-alert.wav',
             schedule: { at: new Date(timer.endsAt), allowWhileIdle: true },
           }],
         });
