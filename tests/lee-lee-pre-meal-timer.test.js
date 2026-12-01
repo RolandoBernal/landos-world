@@ -381,3 +381,168 @@ test('native: no plugin calls when the shell is not native', async () => {
   assert.equal(calls.schedule.length, 0);
   assert.equal(calls.cancel.length, 0);
 });
+
+// --- Live Activity mirror (Phase 3 Step 2, project-owned bridge) ---
+
+const TIMER_STORAGE_KEY = 'lando-world:lee-lees-tracker:pre-meal-timer:v1';
+
+function createLiveActivityService({ seedTimer = null, withBridge = true, startResult = { started: true } } = {}) {
+  const values = new Map();
+  if (seedTimer) values.set(TIMER_STORAGE_KEY, JSON.stringify(seedTimer));
+  const lnCalls = { schedule: [], cancel: [] };
+  const lnPlugin = {
+    checkPermissions: async () => ({ display: 'granted' }),
+    requestPermissions: async () => ({ display: 'granted' }),
+    schedule: async (arg) => { lnCalls.schedule.push(arg); },
+    cancel: async (arg) => { lnCalls.cancel.push(arg); },
+  };
+  const laCalls = { start: [], update: [], end: 0 };
+  const laPlugin = {
+    start: async (arg) => { laCalls.start.push(arg); return startResult; },
+    update: async (arg) => { laCalls.update.push(arg); return { updated: true }; },
+    end: async () => { laCalls.end += 1; return { ended: 1 }; },
+  };
+  const capacitor = {
+    isNativePlatform: () => true,
+    Plugins: { LocalNotifications: lnPlugin },
+  };
+  if (withBridge) {
+    capacitor.registerPlugin = (name) => {
+      assert.equal(name, 'LLTTimerLiveActivity');
+      return laPlugin;
+    };
+  }
+  const context = {
+    localStorage: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    },
+    window: { Capacitor: capacitor },
+    Date,
+    Number,
+    JSON,
+    Math,
+  };
+  vm.runInNewContext(fs.readFileSync('js/lee-lee-pre-meal-timer.js', 'utf8'), context);
+  return { service: context.window.LeeLeePreMealTimer, lnCalls, laCalls, laPlugin };
+}
+
+test('live activity: starting a timer starts the activity and still schedules the notification', async () => {
+  const { service, lnCalls, laCalls } = createLiveActivityService();
+  await flushNative();
+  const endsBefore = laCalls.end;
+  const timer = service.start({ durationMinutes: 15, sourceEntryId: 'la-1', sourceEntry: { type: 'Lunch', mealCarbs: 30 } });
+  await flushNative();
+  assert.equal(laCalls.start.length, 1);
+  assert.deepEqual({ ...laCalls.start[0] }, {
+    purpose: 'pre-meal',
+    title: 'Pre-Meal Timer',
+    startedAt: timer.startedAt,
+    endsAt: timer.endsAt,
+  });
+  // Step 1 regression guard: the notification mirror is untouched.
+  assert.equal(lnCalls.schedule.length, 1);
+  assert.equal(lnCalls.schedule[0].notifications[0].sound, 'llt-timer-alert.wav');
+  assert.equal(laCalls.end, endsBefore);
+});
+
+test('live activity: low-glucose recheck uses the recheck title and 15 minutes', async () => {
+  const { service, laCalls } = createLiveActivityService();
+  await flushNative();
+  const startedAt = Date.now();
+  service.start({ purpose: 'low-glucose-recheck', episodeId: 'ep-9', startedAt, durationMinutes: 45 });
+  await flushNative();
+  assert.equal(laCalls.start.length, 1);
+  assert.equal(laCalls.start[0].title, 'Recheck Glucose');
+  assert.equal(laCalls.start[0].purpose, 'low-glucose-recheck');
+  assert.equal(laCalls.start[0].endsAt, startedAt + 15 * 60 * 1000);
+});
+
+test('live activity: adjust updates endsAt; stop and dismiss end the activity', async () => {
+  const { service, laCalls } = createLiveActivityService();
+  await flushNative();
+  const timer = service.start({ durationMinutes: 15, sourceEntryId: 'la-2' });
+  await flushNative();
+  const adjusted = service.adjustMinutes(2);
+  await flushNative();
+  assert.deepEqual(laCalls.update.map((arg) => arg.endsAt), [adjusted.endsAt]);
+  assert.equal(adjusted.endsAt, timer.endsAt + 2 * 60 * 1000);
+  const endsBeforeStop = laCalls.end;
+  service.stop();
+  await flushNative();
+  assert.equal(laCalls.end, endsBeforeStop + 1);
+  service.start({ durationMinutes: 15, sourceEntryId: 'la-3' });
+  await flushNative();
+  const endsBeforeDismiss = laCalls.end;
+  service.dismiss();
+  await flushNative();
+  assert.equal(laCalls.end, endsBeforeDismiss + 1);
+});
+
+test('live activity: a stop issued while start is in flight ends only after the start settles', async () => {
+  const { service, laPlugin } = createLiveActivityService();
+  await flushNative();
+  const order = [];
+  let releaseStart;
+  laPlugin.start = async () => {
+    order.push('start-begin');
+    await new Promise((resolve) => { releaseStart = resolve; });
+    order.push('start-end');
+    return { started: true };
+  };
+  laPlugin.end = async () => { order.push('end'); return { ended: 1 }; };
+  service.start({ durationMinutes: 15, sourceEntryId: 'la-4' });
+  await flushNative();
+  assert.deepEqual(order, ['start-begin']);
+  // The stop lands while the bridge start is still in flight; its end
+  // operation must queue behind the start, not overtake it.
+  service.stop();
+  await flushNative();
+  assert.deepEqual(order, ['start-begin']);
+  releaseStart();
+  await flushNative();
+  assert.deepEqual(order, ['start-begin', 'start-end', 'end']);
+});
+
+test('live activity: reconcile on load adopts a running timer and ends an expired one', async () => {
+  const now = Date.now();
+  const running = {
+    version: 1, purpose: 'pre-meal', status: 'active',
+    startedAt: now - 60 * 1000, endsAt: now + 14 * 60 * 1000, durationMinutes: 15,
+    sourceEntryId: 'la-5', sourceEntry: null, episodeId: null, scheduleId: null,
+  };
+  const adopted = createLiveActivityService({ seedTimer: running });
+  await flushNative();
+  assert.equal(adopted.laCalls.start.length, 1);
+  assert.equal(adopted.laCalls.start[0].startedAt, running.startedAt);
+  assert.equal(adopted.laCalls.start[0].endsAt, running.endsAt);
+  assert.equal(adopted.laCalls.end, 0);
+
+  const expired = { ...running, startedAt: now - 16 * 60 * 1000, endsAt: now - 60 * 1000, sourceEntryId: 'la-6' };
+  const cleaned = createLiveActivityService({ seedTimer: expired });
+  await flushNative();
+  assert.equal(cleaned.laCalls.start.length, 0);
+  assert.equal(cleaned.laCalls.end, 1);
+  assert.equal(cleaned.service.getTimer().status, 'completed');
+});
+
+test('live activity: disabled activities and a missing bridge never affect the timer or notification', async () => {
+  const disabled = createLiveActivityService({ startResult: { started: false, reason: 'disabled' } });
+  await flushNative();
+  const timer = disabled.service.start({ durationMinutes: 15, sourceEntryId: 'la-7' });
+  await flushNative();
+  assert.equal(timer.status, 'active');
+  assert.equal(disabled.lnCalls.schedule.length, 1);
+  disabled.service.stop();
+  await flushNative();
+  assert.equal(disabled.service.getTimer().status, 'stopped');
+
+  const noBridge = createLiveActivityService({ withBridge: false });
+  await flushNative();
+  const timer2 = noBridge.service.start({ durationMinutes: 15, sourceEntryId: 'la-8' });
+  await flushNative();
+  assert.equal(timer2.status, 'active');
+  assert.equal(noBridge.lnCalls.schedule.length, 1);
+  assert.equal(noBridge.laCalls.start.length, 0);
+});
