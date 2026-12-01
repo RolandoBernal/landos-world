@@ -125,12 +125,14 @@
             id: NOTIFICATION_ID,
             title: copy.title,
             body: copy.body,
-            // A real sound file, bundled in the app's web assets. A plain
-            // 'default' does NOT work on iOS: the plugin turns it into a
-            // named-sound lookup for a file that does not exist, and iOS
-            // then delivers silently. This file lands in the app bundle's
-            // public/ folder (see the Pages runtime allowlist), which the
-            // plugin searches by filename and plays as the alert sound.
+            // A real sound file, bundled at the app bundle ROOT by the
+            // iOS project (ios/App/App/llt-timer-alert.wav, in the App
+            // target's Resources). Neither earlier attempt worked on a
+            // device: 'default' becomes a named lookup for a file that
+            // does not exist, and the plugin's public/-folder-qualified
+            // name did not play either (both delivered silently). With
+            // the file at the bundle root, the plugin's fallback named
+            // lookup resolves it — the location Apple's docs specify.
             sound: 'llt-timer-alert.wav',
             schedule: { at: new Date(timer.endsAt), allowWhileIdle: true },
           }],
