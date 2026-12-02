@@ -21,6 +21,12 @@ import Foundation
 /// own. The web layer reconciles on launch/foreground and calls `end`,
 /// which is what removes it. The Step 1 local notification remains the
 /// expiry alert; this display is a convenience only.
+///
+/// Diagnostic logging (spike only): every bridge call and its outcome
+/// goes to the Xcode console as `[LLT-LA]`, so a device run names the
+/// exact link that breaks instead of failing silently. ActivityKit calls
+/// run on the main actor — the plugin method already arrives on the main
+/// thread, and an unstructured Task would hop off it.
 @objc(LLTTimerLiveActivityPlugin)
 public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "LLTTimerLiveActivityPlugin"
@@ -31,12 +37,18 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "end", returnType: CAPPluginReturnPromise),
     ]
 
+    private func log(_ message: String) {
+        NSLog("[LLT-LA] %@", message)
+    }
+
     @objc func start(_ call: CAPPluginCall) {
         guard #available(iOS 16.2, *) else {
+            log("start: unsupported (below iOS 16.2)")
             call.resolve(["started": false, "reason": "unsupported"])
             return
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            log("start: disabled")
             call.resolve(["started": false, "reason": "disabled"])
             return
         }
@@ -44,15 +56,18 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
               let title = call.getString("title"),
               let startedAt = call.getDouble("startedAt"),
               let endsAt = call.getDouble("endsAt") else {
+            log("start: missing purpose/title/startedAt/endsAt")
             call.reject("purpose, title, startedAt and endsAt are required")
             return
         }
-        Task {
+        log("start: purpose=\(purpose) startedAt=\(startedAt) endsAt=\(endsAt)")
+        Task { @MainActor in
             let existing = Activity<LLTTimerActivityAttributes>.activities
             if let match = existing.first(where: { $0.attributes.startedAt == startedAt }) {
                 if match.content.state.endsAt != endsAt {
                     await match.update(Self.content(endsAt: endsAt))
                 }
+                log("start: kept existing activity \(match.id)")
                 call.resolve(["started": true, "activityId": match.id])
                 return
             }
@@ -64,38 +79,45 @@ public class LLTTimerLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
             do {
                 let activity = try Activity.request(
                     attributes: attributes, content: Self.content(endsAt: endsAt), pushType: nil)
+                log("start: started activity \(activity.id)")
                 call.resolve(["started": true, "activityId": activity.id])
             } catch {
-                call.resolve(["started": false, "reason": "request-failed"])
+                log("start: request-failed: \(error)")
+                call.resolve(["started": false, "reason": "request-failed", "error": "\(error)"])
             }
         }
     }
 
     @objc func update(_ call: CAPPluginCall) {
         guard #available(iOS 16.2, *), let endsAt = call.getDouble("endsAt") else {
+            log("update: unsupported or missing endsAt")
             call.resolve(["updated": false])
             return
         }
-        Task {
+        Task { @MainActor in
             guard let activity = Activity<LLTTimerActivityAttributes>.activities.first else {
+                log("update: no activity")
                 call.resolve(["updated": false])
                 return
             }
             await activity.update(Self.content(endsAt: endsAt))
+            log("update: endsAt=\(endsAt)")
             call.resolve(["updated": true])
         }
     }
 
     @objc func end(_ call: CAPPluginCall) {
         guard #available(iOS 16.2, *) else {
+            log("end: unsupported (below iOS 16.2)")
             call.resolve(["ended": 0])
             return
         }
-        Task {
+        Task { @MainActor in
             let activities = Activity<LLTTimerActivityAttributes>.activities
             for activity in activities {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
+            log("end: ended \(activities.count)")
             call.resolve(["ended": activities.count])
         }
     }
