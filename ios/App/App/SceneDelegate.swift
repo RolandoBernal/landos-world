@@ -8,7 +8,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        // BridgeViewController, not the stock CAPBridgeViewController: its
+        // capacitorDidLoad() registers the LLTTimerLiveActivity plugin with
+        // the bridge. The storyboard names the subclass, but this delegate
+        // builds the window programmatically, so the subclass only runs if
+        // it is instantiated here.
+        window?.rootViewController = BridgeViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
