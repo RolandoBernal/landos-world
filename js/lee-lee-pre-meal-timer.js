@@ -164,8 +164,14 @@
     if (liveActivityPluginCache !== undefined) return liveActivityPluginCache;
     try {
       if (!window.Capacitor?.isNativePlatform?.()) return null;
-      if (typeof window.Capacitor.registerPlugin !== 'function') return null;
-      liveActivityPluginCache = window.Capacitor.registerPlugin('LLTTimerLiveActivity') || null;
+      // The app never bundles @capacitor/core, so Capacitor.registerPlugin
+      // does not exist in this WebView (verified on device 2026-12-02:
+      // typeof === 'undefined', with the debug surface recording
+      // { plugin: 'missing' } on every call). Plugins registered by the
+      // native shell are reached through the pre-registered Plugins
+      // namespace instead — the same path the Step 1 mirror uses for
+      // LocalNotifications.
+      liveActivityPluginCache = window.Capacitor.Plugins?.LLTTimerLiveActivity || null;
       return liveActivityPluginCache;
     } catch (_error) {
       return null;

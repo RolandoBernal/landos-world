@@ -407,10 +407,7 @@ function createLiveActivityService({ seedTimer = null, withBridge = true, startR
     Plugins: { LocalNotifications: lnPlugin },
   };
   if (withBridge) {
-    capacitor.registerPlugin = (name) => {
-      assert.equal(name, 'LLTTimerLiveActivity');
-      return laPlugin;
-    };
+    capacitor.Plugins.LLTTimerLiveActivity = laPlugin;
   }
   const context = {
     localStorage: {
@@ -569,8 +566,8 @@ test('live activity: debug surface records plugin-missing when the bridge is abs
 });
 
 test('live activity: debug surface preserves a bridge rejection message and code', async () => {
-  // Capacitor's registerPlugin() returns a proxy even when the native
-  // plugin is unregistered; calling it rejects with code UNIMPLEMENTED.
+  // The Plugins entry is a bridge proxy even when the native plugin is
+  // unregistered; calling it rejects with code UNIMPLEMENTED.
   // The diagnostic must keep that message and code — they are what
   // distinguishes a missing registration from any other bridge failure.
   const notImplemented = Object.assign(
