@@ -425,7 +425,7 @@ function createLiveActivityService({ seedTimer = null, withBridge = true, startR
     Math,
   };
   vm.runInNewContext(fs.readFileSync('js/lee-lee-pre-meal-timer.js', 'utf8'), context);
-  return { service: context.window.LeeLeePreMealTimer, lnCalls, laCalls, laPlugin };
+  return { service: context.window.LeeLeePreMealTimer, lnCalls, laCalls, laPlugin, context };
 }
 
 test('live activity: starting a timer starts the activity and still schedules the notification', async () => {
@@ -545,4 +545,25 @@ test('live activity: disabled activities and a missing bridge never affect the t
   assert.equal(timer2.status, 'active');
   assert.equal(noBridge.lnCalls.schedule.length, 1);
   assert.equal(noBridge.laCalls.start.length, 0);
+});
+
+test('live activity: debug surface records the bridge result on start', async () => {
+  const { service, context } = createLiveActivityService({ startResult: { started: true, activityId: 'act-1' } });
+  await flushNative();
+  service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-1' });
+  await flushNative();
+  const debug = context.window.__lltLiveActivityDebug;
+  assert.equal(debug.action, 'start');
+  assert.deepEqual({ ...debug.result }, { started: true, activityId: 'act-1' });
+  assert.equal(typeof debug.at, 'number');
+});
+
+test('live activity: debug surface records plugin-missing when the bridge is absent', async () => {
+  const { service, context } = createLiveActivityService({ withBridge: false });
+  await flushNative();
+  service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-2' });
+  await flushNative();
+  const debug = context.window.__lltLiveActivityDebug;
+  assert.equal(debug.action, 'start');
+  assert.deepEqual({ ...debug.result }, { plugin: 'missing' });
 });

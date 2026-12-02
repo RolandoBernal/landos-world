@@ -172,6 +172,17 @@
     }
   }
 
+  // Diagnostic surface (spike only): the last bridge interaction,
+  // readable from Safari Web Inspector without rebuilding —
+  // window.__lltLiveActivityDebug. Records 'plugin-missing' when the
+  // bridge was never reached, and the bridge's own resolved value
+  // (started / disabled / request-failed + error) otherwise.
+  function recordLiveActivityDebug(action, result) {
+    try {
+      window.__lltLiveActivityDebug = { action, result: result ?? null, at: Date.now() };
+    } catch (_error) { /* ignore */ }
+  }
+
   let liveActivityQueue = Promise.resolve();
 
   function enqueueLiveActivityOperation(operation) {
@@ -183,16 +194,16 @@
   }
 
   async function endLiveActivity(plugin) {
-    try { await plugin.end({}); } catch (_error) { /* ignore */ }
+    try { return await plugin.end({}); } catch (_error) { return null; }
   }
 
   function syncLiveActivity(timer, action) {
     const plugin = liveActivityPlugin();
-    if (!plugin) return;
+    if (!plugin) { recordLiveActivityDebug(action, { plugin: 'missing' }); return; }
     enqueueLiveActivityOperation(async () => {
       try {
         if (action === 'end') {
-          await endLiveActivity(plugin);
+          recordLiveActivityDebug('end', await endLiveActivity(plugin));
           return;
         }
         // Re-validate against the stored timer, as the notification
@@ -200,43 +211,43 @@
         // landed while an earlier operation was in flight wins.
         const current = getTimer();
         if (!current || current.status !== 'active' || current.startedAt !== timer.startedAt) {
-          if (action === 'start') await endLiveActivity(plugin);
+          if (action === 'start') recordLiveActivityDebug('start', await endLiveActivity(plugin));
           return;
         }
         if (action === 'start') {
-          await plugin.start({
+          recordLiveActivityDebug('start', await plugin.start({
             purpose: current.purpose,
             title: liveActivityTitle(current),
             startedAt: current.startedAt,
             endsAt: current.endsAt,
-          });
+          }));
         } else if (action === 'update') {
           // No live activity (e.g. dismissed by the user on the lock
           // screen) resolves as a no-op in the bridge — the dismissal is
           // respected and the timer itself is unaffected.
-          await plugin.update({ endsAt: current.endsAt });
+          recordLiveActivityDebug('update', await plugin.update({ endsAt: current.endsAt }));
         }
-      } catch (_error) { /* convenience display only */ }
+      } catch (_error) { recordLiveActivityDebug(action, { error: 'threw' }); }
     });
   }
 
   function reconcileLiveActivity() {
     const plugin = liveActivityPlugin();
-    if (!plugin) return;
+    if (!plugin) { recordLiveActivityDebug('reconcile', { plugin: 'missing' }); return; }
     enqueueLiveActivityOperation(async () => {
       try {
         const current = normalize();
         if (current && current.status === 'active') {
-          await plugin.start({
+          recordLiveActivityDebug('reconcile-start', await plugin.start({
             purpose: current.purpose,
             title: liveActivityTitle(current),
             startedAt: current.startedAt,
             endsAt: current.endsAt,
-          });
+          }));
         } else {
-          await endLiveActivity(plugin);
+          recordLiveActivityDebug('reconcile-end', await endLiveActivity(plugin));
         }
-      } catch (_error) { /* convenience display only */ }
+      } catch (_error) { recordLiveActivityDebug('reconcile', { error: 'threw' }); }
     });
   }
 
