@@ -386,7 +386,7 @@ test('native: no plugin calls when the shell is not native', async () => {
 
 const TIMER_STORAGE_KEY = 'lando-world:lee-lees-tracker:pre-meal-timer:v1';
 
-function createLiveActivityService({ seedTimer = null, withBridge = true, startResult = { started: true } } = {}) {
+function createLiveActivityService({ seedTimer = null, withBridge = true, startResult = { started: true }, startError = null, endError = null } = {}) {
   const values = new Map();
   if (seedTimer) values.set(TIMER_STORAGE_KEY, JSON.stringify(seedTimer));
   const lnCalls = { schedule: [], cancel: [] };
@@ -398,9 +398,9 @@ function createLiveActivityService({ seedTimer = null, withBridge = true, startR
   };
   const laCalls = { start: [], update: [], end: 0 };
   const laPlugin = {
-    start: async (arg) => { laCalls.start.push(arg); return startResult; },
+    start: async (arg) => { laCalls.start.push(arg); if (startError) throw startError; return startResult; },
     update: async (arg) => { laCalls.update.push(arg); return { updated: true }; },
-    end: async () => { laCalls.end += 1; return { ended: 1 }; },
+    end: async () => { laCalls.end += 1; if (endError) throw endError; return { ended: 1 }; },
   };
   const capacitor = {
     isNativePlatform: () => true,
@@ -566,4 +566,47 @@ test('live activity: debug surface records plugin-missing when the bridge is abs
   const debug = context.window.__lltLiveActivityDebug;
   assert.equal(debug.action, 'start');
   assert.deepEqual({ ...debug.result }, { plugin: 'missing' });
+});
+
+test('live activity: debug surface preserves a bridge rejection message and code', async () => {
+  // Capacitor's registerPlugin() returns a proxy even when the native
+  // plugin is unregistered; calling it rejects with code UNIMPLEMENTED.
+  // The diagnostic must keep that message and code — they are what
+  // distinguishes a missing registration from any other bridge failure.
+  const notImplemented = Object.assign(
+    new Error('"LLTTimerLiveActivity" plugin is not implemented on ios'),
+    { code: 'UNIMPLEMENTED' },
+  );
+  const { service, context, lnCalls } = createLiveActivityService({ startError: notImplemented });
+  await flushNative();
+  const timer = service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-3' });
+  await flushNative();
+  const debug = context.window.__lltLiveActivityDebug;
+  assert.equal(debug.action, 'start');
+  assert.deepEqual({ ...debug.result }, {
+    error: 'threw',
+    message: '"LLTTimerLiveActivity" plugin is not implemented on ios',
+    code: 'UNIMPLEMENTED',
+  });
+  // The rejection stays a display-only failure: timer and Step 1 intact.
+  assert.equal(timer.status, 'active');
+  assert.equal(lnCalls.schedule.length, 1);
+});
+
+test('live activity: debug surface preserves an end-operation rejection', async () => {
+  const endFailure = Object.assign(new Error('end blew up'), { code: 'UNIMPLEMENTED' });
+  const { service, context, laCalls } = createLiveActivityService({ endError: endFailure });
+  await flushNative();
+  service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-4' });
+  await flushNative();
+  service.stop();
+  await flushNative();
+  assert.equal(laCalls.end >= 1, true);
+  const debug = context.window.__lltLiveActivityDebug;
+  assert.equal(debug.action, 'end');
+  assert.deepEqual({ ...debug.result }, {
+    error: 'threw',
+    message: 'end blew up',
+    code: 'UNIMPLEMENTED',
+  });
 });

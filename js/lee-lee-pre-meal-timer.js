@@ -183,6 +183,18 @@
     } catch (_error) { /* ignore */ }
   }
 
+  // Capacitor rejections carry a message and a code — an unregistered
+  // plugin's proxy rejects with code 'UNIMPLEMENTED' — and telling a
+  // missing registration apart from any other bridge failure is exactly
+  // what this diagnostic exists for, so preserve both verbatim instead
+  // of collapsing every rejection to a bare 'threw'.
+  function describeLiveActivityError(error) {
+    const described = { error: 'threw' };
+    if (error && typeof error.message === 'string' && error.message) described.message = error.message;
+    if (error && typeof error.code === 'string' && error.code) described.code = error.code;
+    return described;
+  }
+
   let liveActivityQueue = Promise.resolve();
 
   function enqueueLiveActivityOperation(operation) {
@@ -194,7 +206,7 @@
   }
 
   async function endLiveActivity(plugin) {
-    try { return await plugin.end({}); } catch (_error) { return null; }
+    try { return await plugin.end({}); } catch (error) { return describeLiveActivityError(error); }
   }
 
   function syncLiveActivity(timer, action) {
@@ -227,7 +239,7 @@
           // respected and the timer itself is unaffected.
           recordLiveActivityDebug('update', await plugin.update({ endsAt: current.endsAt }));
         }
-      } catch (_error) { recordLiveActivityDebug(action, { error: 'threw' }); }
+      } catch (error) { recordLiveActivityDebug(action, describeLiveActivityError(error)); }
     });
   }
 
@@ -247,7 +259,7 @@
         } else {
           recordLiveActivityDebug('reconcile-end', await endLiveActivity(plugin));
         }
-      } catch (_error) { recordLiveActivityDebug('reconcile', { error: 'threw' }); }
+      } catch (error) { recordLiveActivityDebug('reconcile', describeLiveActivityError(error)); }
     });
   }
 
