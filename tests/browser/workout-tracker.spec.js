@@ -74,6 +74,41 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page).getByText('First session · Week 1')).toBeVisible();
   });
 
+  test('two open tabs keep both saved sessions (no stale overwrite)', async ({ context }) => {
+    const page1 = await context.newPage();
+    await openFresh(page1);
+    const page2 = await context.newPage();
+    await page2.goto('/#/workout-tracker');
+    await expect(view(page2)).toBeVisible();
+
+    // Tab 1 logs a strength session.
+    await root(page1).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await root(page1).getByRole('button', { name: 'Finish & save session' }).click();
+    await expect(root(page1).getByRole('button', { name: /Day A/ }).first()).toBeVisible();
+
+    // Tab 2 was loaded before tab 1 saved; its save must merge, not overwrite.
+    await root(page2).getByRole('button', { name: 'Start Free Ride', exact: true }).click();
+    await root(page2).getByRole('button', { name: 'Finish & save session' }).click();
+    await expect(root(page2)).toContainText('Free Ride');
+    const stored = await page2.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    expect(JSON.parse(stored).sessions).toHaveLength(2);
+  });
+
+  test('the post-save confirmation does not scroll the launcher', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 500 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    // Leave for the launcher before the 900 ms confirmation settles.
+    await page.locator('#workout-tracker-view .ecosystem_nav_back').click();
+    await expect(page.locator('#lando-home-view')).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 300));
+    const before = await page.evaluate(() => window.scrollY);
+    expect(before).toBeGreaterThan(0);
+    await page.waitForTimeout(1400);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();

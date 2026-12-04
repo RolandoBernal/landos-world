@@ -616,6 +616,12 @@
 
   const emptyData = () => ({ version: STORAGE_VERSION, sessions: [] });
 
+  // The exact stored string this instance last read or wrote (null = no
+  // stored value). Replace-style mutations (import, reset) compare against
+  // it so a stale tab cannot silently overwrite workouts saved elsewhere;
+  // single-session mutations re-read storage and merge instead (below).
+  let knownRaw = null;
+
   // The stored value itself failing validation is the one protected case
   // (iMT load() pattern): editing is disabled, export still offered.
   function loadState(storage = getStorage()) {
@@ -626,7 +632,7 @@
     } catch {
       return { status: 'blocked', data: null };
     }
-    if (raw === null) return { status: 'ok', data: emptyData() };
+    if (raw === null) { knownRaw = null; return { status: 'ok', data: emptyData() }; }
     let value;
     try {
       value = JSON.parse(raw);
@@ -634,6 +640,7 @@
       return { status: 'blocked', data: null };
     }
     if (!isValidStoredValue(value)) return { status: 'blocked', data: null };
+    knownRaw = raw;
     return { status: 'ok', data: { version: STORAGE_VERSION, sessions: sortSessionsDesc(value.sessions.map(normalizeSession)) } };
   }
 
@@ -641,12 +648,53 @@
   // stored value is untouched in that case (setItem never half-writes).
   function saveData(data, storage = getStorage()) {
     if (!storage) return false;
+    const serialized = JSON.stringify({ version: STORAGE_VERSION, sessions: data.sessions });
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify({ version: STORAGE_VERSION, sessions: data.sessions }));
-      return true;
+      storage.setItem(STORAGE_KEY, serialized);
     } catch {
       return false;
     }
+    knownRaw = serialized;
+    return true;
+  }
+
+  function storedRawNow(storage = getStorage()) {
+    if (!storage) return undefined;
+    try {
+      return storage.getItem(STORAGE_KEY);
+    } catch {
+      return undefined;
+    }
+  }
+
+  // True when storage has moved on since this instance last read or wrote
+  // it — the guard for replace-style mutations (import, reset).
+  function replaceIsStale(storage = getStorage()) {
+    const raw = storedRawNow(storage);
+    return raw !== undefined && raw !== knownRaw;
+  }
+
+  // Apply a single-session change to a freshly read session list, so
+  // sessions saved by another tab since this instance loaded survive.
+  // Upsert returns { sessions, session } (session carries its final id and,
+  // for edits, the stored createdAt); an edit whose target no longer exists
+  // returns null so the caller can report the conflict. Delete never
+  // conflicts: an already-deleted target is the desired end state.
+  function planSessionChange(freshSessions, change) {
+    if (change.type === 'delete') {
+      return { sessions: sortSessionsDesc(freshSessions.filter((s) => s.id !== change.id)) };
+    }
+    if (change.type === 'upsert') {
+      const target = change.session.id >= 1 ? freshSessions.find((s) => s.id === change.session.id) : null;
+      if (target) {
+        const session = { ...change.session, createdAt: target.createdAt };
+        return { sessions: sortSessionsDesc(freshSessions.map((s) => (s.id === target.id ? session : s))), session };
+      }
+      if (change.mustExist) return null;
+      const session = { ...change.session, id: nextSessionId(freshSessions) };
+      return { sessions: sortSessionsDesc([...freshSessions, session]), session };
+    }
+    return null;
   }
 
   function isValidStoredValue(value) {
@@ -1381,14 +1429,25 @@
     if (!d) return;
     if (!isRealDate(d.date)) { draftError = 'Pick a valid date for this session.'; render(); return; }
     const existing = d.sessionId != null ? sessions().find((s) => s.id === d.sessionId) : null;
-    const sessionObj = draftToSession(d, existing ? existing.id : nextSessionId(sessions()), existing ? existing.createdAt : new Date().toISOString());
-    const reason = validateSession(sessionObj);
-    if (reason) { draftError = `Couldn't save: ${reason}.`; render(); return; }
-    const nextSessions = existing
-      ? sessions().map((s) => (s.id === existing.id ? sessionObj : s))
-      : [...sessions(), sessionObj];
-    const nextData = { version: STORAGE_VERSION, sessions: sortSessionsDesc(nextSessions) };
+    // Recheck storage before writing: another tab may have saved since this
+    // instance loaded, and writing this instance's whole list would erase
+    // those sessions. The change is planned against the fresh list instead.
+    const fresh = loadState();
+    if (fresh.status !== 'ok' || !fresh.data) { store = fresh; draft = null; render(); return; }
+    const sessionObj = draftToSession(d, existing ? existing.id : 0, new Date().toISOString());
+    const planned = planSessionChange(fresh.data.sessions, { type: 'upsert', session: sessionObj, mustExist: Boolean(existing) });
+    if (planned === null) {
+      store = { status: 'ok', data: fresh.data };
+      draft.sessionId = null;
+      draftError = 'That session was deleted in another tab — your workouts have been refreshed, and saving now will add this as a new session.';
+      render();
+      return;
+    }
+    const reason = validateSession(planned.session);
+    if (reason) { store = { status: 'ok', data: fresh.data }; draftError = `Couldn't save: ${reason}.`; render(); return; }
+    const nextData = { version: STORAGE_VERSION, sessions: planned.sessions };
     if (!saveData(nextData)) {
+      store = { status: 'ok', data: fresh.data };
       draftError = "Couldn't save — this device's storage refused the write. Your logged workouts are unchanged.";
       render();
       return;
@@ -1692,7 +1751,11 @@
     const viewKey = `${currentView}:${draft ? 'logger' : ''}:${demoName || ''}`;
     if (viewKey !== lastViewKey) {
       lastViewKey = viewKey;
-      window.scrollTo(0, 0);
+      // Only scroll the document when LWWT is the shell's active view — a
+      // delayed render (e.g. the post-save confirmation settling after the
+      // user returned to the launcher) must not yank another view's scroll.
+      const shellView = document.getElementById('workout-tracker-view');
+      if (!shellView || !shellView.hidden) window.scrollTo(0, 0);
     }
     if (demoName && motionPlaying) {
       const finishLayer = root.querySelector('[data-wt-motion-layer="1"]');
@@ -1761,6 +1824,12 @@
       render();
       return;
     }
+    if (replaceIsStale()) {
+      store = loadState();
+      settingsMsg = 'Your workouts changed in another tab since this page loaded, so the import was stopped to avoid overwriting them. Your list has been refreshed — please review it and import again.';
+      render();
+      return;
+    }
     if (!saveData(prepared.data)) {
       settingsMsg = "Unable to import — this device's storage refused the write. Your existing workouts are unchanged.";
       render();
@@ -1776,6 +1845,12 @@
     const prepared = prepareImport(store.data, pendingImport, { replace: true });
     pendingImport = null;
     if (!prepared.ok) { settingsMsg = prepared.error; render(); return; }
+    if (replaceIsStale()) {
+      store = loadState();
+      settingsMsg = 'Your workouts changed in another tab since this page loaded, so the import was stopped to avoid overwriting them. Your list has been refreshed — please review it and import again.';
+      render();
+      return;
+    }
     if (!saveData(prepared.data)) {
       settingsMsg = "Unable to import — this device's storage refused the write. Your existing workouts are unchanged.";
       render();
@@ -1921,8 +1996,10 @@
         break;
       case 'delete-session': {
         const id = Number(el.dataset.id);
-        const nextData = { version: STORAGE_VERSION, sessions: sessions().filter((s) => s.id !== id) };
-        if (!saveData(nextData)) { render(); break; }
+        const fresh = loadState();
+        if (fresh.status !== 'ok' || !fresh.data) { store = fresh; render(); break; }
+        const nextData = { version: STORAGE_VERSION, sessions: planSessionChange(fresh.data.sessions, { type: 'delete', id }).sessions };
+        if (!saveData(nextData)) { store = { status: 'ok', data: fresh.data }; render(); break; }
         store = { status: 'ok', data: nextData };
         confirmDeleteId = null;
         openId = null;
@@ -1973,6 +2050,12 @@
       case 'reset-confirm': {
         const empty = emptyData();
         confirmReset = false;
+        if (replaceIsStale()) {
+          store = loadState();
+          settingsMsg = 'Your workouts changed in another tab since this page loaded, so the reset was stopped to avoid overwriting them. Your list has been refreshed.';
+          render();
+          break;
+        }
         if (!saveData(empty)) {
           settingsMsg = "Unable to reset — this device's storage refused the write. Your workouts are unchanged.";
           render();
@@ -2059,6 +2142,9 @@
     freeRideBlocks,
     loadState,
     saveData,
+    storedRawNow,
+    replaceIsStale,
+    planSessionChange,
     validateSession,
     validateImportValue,
     prepareImport,

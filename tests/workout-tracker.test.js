@@ -246,6 +246,43 @@ test('export/import round trip preserves sessions', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(prepared.data.sessions)), JSON.parse(JSON.stringify(expected)));
 });
 
+test('planSessionChange merges a stale instance save into the fresh list', () => {
+  const app = loadModule();
+  const fresh = [makeSession({ id: 1 }), makeSession({ id: 2, date: '2026-11-22', template: 'B' })];
+  // A new session planned against the fresh list takes the next fresh id and
+  // keeps every session another instance saved in the meantime.
+  const planned = app.planSessionChange(fresh, { type: 'upsert', session: makeSession({ id: 0, date: '2026-11-21' }), mustExist: false });
+  assert.equal(planned.session.id, 3);
+  assert.deepEqual([...planned.sessions.map((s) => s.id)].sort((x, y) => x - y), [1, 2, 3]);
+  // An edit replaces its fresh target and preserves the stored createdAt.
+  const edited = app.planSessionChange(fresh, { type: 'upsert', session: makeSession({ id: 2, notes: 'edited', createdAt: 'placeholder' }), mustExist: true });
+  assert.equal(edited.session.notes, 'edited');
+  assert.equal(edited.session.createdAt, fresh[1].createdAt);
+  assert.equal(edited.sessions.length, 2);
+  // An edit whose target was deleted elsewhere is a conflict, not a write.
+  assert.equal(app.planSessionChange(fresh, { type: 'upsert', session: makeSession({ id: 99 }), mustExist: true }), null);
+  // Delete applies to the fresh list; deleting an absent id is a no-op.
+  assert.deepEqual([...app.planSessionChange(fresh, { type: 'delete', id: 1 }).sessions.map((s) => s.id)], [2]);
+  assert.equal(app.planSessionChange(fresh, { type: 'delete', id: 99 }).sessions.length, 2);
+});
+
+test('replaceIsStale detects another instance writing since this one loaded', () => {
+  const storage = createStorage();
+  const a = loadModule(storage);
+  const b = loadModule(storage);
+  a.loadState(storage);
+  b.loadState(storage);
+  assert.equal(a.replaceIsStale(storage), false);
+  // Instance B saves a workout while A sits open on its older snapshot.
+  assert.equal(b.saveData({ version: 1, sessions: [makeSession({ id: 1 })] }, storage), true);
+  assert.equal(a.replaceIsStale(storage), true);
+  // Once A re-reads storage it is current again, and its own write keeps it so.
+  a.loadState(storage);
+  assert.equal(a.replaceIsStale(storage), false);
+  assert.equal(a.saveData({ version: 1, sessions: [makeSession({ id: 1 }), makeSession({ id: 2 })] }, storage), true);
+  assert.equal(a.replaceIsStale(storage), false);
+});
+
 test('saveData writes once and a failed write keeps the old value', () => {
   const app = loadModule();
   const storage = createStorage();
