@@ -544,66 +544,31 @@ test('live activity: disabled activities and a missing bridge never affect the t
   assert.equal(noBridge.laCalls.start.length, 0);
 });
 
-test('live activity: debug surface records the bridge result on start', async () => {
-  const { service, context } = createLiveActivityService({ startResult: { started: true, activityId: 'act-1' } });
-  await flushNative();
-  service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-1' });
-  await flushNative();
-  const debug = context.window.__lltLiveActivityDebug;
-  assert.equal(debug.action, 'start');
-  assert.deepEqual({ ...debug.result }, { started: true, activityId: 'act-1' });
-  assert.equal(typeof debug.at, 'number');
-});
-
-test('live activity: debug surface records plugin-missing when the bridge is absent', async () => {
-  const { service, context } = createLiveActivityService({ withBridge: false });
-  await flushNative();
-  service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-2' });
-  await flushNative();
-  const debug = context.window.__lltLiveActivityDebug;
-  assert.equal(debug.action, 'start');
-  assert.deepEqual({ ...debug.result }, { plugin: 'missing' });
-});
-
-test('live activity: debug surface preserves a bridge rejection message and code', async () => {
+test('live activity: a rejecting bridge never affects the timer or notification', async () => {
   // The Plugins entry is a bridge proxy even when the native plugin is
-  // unregistered; calling it rejects with code UNIMPLEMENTED.
-  // The diagnostic must keep that message and code — they are what
-  // distinguishes a missing registration from any other bridge failure.
+  // unregistered; calling it rejects with code UNIMPLEMENTED. The
+  // rejection is a display-only failure: timer and Step 1 stay intact.
   const notImplemented = Object.assign(
     new Error('"LLTTimerLiveActivity" plugin is not implemented on ios'),
     { code: 'UNIMPLEMENTED' },
   );
-  const { service, context, lnCalls } = createLiveActivityService({ startError: notImplemented });
+  const { service, laCalls, lnCalls } = createLiveActivityService({ startError: notImplemented });
   await flushNative();
   const timer = service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-3' });
   await flushNative();
-  const debug = context.window.__lltLiveActivityDebug;
-  assert.equal(debug.action, 'start');
-  assert.deepEqual({ ...debug.result }, {
-    error: 'threw',
-    message: '"LLTTimerLiveActivity" plugin is not implemented on ios',
-    code: 'UNIMPLEMENTED',
-  });
-  // The rejection stays a display-only failure: timer and Step 1 intact.
+  assert.equal(laCalls.start.length, 1);
   assert.equal(timer.status, 'active');
   assert.equal(lnCalls.schedule.length, 1);
 });
 
-test('live activity: debug surface preserves an end-operation rejection', async () => {
+test('live activity: an end rejection is swallowed and the timer still stops', async () => {
   const endFailure = Object.assign(new Error('end blew up'), { code: 'UNIMPLEMENTED' });
-  const { service, context, laCalls } = createLiveActivityService({ endError: endFailure });
+  const { service, laCalls } = createLiveActivityService({ endError: endFailure });
   await flushNative();
   service.start({ durationMinutes: 15, sourceEntryId: 'la-dbg-4' });
   await flushNative();
   service.stop();
   await flushNative();
   assert.equal(laCalls.end >= 1, true);
-  const debug = context.window.__lltLiveActivityDebug;
-  assert.equal(debug.action, 'end');
-  assert.deepEqual({ ...debug.result }, {
-    error: 'threw',
-    message: 'end blew up',
-    code: 'UNIMPLEMENTED',
-  });
+  assert.equal(service.getTimer().status, 'stopped');
 });
