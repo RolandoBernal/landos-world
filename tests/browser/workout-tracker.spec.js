@@ -102,6 +102,13 @@ test.describe('Workout Tracker (LWWT)', () => {
     // Leave for the launcher before the 900 ms confirmation settles.
     await page.locator('#workout-tracker-view .ecosystem_nav_back').click();
     await expect(page.locator('#lando-home-view')).toBeVisible();
+    // The shell queues its own navigation scroll reset for the next
+    // animation frame (resetEcosystemScrollPosition). Wait two frames for
+    // that reset to land, so the scroll position set below can only be
+    // moved by the LWWT delayed callback this test is about.
+    await page.waitForFunction(() => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY === 0)));
+    }));
     await page.evaluate(() => window.scrollTo(0, 300));
     const before = await page.evaluate(() => window.scrollY);
     expect(before).toBeGreaterThan(0);
