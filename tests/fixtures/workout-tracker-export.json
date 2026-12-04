@@ -1,0 +1,241 @@
+{
+  "exportedAt": "2026-12-04T12:00:00.000Z",
+  "sessionCount": 4,
+  "sessions": [
+    {
+      "bikeTag": null,
+      "date": "2026-11-20",
+      "durationMin": null,
+      "exercises": [
+        {
+          "name": "Barbell back squat",
+          "order": 0,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": 135,
+              "minutes": null,
+              "reps": 8,
+              "rpe": 7,
+              "setNumber": 1,
+              "watts": null
+            },
+            {
+              "done": true,
+              "loadLb": 135,
+              "minutes": null,
+              "reps": 8,
+              "rpe": 7,
+              "setNumber": 2,
+              "watts": null
+            },
+            {
+              "done": true,
+              "loadLb": 135,
+              "minutes": null,
+              "reps": 7,
+              "rpe": 8,
+              "setNumber": 3,
+              "watts": null
+            }
+          ]
+        },
+        {
+          "name": "Barbell Romanian deadlift",
+          "order": 1,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": 95,
+              "minutes": null,
+              "reps": 9,
+              "rpe": 6,
+              "setNumber": 1,
+              "watts": null
+            },
+            {
+              "done": true,
+              "loadLb": 95,
+              "minutes": null,
+              "reps": 9,
+              "rpe": 7,
+              "setNumber": 2,
+              "watts": null
+            },
+            {
+              "done": true,
+              "loadLb": 95,
+              "minutes": null,
+              "reps": 8,
+              "rpe": 7,
+              "setNumber": 3,
+              "watts": null
+            }
+          ]
+        }
+      ],
+      "feeling": "",
+      "id": 3,
+      "notes": "",
+      "phase": "Foundation",
+      "place": "gym",
+      "template": "A",
+      "week": 1
+    },
+    {
+      "bikeTag": "FTP1",
+      "date": "2026-12-01",
+      "durationMin": null,
+      "exercises": [
+        {
+          "name": "Warm-up",
+          "order": 0,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 10,
+              "reps": null,
+              "rpe": 3,
+              "setNumber": 1,
+              "watts": 140
+            }
+          ]
+        },
+        {
+          "name": "Intervals",
+          "order": 1,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 6,
+              "reps": null,
+              "rpe": 8,
+              "setNumber": 1,
+              "watts": 250
+            },
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 6,
+              "reps": null,
+              "rpe": 8,
+              "setNumber": 2,
+              "watts": 250
+            },
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 6,
+              "reps": null,
+              "rpe": 9,
+              "setNumber": 3,
+              "watts": 250
+            },
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 6,
+              "reps": null,
+              "rpe": 9,
+              "setNumber": 4,
+              "watts": 250
+            },
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 6,
+              "reps": null,
+              "rpe": 9,
+              "setNumber": 5,
+              "watts": 250
+            }
+          ]
+        },
+        {
+          "name": "Cool-down",
+          "order": 2,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 10,
+              "reps": null,
+              "rpe": 2,
+              "setNumber": 1,
+              "watts": 120
+            }
+          ]
+        }
+      ],
+      "feeling": "",
+      "id": 1,
+      "notes": "",
+      "phase": "Foundation",
+      "place": "trainer",
+      "template": "Bike1",
+      "week": 1
+    },
+    {
+      "bikeTag": null,
+      "date": "2026-11-25",
+      "durationMin": null,
+      "exercises": [
+        {
+          "name": "Steady endurance",
+          "order": 0,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 60,
+              "reps": null,
+              "rpe": 4,
+              "setNumber": 1,
+              "watts": 170
+            }
+          ]
+        }
+      ],
+      "feeling": "",
+      "id": 4,
+      "notes": "",
+      "phase": "Foundation",
+      "place": "trainer",
+      "template": "Bike2",
+      "week": 1
+    },
+    {
+      "bikeTag": null,
+      "date": "2026-12-03",
+      "durationMin": 30,
+      "exercises": [
+        {
+          "name": "Free ride",
+          "order": 0,
+          "sets": [
+            {
+              "done": true,
+              "loadLb": null,
+              "minutes": 30,
+              "reps": null,
+              "rpe": 5,
+              "setNumber": 1,
+              "watts": null
+            }
+          ]
+        }
+      ],
+      "feeling": "Strong",
+      "id": 2,
+      "notes": "Synthetic fixture ride.",
+      "phase": "Foundation",
+      "place": "outdoors",
+      "template": "FreeRide",
+      "week": 1
+    }
+  ],
+  "setCount": 15,
+  "version": 1
+}
