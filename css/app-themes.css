@@ -138,6 +138,15 @@
   --app-accent-contrast: #190606;
 }
 
+.app_theme--workout-tracker {
+  --app-accent: #e9a23b;
+  --app-accent-rgb: 233 162 59;
+  --app-accent-soft: #f5c877;
+  --app-accent-bg: #101613;
+  --app-accent-deep: #2e3a30;
+  --app-accent-contrast: #14211e;
+}
+
 :root[data-theme="light"] .app_theme--daily-chief-briefing,
 :root[data-theme="light"] .app_theme--weather {
   --app-accent: #a86f00;
@@ -208,6 +217,15 @@
   --app-accent-soft: #942022;
   --app-accent-bg: #ffe7e7;
   --app-accent-deep: #f6b9b9;
+  --app-accent-contrast: #ffffff;
+}
+
+:root[data-theme="light"] .app_theme--workout-tracker {
+  --app-accent: #b97a14;
+  --app-accent-rgb: 185 122 20;
+  --app-accent-soft: #8a5c0d;
+  --app-accent-bg: #fdf3e0;
+  --app-accent-deep: #f0d9ac;
   --app-accent-contrast: #ffffff;
 }
 

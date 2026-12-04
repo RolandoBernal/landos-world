@@ -15,7 +15,7 @@ function fixture(raw = null) {
 }
 const config = (visible = ids, order = ids) => ({ schemaVersion: 1, visibleAppIds: visible, appOrder: order });
 test('missing preserves complete registry order without any write', () => {
-  assert.equal(ids.length, 9);
+  assert.equal(ids.length, 10);
   const f = fixture();
   assert.deepEqual(f.store.read(), { status: 'missing', preferences: config() });
   assert.deepEqual(f.writes, []);
