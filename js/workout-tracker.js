@@ -1545,6 +1545,12 @@
   let fitSummary = null;
   let fitError = '';
   let fitBike1Note = null;
+  // Monotonic token for in-flight FIT reads. A read captures the token and
+  // its destination draft before awaiting the file; anything that moves on
+  // — cancel, a different workout, a save, a newer file — bumps the token
+  // (resetFitState covers most exits), and the read applies nothing if its
+  // token or draft is no longer current when the file arrives.
+  let fitImportSeq = 0;
   let savedFlash = false;
   let savedTimer = null;
   let weekOverride = null;
@@ -1894,14 +1900,21 @@
   }
 
   // Reads a Wahoo .fit file and pre-fills the bike draft from it. A file
-  // that won't parse shows a plain error and changes nothing.
+  // that won't parse shows a plain error and changes nothing. The result
+  // (or the error) is applied only if this read is still the current one
+  // and its destination draft is still open — a slow read must never land
+  // on a different workout the user has since moved to.
   async function importFitFile(file) {
+    const target = draft;
+    const seq = ++fitImportSeq;
     fitError = '';
     try {
       const ride = parseFitRide(await file.arrayBuffer());
+      if (seq !== fitImportSeq || draft !== target) return;
       fitSummary = ride;
-      fitBike1Note = applyFitRideToDraft(draft, ride);
+      fitBike1Note = applyFitRideToDraft(target, ride);
     } catch (e) {
+      if (seq !== fitImportSeq || draft !== target) return;
       fitSummary = null;
       fitBike1Note = null;
       fitError = e instanceof Error ? e.message : "Couldn't read that file.";
@@ -1910,6 +1923,7 @@
   }
 
   function resetFitState() {
+    fitImportSeq += 1;
     fitSummary = null;
     fitError = '';
     fitBike1Note = null;
@@ -1918,6 +1932,9 @@
   function saveDraft() {
     const d = draft;
     if (!d) return;
+    // Saving freezes this draft: a FIT read still in flight must not land
+    // on it afterwards.
+    fitImportSeq += 1;
     if (!isRealDate(d.date)) { draftError = 'Pick a valid date for this session.'; render(); return; }
     const existing = d.sessionId != null ? sessions().find((s) => s.id === d.sessionId) : null;
     // Recheck storage before writing: another tab may have saved since this
