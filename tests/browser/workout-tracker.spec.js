@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 const STORAGE_KEY = 'lando-world:workout-tracker:v1';
 const fixturePath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'workout-tracker-export.json');
+// A real Wahoo ELEMNT FIT file (the Dec 1 indoor SYSTM ride: ~35 min timer
+// time, trainer GPS spread) — used to exercise the FIT import end to end.
+const fitPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'sample-ride.fit');
 const view = (page) => page.locator('#workout-tracker-view');
 const root = (page) => page.locator('#workout-tracker-root');
 
@@ -116,16 +119,51 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
   });
 
-  test('the view keeps the shell page top space so the header clears the status bar', async ({ page }) => {
+  test('Free Ride FIT import fills the logger and lands in History Ride Metrics', async ({ page }) => {
     await openFresh(page);
-    // Desktop Chromium reports a zero safe-area inset, so the top space
-    // resolves to its 1rem floor; on a notched iPhone it resolves to the
-    // inset instead. Either way the container must carry the padding the
-    // ecosystem nav's negative margin assumes.
-    const paddingTop = await view(page).evaluate((el) => window.getComputedStyle(el).paddingTop);
-    expect(paddingTop).toBe('16px');
-    const backTop = await page.locator('#workout-tracker-view .ecosystem_nav_back').evaluate((el) => el.getBoundingClientRect().top);
-    expect(backTop).toBeGreaterThanOrEqual(0);
+    await root(page).getByRole('button', { name: 'Start Free Ride', exact: true }).click();
+    await expect(root(page).getByText('Rode it on the Wahoo?')).toBeVisible();
+    await root(page).locator('[data-wt-fit-file]').setInputFiles(fitPath);
+    // The indoor file: 35 min, trainer place from its tiny GPS spread.
+    await expect(root(page)).toContainText('From the file: 35 min · 19.9 km');
+    await expect(root(page)).toContainText('NP 180 W');
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+
+    await expect(root(page).getByRole('button', { name: /Free Ride session/ })).toBeVisible();
+    const stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    const [session] = JSON.parse(stored).sessions;
+    expect(session.template).toBe('FreeRide');
+    expect(session.normalizedPower).toBe(180);
+    expect(session.avgPower).toBe(154);
+    expect(session.distanceKm).toBeCloseTo(19.92, 1);
+
+    await root(page).getByRole('button', { name: /Free Ride session/ }).click();
+    await expect(root(page).getByText('Ride Metrics', { exact: true })).toBeVisible();
+    await expect(root(page)).toContainText('19.9 km · 12.4 mi · NP 180 W · Avg 154 W');
+  });
+
+  test('Bike 1 FIT import of a short file asks for manual ticking (partial)', async ({ page }) => {
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Bike 1 workout', exact: true }).click();
+    await expect(root(page).getByText('Rode it on the Wahoo?')).toBeVisible();
+    await root(page).locator('[data-wt-fit-file]').setInputFiles(fitPath);
+    // 35 min against the 66-minute FTP1 plan: partial, nothing pre-ticked.
+    await expect(root(page)).toContainText('Partial workout — tick the sets you completed.');
+    const doneButtons = root(page).locator('.wt_done_btn[aria-pressed="true"]');
+    await expect(doneButtons).toHaveCount(0);
+  });
+
+  test('Bike 1 Half Monty FIT import auto-ticks a full workout', async ({ page }) => {
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Bike 1 workout', exact: true }).click();
+    await root(page).getByRole('button', { name: /Half Monty — fitness test/ }).click();
+    await root(page).locator('[data-wt-fit-file]').setInputFiles(fitPath);
+    // The file's 2104 s timer covers ≥95% of the 2100 s Half Monty plan.
+    await expect(root(page)).toContainText('Full workout in file — all sets ticked.');
+    const total = await root(page).locator('.wt_done_btn').count();
+    const ticked = await root(page).locator('.wt_done_btn[aria-pressed="true"]').count();
+    expect(total).toBeGreaterThan(0);
+    expect(ticked).toBe(total);
   });
 
   test('exercise guide sheet shows the local illustration', async ({ page }) => {

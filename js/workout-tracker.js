@@ -194,6 +194,32 @@
     ];
   }
 
+  // Total seconds a Bike 1 variant runs on the Wahoo clock, warm-up through
+  // cool-down. A FIT import whose timer time covers at least 95% of this
+  // total means Wahoo ran the whole workout, so its sets can be pre-ticked.
+  // MAP Progression 2 has no planned total: its two MAP blocks total
+  // 8 + 8.25 minutes of block time depending on how the 30/15s are counted,
+  // which never reconciles with a single Wahoo-clock figure — it stays
+  // manual-tick only.
+  function bike1PlannedWahooSeconds(tag) {
+    switch (tag) {
+      case 'FTP1':
+        // 10 warm-up + 5 × 6 work + 4 × 4 recoveries + 10 cool-down = 66 min
+        return 3960;
+      case 'FTP2':
+        // 10 warm-up + 5 × 7 work + 4 × 3 recoveries + 10 cool-down = 67 min
+        return 4020;
+      case 'MAP1':
+        // 8 warm-up + 6 set + 4 spin + 6 set + 6 cool-down = 30 min
+        return 1800;
+      case 'HM':
+        // 10 warm-up + 15 ramp + 10 cool-down = 35 min
+        return 2100;
+      default:
+        return null;
+    }
+  }
+
   const exerciseNameFor = (ex, place) => (place === 'gym' ? ex.gym : ex.home);
 
   function todayISO() {
@@ -604,6 +630,303 @@
     }
   };
 
+  /* ---------------- FIT parser (ported from the prototype's fit.ts) ---------------- */
+
+  /**
+   * Minimal FIT (Flexible and Interoperable Data Transfer) binary parser,
+   * sufficient for Wahoo ELEMNT ride files: it reads the `session` message
+   * (global 18) for the ride summary and scans `record` messages (global 20)
+   * for GPS positions so the logger can tell a trainer ride (positions barely
+   * move) from an outdoor ride.
+   *
+   * FIT layout: a 12/14-byte header, then a stream of definition and data
+   * messages, then a 2-byte CRC. Each data message follows the most recent
+   * definition for its local message type. Timestamps are seconds since
+   * 1989-12-31 UTC (the FIT epoch).
+   *
+   * parseFitRide returns a FitRide: { startMs, timerSeconds, distanceKm,
+   * avgPower, normalizedPower, avgHr, maxHr, calories, avgCadence,
+   * avgSpeedKmh, maxSpeedKmh, gpsSpreadM } — metrics are null when the file
+   * carries none; gpsSpreadM is 0 when the file carries no positions at all.
+   */
+
+  const FIT_EPOCH_S = 631065600; // 1989-12-31T00:00:00Z in Unix seconds
+
+  const BASE_TYPE_SIZE = {
+    0: 1, // enum
+    1: 1, // sint8
+    2: 1, // uint8
+    3: 2, // sint16
+    4: 2, // uint16
+    5: 4, // sint32
+    6: 4, // uint32
+    7: 1, // string (byte-wise)
+    8: 4, // float32
+    9: 8, // float64
+    10: 1, // uint8z
+    11: 2, // uint16z
+    12: 4, // uint32z
+    13: 1, // byte
+    14: 8, // sint64
+    15: 8, // uint64
+    16: 8, // uint64z
+  };
+
+  // Read one scalar value of the given FIT base type; returns null for the
+  // type's invalid sentinel (or an unreadable value).
+  function readFitValue(view, offset, baseType, littleEndian) {
+    switch (baseType) {
+      case 0:
+      case 2: {
+        const v = view.getUint8(offset);
+        return v === 0xff ? null : v;
+      }
+      case 10: {
+        const v = view.getUint8(offset);
+        return v === 0 ? null : v;
+      }
+      case 1: {
+        const v = view.getInt8(offset);
+        return v === 0x7f ? null : v;
+      }
+      case 13:
+        return view.getUint8(offset);
+      case 3: {
+        const v = view.getInt16(offset, littleEndian);
+        return v === 0x7fff ? null : v;
+      }
+      case 4: {
+        const v = view.getUint16(offset, littleEndian);
+        return v === 0xffff ? null : v;
+      }
+      case 11: {
+        const v = view.getUint16(offset, littleEndian);
+        return v === 0 ? null : v;
+      }
+      case 5: {
+        const v = view.getInt32(offset, littleEndian);
+        return v === 0x7fffffff ? null : v;
+      }
+      case 6: {
+        const v = view.getUint32(offset, littleEndian);
+        return v === 0xffffffff ? null : v;
+      }
+      case 12: {
+        const v = view.getUint32(offset, littleEndian);
+        return v === 0 ? null : v;
+      }
+      case 8: {
+        const v = view.getFloat32(offset, littleEndian);
+        return Number.isFinite(v) ? v : null;
+      }
+      case 9: {
+        const v = view.getFloat64(offset, littleEndian);
+        return Number.isFinite(v) ? v : null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  function haversineM(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  const SEMICIRCLE_TO_DEG = 180 / 2 ** 31;
+
+  /**
+   * Parses a FIT file's bytes. Throws a plain Error when the bytes are not a
+   * FIT file or carry no session message — the caller shows the message and
+   * leaves manual entry untouched.
+   */
+  function parseFitRide(bytes) {
+    if (bytes.byteLength < 16) throw new Error('That file is too small to be a FIT ride file.');
+    const view = new DataView(bytes);
+    const headerSize = view.getUint8(0);
+    const signature = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+    if ((headerSize !== 12 && headerSize !== 14) || signature !== '.FIT') {
+      throw new Error("That doesn't look like a FIT file.");
+    }
+    const dataSize = view.getUint32(4, true);
+    const dataEnd = Math.min(bytes.byteLength, headerSize + dataSize);
+
+    const defs = new Map();
+    let offset = headerSize;
+
+    let session = null;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let sawPosition = false;
+
+    while (offset < dataEnd) {
+      const header = view.getUint8(offset);
+      offset += 1;
+      const compressed = (header & 0x80) !== 0;
+      const isDefinition = !compressed && (header & 0x40) !== 0;
+      const hasDevFields = !compressed && (header & 0x20) !== 0;
+      const localType = compressed ? (header >> 5) & 0x03 : header & 0x0f;
+
+      if (isDefinition) {
+        if (offset + 5 > dataEnd) break;
+        const littleEndian = view.getUint8(offset + 1) === 0;
+        const globalNum = littleEndian ? view.getUint16(offset + 2, true) : view.getUint16(offset + 2, false);
+        const numFields = view.getUint8(offset + 4);
+        offset += 5;
+        const fields = [];
+        let totalSize = 0;
+        for (let i = 0; i < numFields; i++) {
+          if (offset + 3 > dataEnd) break;
+          const num = view.getUint8(offset);
+          const size = view.getUint8(offset + 1);
+          const baseType = view.getUint8(offset + 2) & 0x1f;
+          fields.push({ num, size, baseType });
+          totalSize += size;
+          offset += 3;
+        }
+        if (hasDevFields) {
+          if (offset >= dataEnd) break;
+          const numDev = view.getUint8(offset);
+          offset += 1;
+          for (let i = 0; i < numDev; i++) {
+            if (offset + 3 > dataEnd) break;
+            totalSize += view.getUint8(offset + 1);
+            offset += 3;
+          }
+        }
+        defs.set(localType, { globalNum, littleEndian, fields, totalSize });
+        continue;
+      }
+
+      const def = defs.get(localType);
+      if (!def) break; // data message with no definition — file is malformed
+      if (offset + def.totalSize > dataEnd) break;
+
+      if (def.globalNum === 18 && session == null) {
+        const values = {};
+        let p = offset;
+        for (const f of def.fields) {
+          const baseSize = BASE_TYPE_SIZE[f.baseType] ?? 1;
+          values[f.num] = f.size >= baseSize ? readFitValue(view, p, f.baseType, def.littleEndian) : null;
+          p += f.size;
+        }
+        session = values;
+      } else if (def.globalNum === 20) {
+        let p = offset;
+        let lat = null;
+        let lon = null;
+        for (const f of def.fields) {
+          if (f.num === 0 || f.num === 1) {
+            const v = readFitValue(view, p, f.baseType, def.littleEndian);
+            if (f.num === 0) lat = v;
+            else lon = v;
+          }
+          p += f.size;
+        }
+        if (lat != null && lon != null) {
+          const latDeg = lat * SEMICIRCLE_TO_DEG;
+          const lonDeg = lon * SEMICIRCLE_TO_DEG;
+          if (latDeg >= -90 && latDeg <= 90 && lonDeg >= -180 && lonDeg <= 180) {
+            sawPosition = true;
+            if (latDeg < minLat) minLat = latDeg;
+            if (latDeg > maxLat) maxLat = latDeg;
+            if (lonDeg < minLon) minLon = lonDeg;
+            if (lonDeg > maxLon) maxLon = lonDeg;
+          }
+        }
+      }
+      offset += def.totalSize;
+    }
+
+    if (!session) throw new Error('No ride session found in that file.');
+
+    // Session message (global 18) field numbers, per the FIT profile:
+    // 2 start_time, 7 total_elapsed_time, 8 total_timer_time, 9 total_distance,
+    // 11 total_calories, 14 avg_speed, 15 max_speed, 16 avg_heart_rate,
+    // 17 max_heart_rate, 18 avg_cadence, 20 avg_power, 34 normalized_power.
+    // Scaled fields are divided by their profile scale: speeds are stored in
+    // mm/s, so /1000 gives m/s and ×3.6 more gives the km/h kept here.
+    const startRaw = session[2];
+    const timerRaw = session[8] ?? session[7];
+    if (startRaw == null || timerRaw == null) {
+      throw new Error("That file's session is missing its start or duration.");
+    }
+    const distanceRaw = session[9];
+    const hrOrNull = (v) => (v == null || v === 0 ? null : v);
+    const speedKmh = (v) => (v == null ? null : (v / 1000) * 3.6);
+
+    let gpsSpreadM = 0;
+    if (sawPosition) {
+      gpsSpreadM = Math.max(
+        haversineM(minLat, minLon, maxLat, maxLon),
+        haversineM(minLat, maxLon, maxLat, minLon),
+      );
+    }
+
+    return {
+      startMs: (startRaw + FIT_EPOCH_S) * 1000,
+      timerSeconds: timerRaw / 1000,
+      distanceKm: distanceRaw == null ? null : distanceRaw / 100000,
+      avgPower: hrOrNull(session[20]),
+      normalizedPower: hrOrNull(session[34]),
+      avgHr: hrOrNull(session[16]),
+      maxHr: hrOrNull(session[17]),
+      calories: session[11] ?? null,
+      avgCadence: hrOrNull(session[18]),
+      avgSpeedKmh: speedKmh(session[14]),
+      maxSpeedKmh: speedKmh(session[15]),
+      gpsSpreadM,
+    };
+  }
+
+  // YYYY-MM-DD for an instant in the viewer's local timezone.
+  function localDateISO(ms) {
+    const d = new Date(ms);
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  }
+
+  /* ---------------- ride metrics ---------------- */
+
+  // Ride metrics imported from a Wahoo FIT file; any bike session (Free
+  // Ride, Bike 1, Bike 2) can carry them (all null = manual entry).
+  const RIDE_METRIC_FIELDS = ['distanceKm', 'avgPower', 'normalizedPower', 'avgHr', 'maxHr', 'calories', 'avgCadence', 'avgSpeedKmh', 'maxSpeedKmh'];
+
+  // The metrics a session actually stores: only bike templates may carry
+  // them — strength templates store nulls no matter what was handed in
+  // (the prototype's rideMetricsToStore). Values that are not finite
+  // numbers become null.
+  function rideMetricsToStore(template, source) {
+    const out = {};
+    const ride = isRideTemplate(template);
+    for (const field of RIDE_METRIC_FIELDS) {
+      const v = ride && source ? source[field] : null;
+      out[field] = typeof v === 'number' && Number.isFinite(v) ? v : null;
+    }
+    return out;
+  }
+
+  // The metrics object a stored session carries, or null when every field
+  // is null (the session was logged by hand).
+  function rideMetricsOf(source) {
+    if (!source) return null;
+    const out = {};
+    let any = false;
+    for (const field of RIDE_METRIC_FIELDS) {
+      const v = source[field];
+      out[field] = typeof v === 'number' && Number.isFinite(v) ? v : null;
+      if (out[field] != null) any = true;
+    }
+    return any ? out : null;
+  }
+
   /* ---------------- storage ---------------- */
 
   function getStorage() {
@@ -720,6 +1043,7 @@
       feeling: s.feeling ?? '',
       durationMin: s.durationMin ?? null,
       bikeTag: s.template === 'Bike1' ? (s.bikeTag ?? null) : null,
+      ...rideMetricsToStore(s.template, s),
       createdAt: typeof s.createdAt === 'string' ? s.createdAt : '',
       exercises: [...s.exercises]
         .sort((a, b) => a.order - b.order)
@@ -772,6 +1096,17 @@
     const tag = s.bikeTag ?? null;
     if (tag !== null && !BIKE_TAGS.includes(tag)) return `session ${s.id} has an invalid bike tag`;
     if (tag !== null && s.template !== 'Bike1') return `session ${s.id} carries a bike tag on a non-Bike 1 session`;
+    // Ride metrics mirror the prototype's zod limits; absent/null is always
+    // fine (exports from before FIT import have none of these fields).
+    if (!isNum(s.distanceKm ?? null, 0, 5000)) return `session ${s.id} has an invalid distance`;
+    if (!(s.avgPower == null || isIntIn(s.avgPower, 0, 3000))) return `session ${s.id} has an invalid average power`;
+    if (!(s.normalizedPower == null || isIntIn(s.normalizedPower, 0, 3000))) return `session ${s.id} has an invalid normalized power`;
+    if (!(s.avgHr == null || isIntIn(s.avgHr, 0, 300))) return `session ${s.id} has an invalid average heart rate`;
+    if (!(s.maxHr == null || isIntIn(s.maxHr, 0, 300))) return `session ${s.id} has an invalid max heart rate`;
+    if (!(s.calories == null || isIntIn(s.calories, 0, 50000))) return `session ${s.id} has invalid calories`;
+    if (!(s.avgCadence == null || isIntIn(s.avgCadence, 0, 300))) return `session ${s.id} has an invalid average cadence`;
+    if (!isNum(s.avgSpeedKmh ?? null, 0, 300)) return `session ${s.id} has an invalid average speed`;
+    if (!isNum(s.maxSpeedKmh ?? null, 0, 300)) return `session ${s.id} has an invalid max speed`;
     if (s.createdAt != null && typeof s.createdAt !== 'string') return `session ${s.id} has an invalid createdAt`;
     if (!Array.isArray(s.exercises) || s.exercises.length < 1 || s.exercises.length > 12) return `session ${s.id} must have 1–12 exercises`;
     const orders = new Set();
@@ -1016,6 +1351,70 @@
     return `Last: ${mins} min${wTxt} · ${prettyDate(last.date)}`;
   }
 
+  // Human-facing duration for a session's total minutes: under an hour reads
+  // "45 min"; an hour or more reads "3 h 13 min", or "2 h" when the remainder
+  // is zero. Display only — stored values stay plain minutes.
+  function fmtDuration(minutes) {
+    const total = Math.round(minutes);
+    if (total < 60) return `${total} min`;
+    const h = Math.floor(total / 60);
+    const rem = total % 60;
+    return rem === 0 ? `${h} h` : `${h} h ${rem} min`;
+  }
+
+  // Imported ride distance in both units: kilometers as stored (1 decimal)
+  // plus miles = km × 0.621371 (1 decimal), e.g. "77.5 km · 48.2 mi".
+  // Display only — stored values stay kilometers.
+  function fmtDistance(km) {
+    return `${km.toFixed(1)} km · ${(km * 0.621371).toFixed(1)} mi`;
+  }
+
+  // Imported ride speed in both units: kilometers per hour as stored
+  // (1 decimal) plus miles per hour = km/h × 0.621371 (1 decimal), e.g.
+  // "24.1 km/h · 15.0 mph". Display only — stored values stay km/h.
+  function fmtSpeed(kmh) {
+    return `${kmh.toFixed(1)} km/h · ${(kmh * 0.621371).toFixed(1)} mph`;
+  }
+
+  // Cadence and speed items appended after calories on both ride-metrics
+  // lines (import confirmation and History detail). Each item appears only
+  // when the file carried it — an absent cadence is omitted, never zero.
+  function appendCadenceSpeed(parts, m) {
+    if (m.avgCadence != null) parts.push(`Avg cadence ${m.avgCadence} rpm`);
+    if (m.avgSpeedKmh != null) parts.push(`Avg speed ${fmtSpeed(m.avgSpeedKmh)}`);
+    if (m.maxSpeedKmh != null) parts.push(`Max speed ${fmtSpeed(m.maxSpeedKmh)}`);
+  }
+
+  // One-line summary of a parsed FIT ride, shown in the bike loggers so the
+  // user can confirm they picked the right file before saving. The trailing
+  // place label is the place the session will actually be saved with: a Free
+  // Ride's place comes from the file's GPS spread, while Bike 1 / Bike 2
+  // sessions always stay on the trainer.
+  function fitSummaryText(r, placeLabel) {
+    const parts = [fmtDuration(r.timerSeconds / 60)];
+    if (r.distanceKm != null) parts.push(fmtDistance(r.distanceKm));
+    if (r.normalizedPower != null) parts.push(`NP ${r.normalizedPower} W`);
+    if (r.avgPower != null) parts.push(`Avg ${r.avgPower} W`);
+    if (r.avgHr != null) parts.push(`HR ${r.avgHr} avg`);
+    if (r.calories != null) parts.push(`${r.calories} kcal`);
+    appendCadenceSpeed(parts, r);
+    parts.push(placeLabel);
+    return parts.join(' · ');
+  }
+
+  // One-line summary of the ride metrics stored on a session, shown in the
+  // History detail. Null when the session was logged by hand.
+  function rideMetricsLine(m) {
+    const parts = [];
+    if (m.distanceKm != null) parts.push(fmtDistance(m.distanceKm));
+    if (m.normalizedPower != null) parts.push(`NP ${m.normalizedPower} W`);
+    if (m.avgPower != null) parts.push(`Avg ${m.avgPower} W`);
+    if (m.avgHr != null) parts.push(`HR ${m.avgHr} avg${m.maxHr != null ? ` / ${m.maxHr} max` : ''}`);
+    if (m.calories != null) parts.push(`${m.calories} kcal`);
+    appendCadenceSpeed(parts, m);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
+
   const numStr = (v) => (v == null ? '' : String(v));
 
   function buildDraft(template, place, week, lastMap, existing = null, bike1Tag = 'FTP1') {
@@ -1036,6 +1435,7 @@
         notes: existing.notes,
         feeling: existing.feeling,
         durationMin: numStr(existing.durationMin),
+        ride: rideMetricsOf(existing),
         exercises: existing.exercises.map((e, i) => {
           const block = blocks ? blocks.find((b) => b.name === e.name) : null;
           return {
@@ -1080,7 +1480,7 @@
       });
       return {
         sessionId: null, scheduledTag: parseBike1Tag(tag) || 'FTP1', date: todayISO(), template,
-        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', durationMin: '', exercises,
+        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', durationMin: '', ride: null, exercises,
       };
     }
     const tpl = templateById(template);
@@ -1102,7 +1502,7 @@
     }
     return {
       sessionId: null, scheduledTag: 'FTP1', date: todayISO(), template, place, week,
-      bikeTag: null, notes: '', feeling: '', durationMin: '', exercises,
+      bikeTag: null, notes: '', feeling: '', durationMin: '', ride: null, exercises,
     };
   }
 
@@ -1119,6 +1519,7 @@
       feeling: d.feeling,
       durationMin: parse(d.durationMin),
       bikeTag: d.template === 'Bike1' ? d.bikeTag : null,
+      ...rideMetricsToStore(d.template, d.ride),
       createdAt,
       exercises: d.exercises.map((e, ei) => ({
         name: e.name,
@@ -1138,6 +1539,12 @@
   let currentView = 'start';
   let draft = null;
   let draftError = '';
+  // Wahoo FIT import (bike loggers): the last successful parse this draft
+  // visit, the Bike 1 auto-tick verdict, and the last parse error. All
+  // three reset whenever a new draft opens.
+  let fitSummary = null;
+  let fitError = '';
+  let fitBike1Note = null;
   let savedFlash = false;
   let savedTimer = null;
   let weekOverride = null;
@@ -1172,6 +1579,7 @@
         : templateById(tid).exercises.map((e) => exerciseNameFor(e, placeSel));
     draft = buildDraft(tid, placeSel, week, lastMapFor(names), null, d.nextBike1Tag);
     draftError = '';
+    resetFitState();
     savedFlash = false;
     render();
   }
@@ -1351,6 +1759,26 @@
           <input type="number" inputmode="numeric" aria-label="Duration in minutes" placeholder="60" value="${esc(d.durationMin)}" data-wt-input="durationMin">
         </label>
       </div>
+      ${bike ? `
+      <div class="wt_fit_card">
+        <div class="wt_fit_head">
+          <div class="wt_fit_text">
+            <p class="wt_fit_title">Rode it on the Wahoo?</p>
+            <p class="wt_dim_text">${freeRide
+              ? "Import the ride's .fit file — date, minutes and place fill in, and its distance, power and heart rate are saved with the session."
+              : d.template === 'Bike2'
+                ? "Import the ride's .fit file — date and the endurance block's minutes fill in, and its distance, power and heart rate are saved with the session."
+                : "Import the ride's .fit file — the date fills in and its distance, power and heart rate are saved with the session. If the file covers the whole workout, every set is ticked for you; a shorter file leaves the sets for you to tick."}</p>
+          </div>
+          <button type="button" class="wt_fit_btn" data-wt-action="fit-pick">Import .fit</button>
+        </div>
+        <input type="file" accept=".fit" aria-label="Import Wahoo file (.fit)" data-wt-fit-file hidden>
+        ${fitSummary ? `
+        <p class="wt_fit_summary">From the file: ${esc(fitSummaryText(fitSummary, freeRide ? (fitSummary.gpsSpreadM > 100 ? 'Outdoors' : 'Trainer') : 'Trainer'))} — check the fields below, then save as usual.${fitBike1Note === 'full' ? ' Full workout in file — all sets ticked.' : fitBike1Note === 'partial' ? ' Partial workout — tick the sets you completed.' : ''}</p>`
+        : d.ride ? `
+        <p class="wt_dim_text">This session carries imported ride data (${esc(rideMetricsLine(d.ride))}). Importing another file replaces it.</p>` : ''}
+        ${fitError ? `<p class="wt_fit_error" role="alert">Couldn't import that file — ${esc(fitError)} You can still log the ride by hand below.</p>` : ''}
+      </div>` : ''}
       ${freeRide
         ? `<div class="wt_variant"><span class="wt_label">Where</span>${placeButtons([['trainer', '🚴 Trainer'], ['outdoors', '🌳 Outdoors']], 'logger-place')}</div>`
         : bike
@@ -1424,6 +1852,69 @@
     </div>`;
   }
 
+  /**
+   * Applies a parsed FIT ride to the open bike draft (mutates it) and
+   * returns the Bike 1 note: 'full' | 'partial' | null. Every bike template
+   * gets the ride's date (from its start, local time) and its parsed
+   * metrics, which ride along on the draft and are stored on save. What
+   * else the file fills in depends on the template:
+   * - Free Ride: minutes from the timer time, and place from the GPS spread
+   *   (>100 m of movement = outdoors, otherwise trainer).
+   * - Bike 2: the endurance block's minutes from the timer time (any extra
+   *   set the user added, like a flush spin, is left alone). Place stays
+   *   Trainer — no GPS detection for the prescribed bike days.
+   * - Bike 1 (progressions and Half Monty alike): the prescribed sets stay
+   *   exactly as planned UNLESS the file's timer time covers at least 95% of
+   *   the variant's planned Wahoo-clock total (see bike1PlannedWahooSeconds)
+   *   — then Wahoo ran the workout start to finish, so every set is
+   *   pre-ticked done (prescribed minutes untouched) and the note says
+   *   'full'. Below the threshold the note is 'partial'. MAP Progression 2
+   *   has no planned total and never auto-ticks (note null). Either way the
+   *   progression tag and FTP/MAP alternation never see the import.
+   */
+  function applyFitRideToDraft(d, ride) {
+    const minutes = String(Math.round(ride.timerSeconds / 60));
+    const plannedSeconds = d.template === 'Bike1' ? bike1PlannedWahooSeconds(d.bikeTag) : null;
+    const autoTick = plannedSeconds != null && ride.timerSeconds >= 0.95 * plannedSeconds;
+    const metrics = rideMetricsToStore(d.template, ride);
+    d.date = localDateISO(ride.startMs);
+    d.ride = metrics;
+    if (isFreeRide(d.template)) {
+      d.place = ride.gpsSpreadM > 100 ? 'outdoors' : 'trainer';
+      const first = d.exercises[0]?.sets[0];
+      if (first) first.minutes = minutes;
+    } else if (d.template === 'Bike2') {
+      const endurance = d.exercises.find((e) => e.slot === 'Endurance');
+      const first = endurance?.sets[0];
+      if (first) first.minutes = minutes;
+    } else if (autoTick) {
+      for (const e of d.exercises) for (const s of e.sets) s.done = true;
+    }
+    return plannedSeconds == null ? null : autoTick ? 'full' : 'partial';
+  }
+
+  // Reads a Wahoo .fit file and pre-fills the bike draft from it. A file
+  // that won't parse shows a plain error and changes nothing.
+  async function importFitFile(file) {
+    fitError = '';
+    try {
+      const ride = parseFitRide(await file.arrayBuffer());
+      fitSummary = ride;
+      fitBike1Note = applyFitRideToDraft(draft, ride);
+    } catch (e) {
+      fitSummary = null;
+      fitBike1Note = null;
+      fitError = e instanceof Error ? e.message : "Couldn't read that file.";
+    }
+    render();
+  }
+
+  function resetFitState() {
+    fitSummary = null;
+    fitError = '';
+    fitBike1Note = null;
+  }
+
   function saveDraft() {
     const d = draft;
     if (!d) return;
@@ -1495,6 +1986,11 @@
           </div>`).join('')}
           ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
           ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${full.durationMin} min</p>` : ''}
+          ${rideMetricsLine(full) ? `
+          <div class="wt_ride_metrics">
+            <p class="wt_ride_metrics_title">Ride Metrics</p>
+            <p class="wt_ride_metrics_line">${esc(rideMetricsLine(full))}</p>
+          </div>` : ''}
           <div class="wt_detail_actions">
             <button type="button" class="wt_primary_btn" data-wt-action="edit-session" data-id="${s.id}">Edit session</button>
             ${confirmDeleteId === s.id ? `
@@ -1877,6 +2373,7 @@
         break;
       case 'settings-toggle':
         draft = null;
+        resetFitState();
         currentView = currentView === 'settings' ? 'start' : 'settings';
         render();
         break;
@@ -1898,6 +2395,7 @@
         savedFlash = false;
         draft = null;
         draftError = '';
+        resetFitState();
         render();
         break;
       case 'logger-place': {
@@ -1966,6 +2464,9 @@
         draft.feeling = draft.feeling === el.dataset.feeling ? '' : el.dataset.feeling;
         render();
         break;
+      case 'fit-pick':
+        root.querySelector('[data-wt-fit-file]')?.click();
+        break;
       case 'save-session':
         saveDraft();
         break;
@@ -1981,6 +2482,7 @@
         if (full) {
           draft = buildDraft(full.template, full.place, full.week, new Map(), full);
           draftError = '';
+          resetFitState();
           savedFlash = false;
           render();
         }
@@ -2098,6 +2600,11 @@
       el.value = '';
       if (file) handleImportFile(file);
     }
+    if (el.hasAttribute('data-wt-fit-file')) {
+      const file = el.files && el.files[0];
+      el.value = '';
+      if (file && draft) importFitFile(file);
+    }
   }
 
   function onKeydown(event) {
@@ -2120,6 +2627,7 @@
     if (gear) {
       gear.addEventListener('click', () => {
         draft = null;
+        resetFitState();
         const entering = currentView !== 'settings';
         currentView = entering ? 'settings' : 'start';
         gear.setAttribute('aria-expanded', String(entering));
@@ -2140,6 +2648,17 @@
     bike1Blocks,
     halfMontyBlocks,
     freeRideBlocks,
+    bike1PlannedWahooSeconds,
+    parseFitRide,
+    localDateISO,
+    rideMetricsToStore,
+    rideMetricsOf,
+    fmtDuration,
+    fmtDistance,
+    fmtSpeed,
+    fitSummaryText,
+    rideMetricsLine,
+    applyFitRideToDraft,
     loadState,
     saveData,
     storedRawNow,

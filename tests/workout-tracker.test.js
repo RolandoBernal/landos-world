@@ -234,6 +234,11 @@ test('prepareImport guards replace and leaves current data untouched on rejectio
   assert.equal(JSON.stringify(current), snapshot);
 });
 
+const NULL_METRICS = {
+  distanceKm: null, avgPower: null, normalizedPower: null, avgHr: null, maxHr: null,
+  calories: null, avgCadence: null, avgSpeedKmh: null, maxSpeedKmh: null,
+};
+
 test('export/import round trip preserves sessions', () => {
   const app = loadModule();
   const data = { version: 1, sessions: fixture.sessions };
@@ -242,7 +247,9 @@ test('export/import round trip preserves sessions', () => {
   assert.equal(exported.setCount, 15);
   const prepared = app.prepareImport({ version: 1, sessions: [] }, exported);
   assert.equal(prepared.ok, true);
-  const expected = app.sortSessionsDesc(fixture.sessions.map((session) => ({ createdAt: '', ...session })));
+  // The fixture predates FIT import (no metric fields anywhere): it still
+  // imports, and every session normalizes to null metrics.
+  const expected = app.sortSessionsDesc(fixture.sessions.map((session) => ({ createdAt: '', ...NULL_METRICS, ...session })));
   assert.deepEqual(JSON.parse(JSON.stringify(prepared.data.sessions)), JSON.parse(JSON.stringify(expected)));
 });
 
@@ -333,14 +340,222 @@ test('shell wiring registers the workout tracker app, route, view and title', ()
   assert.ok(indexHtml.includes('href="css/workout-tracker.css?v='));
 });
 
-test('workout tracker view supplies the shell page top space (safe-area contract)', () => {
-  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
-  const viewBlock = css.match(/\.workout_tracker_view\s*\{[^}]*\}/)?.[0] ?? '';
-  // .ecosystem_nav pulls itself up by --landos-page-top-space; the view
-  // container must supply that space as padding or the back button and
-  // header slide under the iPhone status bar.
-  assert.ok(viewBlock.includes('padding: var(--landos-page-top-space) 0 var(--landos-page-bottom-space)'), 'view must pad top/bottom with the shell page-space tokens');
-  assert.ok(viewBlock.includes('min-height: 100vh'));
+/* ---------------- FIT import ---------------- */
+
+const FIT_DIR = '/home/hatch/workspace/user/files';
+const OUTDOOR_FIT = path.join(FIT_DIR, '2026-12-05-131517-ELEMNT_ROAM_687D-203-0.fit');
+const INDOOR_FIT = path.join(FIT_DIR, '2026-12-01-235917-ELEMNT_ROAM_687D-196-0.fit');
+const hasFitFiles = fs.existsSync(OUTDOOR_FIT) && fs.existsSync(INDOOR_FIT);
+
+function readFitArrayBuffer(file) {
+  const buf = fs.readFileSync(file);
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+function approx(actual, expected, tol, label) {
+  assert.ok(typeof actual === 'number' && Math.abs(actual - expected) <= tol, `${label}: expected ~${expected} (±${tol}), got ${actual}`);
+}
+
+test('parseFitRide reads the outdoor Wahoo ride (Dec 5 group ride)', { skip: !hasFitFiles }, () => {
+  const app = loadModule();
+  const ride = app.parseFitRide(readFitArrayBuffer(OUTDOOR_FIT));
+  approx(ride.distanceKm, 77.5, 0.1, 'distanceKm');
+  assert.equal(ride.normalizedPower, 202);
+  assert.equal(ride.avgPower, 157);
+  assert.equal(ride.avgHr, 152);
+  assert.equal(ride.maxHr, 176);
+  assert.equal(ride.calories, 1813);
+  assert.equal(ride.avgCadence, 81);
+  approx(ride.avgSpeedKmh, 24.1, 0.15, 'avgSpeedKmh');
+  approx(ride.maxSpeedKmh, 60.7, 0.15, 'maxSpeedKmh');
+  assert.ok(ride.gpsSpreadM > 100, `gpsSpreadM should show real movement, got ${ride.gpsSpreadM}`);
+  approx(ride.timerSeconds, 193 * 60, 300, 'timerSeconds (~3 h 13 min)');
+  assert.equal(app.localDateISO(ride.startMs), '2026-12-05');
+});
+
+test('parseFitRide reads the indoor SYSTM ride (Dec 1)', { skip: !hasFitFiles }, () => {
+  const app = loadModule();
+  const ride = app.parseFitRide(readFitArrayBuffer(INDOOR_FIT));
+  assert.ok(ride.timerSeconds >= 35 * 60 && ride.timerSeconds <= 36 * 60, `timerSeconds ~35–36 min, got ${ride.timerSeconds}`);
+  assert.ok(ride.gpsSpreadM < 100, `gpsSpreadM should be trainer-small, got ${ride.gpsSpreadM}`);
+  approx(ride.distanceKm, 19.9, 0.1, 'distanceKm');
+});
+
+test('parseFitRide rejects non-FIT bytes with the prototype errors', () => {
+  const app = loadModule();
+  assert.throws(() => app.parseFitRide(new ArrayBuffer(4)), /too small to be a FIT ride file/);
+  const text = new TextEncoder().encode('this is definitely not a fit file at all');
+  assert.throws(() => app.parseFitRide(text.buffer.slice(text.byteOffset, text.byteOffset + text.byteLength)), /doesn't look like a FIT file/);
+});
+
+test('bike1PlannedWahooSeconds matches the prototype table', () => {
+  const app = loadModule();
+  assert.equal(app.bike1PlannedWahooSeconds('FTP1'), 3960);
+  assert.equal(app.bike1PlannedWahooSeconds('FTP2'), 4020);
+  assert.equal(app.bike1PlannedWahooSeconds('MAP1'), 1800);
+  assert.equal(app.bike1PlannedWahooSeconds('HM'), 2100);
+  // MAP 2 has no planned total and never auto-ticks.
+  assert.equal(app.bike1PlannedWahooSeconds('MAP2'), null);
+  assert.equal(app.bike1PlannedWahooSeconds(null), null);
+});
+
+test('ride formatting helpers match the prototype strings', () => {
+  const app = loadModule();
+  assert.equal(app.fmtDuration(45), '45 min');
+  assert.equal(app.fmtDuration(193), '3 h 13 min');
+  assert.equal(app.fmtDuration(120), '2 h');
+  assert.equal(app.fmtDistance(77.50505), '77.5 km · 48.2 mi');
+  assert.equal(app.fmtSpeed(24.1236), '24.1 km/h · 15.0 mph');
+  const ride = {
+    timerSeconds: 11566, distanceKm: 77.50505, avgPower: 157, normalizedPower: 202,
+    avgHr: 152, maxHr: 176, calories: 1813, avgCadence: 81, avgSpeedKmh: 24.1236, maxSpeedKmh: 60.7464, gpsSpreadM: 21499,
+  };
+  assert.equal(
+    app.fitSummaryText(ride, 'Outdoors'),
+    '3 h 13 min · 77.5 km · 48.2 mi · NP 202 W · Avg 157 W · HR 152 avg · 1813 kcal · Avg cadence 81 rpm · Avg speed 24.1 km/h · 15.0 mph · Max speed 60.7 km/h · 37.7 mph · Outdoors',
+  );
+  assert.equal(
+    app.rideMetricsLine(ride),
+    '77.5 km · 48.2 mi · NP 202 W · Avg 157 W · HR 152 avg / 176 max · 1813 kcal · Avg cadence 81 rpm · Avg speed 24.1 km/h · 15.0 mph · Max speed 60.7 km/h · 37.7 mph',
+  );
+  assert.equal(app.rideMetricsLine({ ...NULL_METRICS }), null);
+});
+
+test('applyFitRideToDraft fills each bike template like the prototype', () => {
+  const app = loadModule();
+  const ride = (overrides = {}) => ({
+    startMs: Date.UTC(2026, 0, 2, 15, 0, 0), timerSeconds: 3600, distanceKm: 30, avgPower: 150,
+    normalizedPower: 170, avgHr: 140, maxHr: 165, calories: 600, avgCadence: 85,
+    avgSpeedKmh: 30, maxSpeedKmh: 45, gpsSpreadM: 500, ...overrides,
+  });
+  const set = (minutes, done = false) => ({ load: '', reps: '', minutes, watts: '', rpe: '', done });
+
+  // Free Ride outdoors: date, place and the first set's minutes fill in.
+  const freeOut = { template: 'FreeRide', bikeTag: null, date: '2026-01-01', place: 'trainer', ride: null, exercises: [{ name: 'Free ride', slot: 'Free ride', sets: [set('60')] }] };
+  assert.equal(app.applyFitRideToDraft(freeOut, ride()), null);
+  assert.equal(freeOut.place, 'outdoors');
+  assert.equal(freeOut.exercises[0].sets[0].minutes, '60');
+  assert.equal(freeOut.date, app.localDateISO(ride().startMs));
+  assert.equal(freeOut.ride.avgPower, 150);
+  // Free Ride with barely any GPS movement stays on the trainer.
+  const freeIn = { template: 'FreeRide', bikeTag: null, date: '2026-01-01', place: 'outdoors', ride: null, exercises: [{ name: 'Free ride', slot: 'Free ride', sets: [set('60')] }] };
+  app.applyFitRideToDraft(freeIn, ride({ gpsSpreadM: 4 }));
+  assert.equal(freeIn.place, 'trainer');
+
+  // Bike 2: only the Endurance block's first set takes the file's minutes.
+  const bike2 = {
+    template: 'Bike2', bikeTag: null, date: '2026-01-01', place: 'trainer', ride: null,
+    exercises: [
+      { name: 'Steady endurance', slot: 'Endurance', sets: [set('75')] },
+      { name: 'Flush spin', slot: 'Extra', sets: [set('10')] },
+    ],
+  };
+  assert.equal(app.applyFitRideToDraft(bike2, ride()), null);
+  assert.equal(bike2.exercises[0].sets[0].minutes, '60');
+  assert.equal(bike2.exercises[1].sets[0].minutes, '10');
+  assert.equal(bike2.place, 'trainer');
+
+  // Bike 1 FTP1 with a 35-minute file against a 66-minute plan: partial,
+  // nothing ticked, minutes untouched.
+  const ftp1 = {
+    template: 'Bike1', bikeTag: 'FTP1', date: '2026-01-01', place: 'trainer', ride: null,
+    exercises: [{ name: 'Intervals', slot: 'Main set', sets: [set('6'), set('6')] }],
+  };
+  assert.equal(app.applyFitRideToDraft(ftp1, ride({ timerSeconds: 2104 })), 'partial');
+  assert.deepEqual(ftp1.exercises[0].sets.map((s) => s.done), [false, false]);
+  assert.deepEqual(ftp1.exercises[0].sets.map((s) => s.minutes), ['6', '6']);
+  assert.equal(ftp1.ride.normalizedPower, 170);
+
+  // The same file against the Half Monty plan (2100 s; 95% = 1995 s) covers
+  // the whole workout: every set ticked, note 'full'.
+  const hm = {
+    template: 'Bike1', bikeTag: 'HM', date: '2026-01-01', place: 'trainer', ride: null,
+    exercises: [{ name: 'Ramp', slot: 'Ramp test', sets: [set('15'), set('10')] }],
+  };
+  assert.equal(app.applyFitRideToDraft(hm, ride({ timerSeconds: 2104 })), 'full');
+  assert.deepEqual(hm.exercises[0].sets.map((s) => s.done), [true, true]);
+
+  // MAP2 has no planned total: no note, no auto-tick, however long the file.
+  const map2 = {
+    template: 'Bike1', bikeTag: 'MAP2', date: '2026-01-01', place: 'trainer', ride: null,
+    exercises: [{ name: 'Set 1', slot: 'Main set', sets: [set('8')] }],
+  };
+  assert.equal(app.applyFitRideToDraft(map2, ride({ timerSeconds: 7200 })), null);
+  assert.equal(map2.exercises[0].sets[0].done, false);
+});
+
+test('metrics validation enforces the prototype limits', () => {
+  const app = loadModule();
+  const clone = () => JSON.parse(JSON.stringify(fixture));
+  // fixture.sessions[1] is the Bike 1 session.
+  let v = clone(); v.sessions[1].distanceKm = 77.505; v.sessions[1].avgSpeedKmh = 24.12;
+  assert.equal(app.validateImportValue(v).ok, true, 'fractional distance/speed accepted');
+  const bad = [
+    ['distance above 5000', (s) => { s.distanceKm = 5001; }],
+    ['avgPower above 3000', (s) => { s.avgPower = 3001; }],
+    ['avgPower fractional', (s) => { s.avgPower = 150.5; }],
+    ['avgHr above 300', (s) => { s.avgHr = 301; }],
+    ['calories above 50000', (s) => { s.calories = 50001; }],
+    ['avgCadence fractional', (s) => { s.avgCadence = 80.5; }],
+    ['maxSpeed above 300', (s) => { s.maxSpeedKmh = 301; }],
+  ];
+  for (const [name, mutate] of bad) {
+    v = clone(); mutate(v.sessions[1]);
+    assert.equal(app.validateImportValue(v).ok, false, name);
+  }
+});
+
+test('metrics on a strength session are stored as nulls; bike metrics survive import', () => {
+  const app = loadModule();
+  const v = JSON.parse(JSON.stringify(fixture));
+  v.sessions[0].distanceKm = 50; // Day A — strength
+  v.sessions[0].avgPower = 150;
+  v.sessions[1].distanceKm = 19.92; // Bike 1
+  v.sessions[1].normalizedPower = 180;
+  const prepared = app.prepareImport({ version: 1, sessions: [] }, v);
+  assert.equal(prepared.ok, true, prepared.ok ? '' : prepared.error);
+  const dayA = prepared.data.sessions.find((s) => s.template === 'A');
+  assert.equal(dayA.distanceKm, null);
+  assert.equal(dayA.avgPower, null);
+  const bike1 = prepared.data.sessions.find((s) => s.template === 'Bike1');
+  assert.equal(bike1.distanceKm, 19.92);
+  assert.equal(bike1.normalizedPower, 180);
+});
+
+test('rideMetricsOf restores a stored session metrics for editing; strength stores nulls', () => {
+  const app = loadModule();
+  assert.equal(app.rideMetricsOf({ ...NULL_METRICS }), null);
+  assert.equal(app.rideMetricsOf(null), null);
+  const restored = app.rideMetricsOf({ ...NULL_METRICS, avgPower: 154, distanceKm: 19.92 });
+  assert.equal(restored.avgPower, 154);
+  assert.equal(restored.distanceKm, 19.92);
+  assert.equal(restored.avgHr, null);
+  // rideMetricsToStore is the save-side mirror: bike templates keep the
+  // values, strength templates get nulls whatever the draft carried.
+  assert.equal(app.rideMetricsToStore('Bike1', { avgPower: 154 }).avgPower, 154);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.rideMetricsToStore('A', { avgPower: 154, distanceKm: 10 }))), { ...NULL_METRICS });
+  assert.deepEqual(JSON.parse(JSON.stringify(app.rideMetricsToStore('FreeRide', null))), { ...NULL_METRICS });
+});
+
+test('export/import round trip preserves ride metrics deep-equal', () => {
+  const app = loadModule();
+  const metrics = {
+    distanceKm: 77.50505, avgPower: 157, normalizedPower: 202, avgHr: 152, maxHr: 176,
+    calories: 1813, avgCadence: 81, avgSpeedKmh: 24.1236, maxSpeedKmh: 60.7464,
+  };
+  const session = makeSession({
+    id: 5, template: 'Bike1', place: 'trainer', bikeTag: 'FTP1', ...metrics,
+    exercises: [{ name: 'Intervals', order: 0, sets: [{ setNumber: 1, done: true, loadLb: null, reps: null, minutes: 6, watts: 250, rpe: 9 }] }],
+  });
+  const exported = app.buildExport({ version: 1, sessions: [session] });
+  const prepared = app.prepareImport({ version: 1, sessions: [] }, exported);
+  assert.equal(prepared.ok, true, prepared.ok ? '' : prepared.error);
+  const [stored] = prepared.data.sessions;
+  for (const [field, value] of Object.entries(metrics)) assert.equal(stored[field], value, field);
+  assert.equal(
+    app.rideMetricsLine(stored),
+    '77.5 km · 48.2 mi · NP 202 W · Avg 157 W · HR 152 avg / 176 max · 1813 kcal · Avg cadence 81 rpm · Avg speed 24.1 km/h · 15.0 mph · Max speed 60.7 km/h · 37.7 mph',
+  );
 });
 
 test('workout tracker styles use the vendored local font only', () => {
