@@ -49,6 +49,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
   <link rel="stylesheet" href="css/violet-futbol-game-tracker.css?v=20260919-2">
   <link rel="stylesheet" href="css/road-bike-checklist.css?v=20260822-4">
   <link rel="stylesheet" href="css/maintenance-total.css?v=20260918-1">
+  <link rel="stylesheet" href="css/workout-tracker.css?v=20261204-1">
   <link rel="stylesheet" href="violet-dineros/styles.css">
   <link rel="stylesheet" href="css/status-scrim.css">
   <script defer src="js/status-scrim.js"></script>
@@ -369,6 +370,24 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
           <path class="settings_close_icon" d="M6 6l12 12M18 6 6 18"/></svg></button></div></div>
     <main class="maintenance_total_app" id="maintenance-total-root" aria-label="iMaintenanceTotal"><p>Loading maintenance manager...</p></main>
   </div>
+  <div class="workout_tracker_view app_theme app_theme--workout-tracker" id="workout-tracker-view" hidden>
+    <nav class="ecosystem_nav" aria-label="Lando's World app navigation" data-ecosystem-nav>
+      <a class="ecosystem_nav_back" href="#/" aria-label="Return to Lando's World home">
+        <span class="ecosystem_nav_arrow" aria-hidden="true">←</span>
+        <span>Lando's World</span>
+      </a>
+    </nav>
+    <div class="digit_clock_header">
+      <div class="digit_clock_header_row">
+        <div class="digit_clock_brand lando_world_brand">
+          <img class="digit_clock_logo" src="icons/workout-tracker.png" alt="" aria-hidden="true">
+          <span class="digit_clock_title">Workout Tracker</span>
+        </div>
+        <button type="button" class="digit_clock_menu_toggle" id="lwwt_settings_toggle" aria-label="Settings" title="Settings" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><path class="settings_close_icon" d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+    </div>
+    <main class="workout_tracker_app" id="workout-tracker-root" aria-label="Workout Tracker"><p>Loading workout tracker...</p></main>
+  </div>
   <div id="violet-dineros-view" hidden>
     <div class="shell lwvd-scope">
       <header>
@@ -561,6 +580,20 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         route: 'maintenance-total',
         accent: 'maintenance-total',
         theme: 'maintenance-total',
+      },
+      {
+        id: 'workout-tracker',
+        settingsTitle: 'Workout Tracker (LWWT)',
+        iconSrc: 'icons/workout-tracker.png',
+        iconAlt: '',
+        iconClass: 'clock_utility_icon--exact',
+        title: 'Workout Tracker',
+        description: 'Your offseason strength and bike tracker — log sets, follow the rotation.',
+        buttonId: 'open-workout-tracker',
+        buttonLabel: 'Open Workout Tracker',
+        route: 'workout-tracker',
+        accent: 'workout-tracker',
+        theme: 'workout-tracker',
       },
       {
         id: 'road-bike-checklist',
@@ -1075,6 +1108,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       'violet-futbol-game-tracker',
       'road-bike-checklist',
       'maintenance-total',
+      'workout-tracker',
       'violet-dineros',
     ]);
     const LANDO_SCROLL_RESTORATION_SUPPORTED = 'scrollRestoration' in window.history;
@@ -1095,6 +1129,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         'violet-futbol-game-tracker': document.getElementById('violet-futbol-game-tracker-view'),
         'road-bike-checklist': document.getElementById('road-bike-checklist-view'),
         'maintenance-total': document.getElementById('maintenance-total-view'),
+        'workout-tracker': document.getElementById('workout-tracker-view'),
         'violet-dineros': document.getElementById('violet-dineros-view'),
       };
       Object.entries(views).forEach(([name, element]) => {
@@ -1114,6 +1149,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       if (viewName === 'violet-futbol-game-tracker') return 'Violet Futbol Game Tracker';
       if (viewName === 'road-bike-checklist') return 'Road Bike Trip Checklist';
       if (viewName === 'maintenance-total') return 'iMaintenanceTotal';
+      if (viewName === 'workout-tracker') return 'Workout Tracker';
       if (viewName === 'violet-dineros') return 'Violet Dineros';
       return "Lando's World";
     }
@@ -1861,6 +1897,7 @@ ${dateLongParts.year}`;
   <script src="js/violet-futbol-game-tracker.js?v=20260919-2"></script>
   <script src="js/road-bike-checklist.js?v=20260812-1"></script>
   <script src="js/maintenance-total-v2.js?v=20260917-1"></script>
+  <script src="js/workout-tracker.js?v=20261204-1"></script>
 </body>
 
 </html>

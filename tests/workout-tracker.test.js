@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const projectRoot = path.resolve(new URL('..', import.meta.url).pathname);
+const moduleSource = fs.readFileSync(path.join(projectRoot, 'js/workout-tracker.js'), 'utf8');
+const fixture = JSON.parse(fs.readFileSync(new URL('fixtures/workout-tracker-export.json', import.meta.url), 'utf8'));
+const STORAGE_KEY = 'lando-world:workout-tracker:v1';
+
+function createStorage(initial = {}) {
+  const values = new Map(Object.entries(initial));
+  return {
+    failSet: false,
+    getItem(key) { return values.has(key) ? values.get(key) : null; },
+    setItem(key, value) {
+      if (this.failSet) throw new Error('QuotaExceededError');
+      values.set(key, String(value));
+    },
+    removeItem(key) { values.delete(key); },
+    raw(key) { return values.get(key); },
+  };
+}
+
+function loadModule(storage = createStorage()) {
+  const documentStub = {
+    readyState: 'complete',
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener: () => {},
+  };
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    document: documentStub,
+    window: {
+      localStorage: storage,
+      addEventListener: () => {},
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    },
+  };
+  sandbox.window.document = documentStub;
+  vm.createContext(sandbox);
+  vm.runInContext(moduleSource, sandbox, { filename: 'js/workout-tracker.js' });
+  return sandbox.window.LandoLWWT;
+}
+
+function makeSession(overrides = {}) {
+  return {
+    id: 1,
+    date: '2026-11-20',
+    template: 'A',
+    place: 'gym',
+    week: 1,
+    phase: 'Foundation',
+    bikeTag: null,
+    durationMin: null,
+    feeling: null,
+    notes: '',
+    exercises: [
+      {
+        name: 'Barbell back squat',
+        slot: 'Main lift',
+        order: 1,
+        sets: [{ setNumber: 1, done: true, loadLb: 100, reps: 8, minutes: null, watts: null, rpe: 7 }],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test('loadState returns empty state when nothing is stored', () => {
+  const app = loadModule();
+  const loaded = app.loadState(createStorage());
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.data.sessions.length, 0);
+});
+
+test('loadState protects unreadable or unsupported stored values', () => {
+  const app = loadModule();
+  for (const raw of ['not json', '{"version":2,"sessions":[]}', '{"version":1,"sessions":"nope"}', '[]']) {
+    const loaded = app.loadState(createStorage({ [STORAGE_KEY]: raw }));
+    assert.equal(loaded.status, 'blocked', raw);
+  }
+});
+
+test('loadState sorts stored sessions newest first', () => {
+  const app = loadModule();
+  const storage = createStorage({
+    [STORAGE_KEY]: JSON.stringify({ version: 1, sessions: [makeSession({ id: 1, date: '2026-11-01' }), makeSession({ id: 2, date: '2026-11-05' })] }),
+  });
+  const loaded = app.loadState(storage);
+  assert.equal(loaded.status, 'ok');
+  assert.deepEqual([...loaded.data.sessions.map((s) => s.id)], [2, 1]);
+});
+
+test('rotation follows A, Bike1, B, Bike2, C and ignores Free Ride', () => {
+  const app = loadModule();
+  assert.equal(app.getDashboard([]).nextTemplate, 'A');
+  assert.equal(app.getDashboard([makeSession({ template: 'A' })]).nextTemplate, 'Bike1');
+  assert.equal(app.getDashboard([makeSession({ template: 'Bike1', bikeTag: 'FTP1', place: 'trainer' })]).nextTemplate, 'B');
+  assert.equal(app.getDashboard([makeSession({ template: 'B' })]).nextTemplate, 'Bike2');
+  assert.equal(app.getDashboard([makeSession({ template: 'Bike2', place: 'trainer' })]).nextTemplate, 'C');
+  assert.equal(app.getDashboard([makeSession({ template: 'C' })]).nextTemplate, 'A');
+  const withFreeRide = app.getDashboard(fixture.sessions);
+  assert.equal(withFreeRide.nextTemplate, 'B');
+  assert.equal(withFreeRide.programSessions, 3);
+});
+
+test('nextBike1Tag alternates FTP/MAP, caps steps at 2, skips HM and untagged', () => {
+  const app = loadModule();
+  const bike = (tag, extra = {}) => makeSession({ template: 'Bike1', place: 'trainer', bikeTag: tag, ...extra });
+  // nextBike1Tag takes Bike 1 sessions newest first, like the prototype action.
+  const newestFirst = (...tags) => tags.map((tag) => bike(tag)).reverse();
+  assert.equal(app.nextBike1Tag([]), 'FTP1');
+  assert.equal(app.nextBike1Tag(newestFirst('FTP1')), 'MAP1');
+  assert.equal(app.nextBike1Tag(newestFirst('FTP1', 'MAP1')), 'FTP2');
+  assert.equal(app.nextBike1Tag(newestFirst('FTP1', 'MAP1', 'FTP2')), 'MAP2');
+  assert.equal(app.nextBike1Tag(newestFirst('FTP1', 'MAP1', 'FTP2', 'MAP2')), 'FTP2');
+  assert.equal(app.nextBike1Tag(newestFirst('HM')), 'FTP1');
+  assert.equal(app.nextBike1Tag(newestFirst(null)), 'FTP1');
+  assert.equal(app.nextBike1Tag(newestFirst('HM', 'FTP1')), 'MAP1');
+  assert.equal(app.nextBike1Tag(fixture.sessions), 'MAP1');
+});
+
+test('suggested week advances every five program sessions and caps at 12', () => {
+  const app = loadModule();
+  const program = (n) => Array.from({ length: n }, (_, i) => makeSession({ id: i + 1 }));
+  assert.equal(app.suggestedWeek([]), 1);
+  assert.equal(app.suggestedWeek(program(4)), 1);
+  assert.equal(app.suggestedWeek(program(5)), 2);
+  assert.equal(app.suggestedWeek(program(59)), 12);
+  assert.equal(app.suggestedWeek(program(60)), 12);
+  assert.equal(app.suggestedWeek(program(500)), 12);
+  // Free Ride sessions do not advance the program week.
+  assert.equal(app.suggestedWeek([makeSession({ template: 'FreeRide', place: 'outdoors' })]), 1);
+});
+
+test('sessionSummary counts done sets, volume and minutes', () => {
+  const app = loadModule();
+  const dayA = fixture.sessions.find((s) => s.id === 3);
+  const summary = app.summarizeSession(dayA);
+  assert.equal(summary.doneSets, 6);
+  assert.equal(summary.totalVolume, 135 * 23 + 95 * 26);
+  const bike1 = fixture.sessions.find((s) => s.id === 1);
+  assert.equal(app.summarizeSession(bike1).totalMinutes, 50);
+  const pending = makeSession({ exercises: [{ name: 'X', slot: 'Main lift', order: 1, sets: [{ setNumber: 1, done: false, loadLb: 50, reps: 5, minutes: null, watts: null, rpe: null }] }] });
+  assert.equal(app.summarizeSession(pending).totalVolume, 0);
+});
+
+test('getLastPerformance and progress points follow prototype ordering', () => {
+  const app = loadModule();
+  const [last] = app.getLastPerformance(fixture.sessions, ['Barbell back squat']);
+  assert.equal(last.date, '2026-11-20');
+  assert.equal(last.sets[0].loadLb, 135);
+  assert.equal(app.getLastPerformance(fixture.sessions, ['Barbell back squat'], 3).length, 0);
+
+  const older = makeSession({ id: 9, date: '2026-11-20' });
+  const newer = makeSession({ id: 10, date: '2026-11-20', exercises: [{ name: 'Barbell back squat', slot: 'Main lift', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 150, reps: 5, minutes: null, watts: null, rpe: 9 }] }] });
+  const points = app.getProgressPoints([newer, older], 'Barbell back squat');
+  assert.deepEqual([...points.map((p) => p.sessionId)], [9, 10]);
+  assert.equal(points[1].bestLoad, 150);
+  assert.equal(points[0].volume, 800);
+});
+
+test('bike progress excludes Half Monty from Bike 1 and Free Ride from both', () => {
+  const app = loadModule();
+  const hm = makeSession({
+    id: 20, template: 'Bike1', place: 'trainer', bikeTag: 'HM',
+    exercises: [{ name: 'Ramp', slot: 'Test', order: 1, sets: [{ setNumber: 1, done: true, loadLb: null, reps: null, minutes: 20, watts: 300, rpe: null }] }],
+  });
+  const series = app.getBikeProgress([...fixture.sessions, hm]);
+  const bike1 = series.find((entry) => entry.template === 'Bike1');
+  const bike2 = series.find((entry) => entry.template === 'Bike2');
+  assert.equal(bike1.points.length, 1);
+  assert.equal(bike1.points[0].totalMinutes, 50);
+  assert.equal(bike2.points.length, 1);
+  assert.equal(bike2.points[0].totalMinutes, 60);
+});
+
+test('import validation accepts the representative fixture', () => {
+  const app = loadModule();
+  const result = app.validateImportValue(fixture);
+  assert.equal(result.ok, true, result.ok ? '' : result.error);
+  // The fixture has setNumber 1..3 in two different exercises: legal.
+  assert.equal(result.sessions.length, 4);
+});
+
+test('import validation rejects bad values', () => {
+  const app = loadModule();
+  const clone = () => JSON.parse(JSON.stringify(fixture));
+  const cases = [];
+  let v = clone(); v.sessions[0].template = 'Z'; cases.push(['bad template enum', v]);
+  v = clone(); v.sessions[0].week = 13; cases.push(['week above 12', v]);
+  v = clone(); v.sessions[0].date = '2026-02-30'; cases.push(['impossible date', v]);
+  v = clone(); v.sessions[1].id = v.sessions[0].id; cases.push(['duplicate session id', v]);
+  v = clone(); v.sessions[0].exercises[0].sets[1].setNumber = 1; cases.push(['duplicate setNumber within one exercise', v]);
+  v = clone(); v.sessionCount = 99; cases.push(['session count mismatch', v]);
+  v = clone(); v.setCount = 1; cases.push(['set count mismatch', v]);
+  v = clone(); v.sessions[0].bikeTag = 'FTP1'; cases.push(['bikeTag on a strength session', v]);
+  v = clone(); v.sessions[0].exercises[0].sets[0].reps = 1.5; cases.push(['non-integer reps', v]);
+  v = clone(); v.sessions[0].exercises[1].order = 0; cases.push(['duplicate exercise order', v]);
+  for (const [name, value] of cases) {
+    const result = app.validateImportValue(value);
+    assert.equal(result.ok, false, name);
+  }
+});
+
+test('prepareImport guards replace and leaves current data untouched on rejection', () => {
+  const app = loadModule();
+  const current = { version: 1, sessions: [makeSession({ id: 7 })] };
+  const snapshot = JSON.stringify(current);
+
+  const intoEmpty = app.prepareImport({ version: 1, sessions: [] }, fixture);
+  assert.equal(intoEmpty.ok, true);
+  assert.equal(intoEmpty.data.sessions[0].template, 'FreeRide');
+
+  const needsReplace = app.prepareImport(current, fixture);
+  assert.equal(needsReplace.ok, false);
+  assert.equal(needsReplace.needsReplace, true);
+
+  const bad = JSON.parse(JSON.stringify(fixture));
+  bad.sessionCount = 42;
+  const rejected = app.prepareImport(current, bad, { replace: true });
+  assert.equal(rejected.ok, false);
+  assert.equal(JSON.stringify(current), snapshot);
+
+  const replaced = app.prepareImport(current, fixture, { replace: true });
+  assert.equal(replaced.ok, true);
+  assert.equal(JSON.stringify(current), snapshot);
+});
+
+test('export/import round trip preserves sessions', () => {
+  const app = loadModule();
+  const data = { version: 1, sessions: fixture.sessions };
+  const exported = app.buildExport(data);
+  assert.equal(exported.sessionCount, 4);
+  assert.equal(exported.setCount, 15);
+  const prepared = app.prepareImport({ version: 1, sessions: [] }, exported);
+  assert.equal(prepared.ok, true);
+  const expected = app.sortSessionsDesc(fixture.sessions.map((session) => ({ createdAt: '', ...session })));
+  assert.deepEqual(JSON.parse(JSON.stringify(prepared.data.sessions)), JSON.parse(JSON.stringify(expected)));
+});
+
+test('planSessionChange merges a stale instance save into the fresh list', () => {
+  const app = loadModule();
+  const fresh = [makeSession({ id: 1 }), makeSession({ id: 2, date: '2026-11-22', template: 'B' })];
+  // A new session planned against the fresh list takes the next fresh id and
+  // keeps every session another instance saved in the meantime.
+  const planned = app.planSessionChange(fresh, { type: 'upsert', session: makeSession({ id: 0, date: '2026-11-21' }), mustExist: false });
+  assert.equal(planned.session.id, 3);
+  assert.deepEqual([...planned.sessions.map((s) => s.id)].sort((x, y) => x - y), [1, 2, 3]);
+  // An edit replaces its fresh target and preserves the stored createdAt.
+  const edited = app.planSessionChange(fresh, { type: 'upsert', session: makeSession({ id: 2, notes: 'edited', createdAt: 'placeholder' }), mustExist: true });
+  assert.equal(edited.session.notes, 'edited');
+  assert.equal(edited.session.createdAt, fresh[1].createdAt);
+  assert.equal(edited.sessions.length, 2);
+  // An edit whose target was deleted elsewhere is a conflict, not a write.
+  assert.equal(app.planSessionChange(fresh, { type: 'upsert', session: makeSession({ id: 99 }), mustExist: true }), null);
+  // Delete applies to the fresh list; deleting an absent id is a no-op.
+  assert.deepEqual([...app.planSessionChange(fresh, { type: 'delete', id: 1 }).sessions.map((s) => s.id)], [2]);
+  assert.equal(app.planSessionChange(fresh, { type: 'delete', id: 99 }).sessions.length, 2);
+});
+
+test('replaceIsStale detects another instance writing since this one loaded', () => {
+  const storage = createStorage();
+  const a = loadModule(storage);
+  const b = loadModule(storage);
+  a.loadState(storage);
+  b.loadState(storage);
+  assert.equal(a.replaceIsStale(storage), false);
+  // Instance B saves a workout while A sits open on its older snapshot.
+  assert.equal(b.saveData({ version: 1, sessions: [makeSession({ id: 1 })] }, storage), true);
+  assert.equal(a.replaceIsStale(storage), true);
+  // Once A re-reads storage it is current again, and its own write keeps it so.
+  a.loadState(storage);
+  assert.equal(a.replaceIsStale(storage), false);
+  assert.equal(a.saveData({ version: 1, sessions: [makeSession({ id: 1 }), makeSession({ id: 2 })] }, storage), true);
+  assert.equal(a.replaceIsStale(storage), false);
+});
+
+test('saveData writes once and a failed write keeps the old value', () => {
+  const app = loadModule();
+  const storage = createStorage();
+  const data = { version: 1, sessions: [makeSession({ id: 1 })] };
+  assert.equal(app.saveData(data, storage), true);
+  const storedBefore = storage.raw(STORAGE_KEY);
+  storage.failSet = true;
+  assert.equal(app.saveData({ version: 1, sessions: [] }, storage), false);
+  assert.equal(storage.raw(STORAGE_KEY), storedBefore);
+  const loaded = app.loadState(storage);
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.data.sessions.length, 1);
+});
+
+test('every LWWT runtime file is in the allowlist and the service worker precache', () => {
+  const app = loadModule();
+  const allowlist = fs.readFileSync(path.join(projectRoot, 'scripts/pages-runtime-allowlist.mjs'), 'utf8');
+  const serviceWorker = fs.readFileSync(path.join(projectRoot, 'service-worker.js'), 'utf8');
+  const runtimeFiles = new Set([
+    'js/workout-tracker.js',
+    'css/workout-tracker.css',
+    'icons/workout-tracker.png',
+    'icons/workout-tracker.svg',
+    'fonts/barlow-condensed-500-latin.woff2',
+    'fonts/barlow-condensed-600-latin.woff2',
+    'fonts/barlow-condensed-700-latin.woff2',
+    'fonts/barlow-condensed-OFL.txt',
+  ]);
+  for (const file of Object.values(app.ILLUSTRATIONS)) runtimeFiles.add(`assets/workout-tracker/${file}`);
+  assert.equal(runtimeFiles.size, 36);
+  for (const file of runtimeFiles) {
+    assert.ok(fs.existsSync(path.join(projectRoot, file)), `missing file ${file}`);
+    assert.ok(allowlist.includes(`'${file}'`), `allowlist missing ${file}`);
+    assert.ok(serviceWorker.includes(`'./${file}'`), `precache missing ${file}`);
+  }
+});
+
+test('shell wiring registers the workout tracker app, route, view and title', () => {
+  const indexHtml = fs.readFileSync(path.join(projectRoot, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="workout-tracker-view"'));
+  assert.ok(indexHtml.includes('id="workout-tracker-root"'));
+  assert.ok(indexHtml.includes("settingsTitle: 'Workout Tracker (LWWT)'"));
+  assert.ok(indexHtml.indexOf("id: 'maintenance-total'") < indexHtml.indexOf("id: 'workout-tracker'"));
+  assert.ok(indexHtml.includes("'workout-tracker',\n      'violet-dineros',"));
+  assert.ok(indexHtml.includes("'workout-tracker': document.getElementById('workout-tracker-view')"));
+  assert.ok(indexHtml.includes("if (viewName === 'workout-tracker') return 'Workout Tracker';"));
+  assert.ok(indexHtml.includes('src="js/workout-tracker.js?v='));
+  assert.ok(indexHtml.includes('href="css/workout-tracker.css?v='));
+});
+
+test('workout tracker styles use the vendored local font only', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
+  assert.ok(css.includes('url("../fonts/barlow-condensed-500-latin.woff2")'));
+  assert.ok(!css.includes('fonts.googleapis.com'));
+  assert.ok(!css.includes('fonts.gstatic.com'));
+});
