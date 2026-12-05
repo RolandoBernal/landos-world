@@ -34,6 +34,14 @@
   --wt-primary-text: #14211e;
   --wt-good: #5cb87e;
   --wt-danger: #f08a80;
+  /* Shell page contract (same as .digit_clock_app): the container supplies
+     the top/bottom page space and .ecosystem_nav pulls itself up into the
+     top space with a negative margin. Without this padding the nav's
+     negative margin drags the back button and header under the iPhone
+     status bar / notch. */
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: var(--landos-page-top-space) 0 var(--landos-page-bottom-space);
   background: var(--wt-bg);
   color: var(--wt-text);
 }
