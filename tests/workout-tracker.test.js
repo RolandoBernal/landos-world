@@ -558,6 +558,16 @@ test('export/import round trip preserves ride metrics deep-equal', () => {
   );
 });
 
+test('workout tracker view supplies the shell page top space (safe-area contract)', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
+  const viewBlock = css.match(/\.workout_tracker_view\s*\{[^}]*\}/)?.[0] ?? '';
+  // .ecosystem_nav pulls itself up by --landos-page-top-space; the view
+  // container must supply that space as padding or the back button and
+  // header slide under the iPhone status bar.
+  assert.ok(viewBlock.includes('padding: var(--landos-page-top-space) 0 var(--landos-page-bottom-space)'), 'view must pad top/bottom with the shell page-space tokens');
+  assert.ok(viewBlock.includes('min-height: 100vh'));
+});
+
 test('workout tracker styles use the vendored local font only', () => {
   const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
   assert.ok(css.includes('url("../fonts/barlow-condensed-500-latin.woff2")'));

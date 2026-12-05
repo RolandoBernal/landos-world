@@ -166,6 +166,18 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(ticked).toBe(total);
   });
 
+  test('the view keeps the shell page top space so the header clears the status bar', async ({ page }) => {
+    await openFresh(page);
+    // Desktop Chromium reports a zero safe-area inset, so the top space
+    // resolves to its 1rem floor; on a notched iPhone it resolves to the
+    // inset instead. Either way the container must carry the padding the
+    // ecosystem nav's negative margin assumes.
+    const paddingTop = await view(page).evaluate((el) => window.getComputedStyle(el).paddingTop);
+    expect(paddingTop).toBe('16px');
+    const backTop = await page.locator('#workout-tracker-view .ecosystem_nav_back').evaluate((el) => el.getBoundingClientRect().top);
+    expect(backTop).toBeGreaterThanOrEqual(0);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
