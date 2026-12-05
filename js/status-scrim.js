@@ -12,6 +12,7 @@
     ['/violet-sprints', 'sprints'], ['/violet-futbol-game-tracker', 'vfgt'],
     ['/road-bike-checklist', 'checklist'], ['/maintenance-total', 'imt'],
     ['/violet-dineros', 'lwvd'],
+    ['/workout-tracker', 'lwwt'],
   ]);
   function update() {
     const installed = nativeApp || standalone.matches || navigator.standalone === true;
