@@ -50,6 +50,17 @@
      OS-dark phone paints the controls dark inside the light theme. */
   color-scheme: dark;
 }
+/* iOS paints a native control from the control's OWN color-scheme: the
+   view-level pin above does not reach the closed select there (device
+   check on PROD 2026-12-06-159: the Progress picker still rendered dark
+   in the light theme). LLT's sensor page sets it on the select itself —
+   do the same for every LWWT control. */
+.workout_tracker_view select,
+.workout_tracker_view input,
+.workout_tracker_view textarea { color-scheme: dark; }
+:root[data-theme="light"] .workout_tracker_view select,
+:root[data-theme="light"] .workout_tracker_view input,
+:root[data-theme="light"] .workout_tracker_view textarea { color-scheme: light; }
 :root[data-theme="light"] .workout_tracker_view {
   color-scheme: light;
   --wt-bg: #f5f4ee;
@@ -252,9 +263,15 @@
 .wt_empty_text { max-width: 20rem; margin: 0.5rem auto 0; font-size: 0.875rem; color: var(--wt-dim); }
 
 /* Guide sheet */
-.wt_sheet_wrap { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+/* The wrap starts below the status area (the shell page-top space, the
+   same clearance the view itself uses) instead of at inset 0, and the
+   sheet's height is capped against the wrap — not vh, which iOS inflates
+   past the visible screen and let a tall sheet's title slide under the
+   status bar (device check on PROD 2026-12-06-159). LLT's fixed modals
+   pad by the safe-area inset for the same reason. */
+.wt_sheet_wrap { position: fixed; left: 0; right: 0; bottom: 0; top: var(--landos-page-top-space); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
 .wt_sheet_backdrop { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: rgba(0, 0, 0, 0.6); cursor: default; }
-.wt_sheet { position: relative; width: 100%; max-width: 32rem; max-height: 88vh; overflow-y: auto; background: var(--wt-surface); color: var(--wt-text); border: 1px solid var(--wt-border); border-radius: 1rem 1rem 0 0; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom)); box-shadow: 0 25px 50px rgba(0,0,0,0.35); }
+.wt_sheet { position: relative; width: 100%; max-width: 32rem; box-sizing: border-box; max-height: min(88dvh, calc(100% - 1rem)); overflow-y: auto; background: var(--wt-surface); color: var(--wt-text); border: 1px solid var(--wt-border); border-radius: 1rem 1rem 0 0; padding: 1rem 1rem max(1rem, env(safe-area-inset-bottom)); box-shadow: 0 25px 50px rgba(0,0,0,0.35); }
 @media (min-width: 640px) { .wt_sheet_wrap { align-items: center; } .wt_sheet { border-radius: 1rem; } }
 .wt_sheet_head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
 .wt_sheet_title { font-size: 1.875rem; font-weight: 700; text-transform: uppercase; line-height: 1; margin: 0; }

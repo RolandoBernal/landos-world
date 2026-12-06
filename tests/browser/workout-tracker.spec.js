@@ -321,6 +321,59 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(card.bg).not.toContain('rgb(240, 217, 172)');
   });
 
+  test('guide sheet title clears the status area and the Progress picker follows the theme', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(page);
+    // Seed sessions so the Progress tab has an exercise picker.
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
+    await expect(root(page)).toContainText('Imported 4 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
+    const sheet = root(page).locator('.wt_sheet');
+    await expect(sheet).toBeVisible();
+    // The sheet wrap must start at the shell's page top space — the zone
+    // the status scrim covers — and the title must sit below it. The old
+    // CSS anchored the wrap at inset 0 and capped the sheet by vh alone.
+    const geometry = await sheet.evaluate((el) => {
+      const token = parseFloat(getComputedStyle(document.querySelector('.workout_tracker_view')).paddingTop);
+      const wrap = el.closest('.wt_sheet_wrap').getBoundingClientRect();
+      const title = el.querySelector('.wt_sheet_title').getBoundingClientRect();
+      return { token, wrapTop: wrap.top, titleTop: title.top };
+    });
+    expect(Math.abs(geometry.wrapTop - geometry.token)).toBeLessThanOrEqual(1);
+    expect(geometry.titleTop).toBeGreaterThanOrEqual(geometry.token);
+    await sheet.getByRole('button', { name: /Close demo/ }).click();
+
+    // The Progress exercise select carries the theme's colour scheme on
+    // the control itself (iOS reads the element's own value).
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    const select = root(page).locator('select[data-wt-change="progress-exercise"]');
+    await page.evaluate(() => window.LandosTheme.setPreference('light'));
+    expect(await select.evaluate((el) => getComputedStyle(el).colorScheme)).toBe('light');
+    await page.evaluate(() => window.LandosTheme.setPreference('dark'));
+    expect(await select.evaluate((el) => getComputedStyle(el).colorScheme)).toBe('dark');
+  });
+
+  test('guide sheet stays below a simulated 59px status clearance on a short viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 600 });
+    await openFresh(page);
+    // Simulate a notched phone's clearance (Dynamic Island inset + the
+    // scrim's margin): Chromium's own inset is 0, so drive the token.
+    await page.evaluate(() => document.documentElement.style.setProperty('--landos-page-top-space', '59px'));
+    await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
+    const sheet = root(page).locator('.wt_sheet');
+    await expect(sheet).toBeVisible();
+    const geometry = await sheet.evaluate((el) => ({
+      sheetTop: el.getBoundingClientRect().top,
+      titleTop: el.querySelector('.wt_sheet_title').getBoundingClientRect().top,
+    }));
+    // With content-box sizing the cap excluded padding and borders and
+    // the sheet overflowed to ~41px, title ~58px — inside the 59px zone.
+    expect(geometry.sheetTop).toBeGreaterThanOrEqual(59);
+    expect(geometry.titleTop).toBeGreaterThanOrEqual(59);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
