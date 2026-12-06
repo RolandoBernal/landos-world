@@ -194,6 +194,87 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page)).not.toContainText('From the file:');
   });
 
+  test('history items open a session page like LLT, with a way back to the list', async ({ page }) => {
+    await openFresh(page);
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
+    await expect(root(page)).toContainText('Imported 4 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    const row = root(page).getByRole('button', { name: /Free Ride session/ });
+    await expect(row.locator('.wt_history_chev')).toHaveText('›');
+    await row.click();
+
+    // The list is replaced by the session page: back button, title, detail.
+    await expect(root(page).getByRole('button', { name: '← All Sessions' })).toBeVisible();
+    await expect(root(page).getByRole('heading', { name: /Free Ride/ })).toBeVisible();
+    await expect(root(page)).toContainText('Synthetic fixture ride.');
+    await expect(root(page).getByRole('button', { name: 'Edit session' })).toBeVisible();
+    await expect(root(page).getByRole('button', { name: /Bike 2 session/ })).toHaveCount(0);
+
+    await root(page).getByRole('button', { name: '← All Sessions' }).click();
+    await expect(root(page).getByRole('button', { name: /Bike 2 session/ })).toBeVisible();
+    await expect(root(page).getByRole('button', { name: '← All Sessions' })).toHaveCount(0);
+  });
+
+  test('opening a session deep in History starts its page at the top', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await openFresh(page);
+    // Seed a long list (20 sessions) whose oldest entry — the deepest row —
+    // is a long session (12 exercises x 8 sets, the validation maximum),
+    // via a generated export.
+    const mkSets = (n, load) => Array.from({ length: n }, (_, i) => ({ setNumber: i + 1, loadLb: load, reps: 8, minutes: null, watts: null, rpe: 7, done: true }));
+    const sessions = [];
+    for (let d = 2; d <= 20; d += 1) {
+      sessions.push({
+        id: d, date: `2026-11-${String(d).padStart(2, '0')}`, template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+        notes: '', feeling: '', durationMin: null, bikeTag: null, createdAt: '2026-11-20T00:00:00.000Z',
+        exercises: [{ name: 'Barbell back squat', order: 0, sets: mkSets(3, 100) }],
+      });
+    }
+    sessions.push({
+      id: 1, date: '2026-11-01', template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+      notes: 'A very long session.', feeling: '', durationMin: null, bikeTag: null, createdAt: '2026-11-01T00:00:00.000Z',
+      exercises: Array.from({ length: 12 }, (_, i) => ({ name: `Exercise ${i + 1}`, order: i, sets: mkSets(8, 50) })),
+    });
+    const payload = { version: 1, exportedAt: '2026-11-20T00:00:00.000Z', sessionCount: sessions.length, setCount: 153, sessions };
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles({ name: 'seed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+    await expect(root(page)).toContainText('Imported 20 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    // Scroll deep into the list and open the last row.
+    const lastRow = root(page).getByRole('button', { name: /Day A session/ }).last();
+    await lastRow.scrollIntoViewIfNeeded();
+    const listScroll = await page.evaluate(() => window.scrollY);
+    expect(listScroll).toBeGreaterThan(400);
+    await lastRow.click();
+
+    // The session page must start at its own top, not at the list's offset.
+    await expect(root(page).getByRole('button', { name: '← All Sessions' })).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const titleTop = await root(page).getByRole('heading', { name: /Day A/ }).evaluate((el) => el.getBoundingClientRect().top);
+    expect(titleTop).toBeGreaterThanOrEqual(0);
+
+    // A delete confirmation re-renders the same page: no scroll reset.
+    // (Clicks are dispatched directly so Playwright does not scroll the
+    // button into view first and mask the behaviour under test.)
+    await page.evaluate(() => window.scrollTo(0, 500));
+    expect(await page.evaluate(() => window.scrollY)).toBe(500);
+    await root(page).getByRole('button', { name: 'Delete', exact: true }).evaluate((el) => el.click());
+    await expect(root(page).getByRole('button', { name: 'Yes, delete' })).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(500);
+    await root(page).getByRole('button', { name: 'Keep it' }).evaluate((el) => el.click());
+    expect(await page.evaluate(() => window.scrollY)).toBe(500);
+
+    // Returning to All Sessions is a page entry: back to the top.
+    await root(page).getByRole('button', { name: '← All Sessions' }).evaluate((el) => el.click());
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(root(page).getByRole('button', { name: /Day A session/ }).first()).toBeVisible();
+  });
+
   test('the view keeps the shell page top space so the header clears the status bar', async ({ page }) => {
     await openFresh(page);
     // Desktop Chromium reports a zero safe-area inset, so the top space
