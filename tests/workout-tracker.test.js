@@ -605,6 +605,10 @@ test('native controls carry their own color-scheme and the guide sheet clears th
   const sheet = css.match(/\.wt_sheet \{([^}]*)\}/)[1];
   assert.ok(sheet.includes('max-height: min(88dvh, calc(100% - 1rem))'),
     'sheet height must be capped against the wrap, not the viewport');
+  // border-box, or the cap excludes the sheet's padding and borders and
+  // the sheet overflows the wrap upward into the status area anyway.
+  assert.ok(sheet.includes('box-sizing: border-box'),
+    'sheet must size its cap including padding and borders');
 });
 
 test('launcher keeps the workout tracker card a dark island in both themes', () => {

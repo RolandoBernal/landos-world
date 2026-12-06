@@ -355,6 +355,25 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(await select.evaluate((el) => getComputedStyle(el).colorScheme)).toBe('dark');
   });
 
+  test('guide sheet stays below a simulated 59px status clearance on a short viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 600 });
+    await openFresh(page);
+    // Simulate a notched phone's clearance (Dynamic Island inset + the
+    // scrim's margin): Chromium's own inset is 0, so drive the token.
+    await page.evaluate(() => document.documentElement.style.setProperty('--landos-page-top-space', '59px'));
+    await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
+    const sheet = root(page).locator('.wt_sheet');
+    await expect(sheet).toBeVisible();
+    const geometry = await sheet.evaluate((el) => ({
+      sheetTop: el.getBoundingClientRect().top,
+      titleTop: el.querySelector('.wt_sheet_title').getBoundingClientRect().top,
+    }));
+    // With content-box sizing the cap excluded padding and borders and
+    // the sheet overflowed to ~41px, title ~58px — inside the 59px zone.
+    expect(geometry.sheetTop).toBeGreaterThanOrEqual(59);
+    expect(geometry.titleTop).toBeGreaterThanOrEqual(59);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
