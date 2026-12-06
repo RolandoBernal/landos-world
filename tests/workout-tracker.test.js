@@ -586,6 +586,27 @@ test('workout tracker pins native controls to the app theme and keeps the hero b
     'light hero button keeps the amber fill');
 });
 
+test('native controls carry their own color-scheme and the guide sheet clears the status area', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
+  // iOS paints a native control from the control's OWN color-scheme; the
+  // view-level pin from #275 did not reach the closed select on device
+  // (PROD 159 check). The rule must name the controls themselves, the
+  // shape LLT's sensor page uses.
+  assert.ok(css.includes('.workout_tracker_view select,\n.workout_tracker_view input,\n.workout_tracker_view textarea { color-scheme: dark; }'),
+    'controls must pin color-scheme: dark on the elements');
+  assert.ok(css.includes(':root[data-theme="light"] .workout_tracker_view select,\n:root[data-theme="light"] .workout_tracker_view input,\n:root[data-theme="light"] .workout_tracker_view textarea { color-scheme: light; }'),
+    'controls must pin color-scheme: light on the elements in the light theme');
+  // The guide sheet is a fixed overlay: capped by vh it could still slide
+  // under the status bar on iOS (vh inflates past the visible screen;
+  // device check on PROD 159). The wrap must start at the shell page-top
+  // space and the sheet height must be capped against the wrap.
+  const wrap = css.match(/\.wt_sheet_wrap \{([^}]*)\}/)[1];
+  assert.ok(wrap.includes('top: var(--landos-page-top-space)'), 'sheet wrap must start below the status area');
+  const sheet = css.match(/\.wt_sheet \{([^}]*)\}/)[1];
+  assert.ok(sheet.includes('max-height: min(88dvh, calc(100% - 1rem))'),
+    'sheet height must be capped against the wrap, not the viewport');
+});
+
 test('launcher keeps the workout tracker card a dark island in both themes', () => {
   const css = fs.readFileSync(path.join(projectRoot, 'css/app-themes.css'), 'utf8');
   const block = css.match(/#lando-launcher \.app_theme--workout-tracker \{([^}]*)\}/);
