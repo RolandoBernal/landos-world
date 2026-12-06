@@ -568,6 +568,32 @@ test('workout tracker view supplies the shell page top space (safe-area contract
   assert.ok(viewBlock.includes('min-height: 100vh'));
 });
 
+test('workout tracker pins native controls to the app theme and keeps the hero button visible', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
+  // Native controls must follow the app theme, not the OS appearance:
+  // dark is the base palette, light gets its own scheme.
+  const viewBlock = css.match(/\.workout_tracker_view \{([\s\S]*?)\n\}/)[1];
+  assert.ok(viewBlock.includes('color-scheme: dark'), 'base (dark) view must pin color-scheme: dark');
+  const lightBlock = css.match(/:root\[data-theme="light"\] \.workout_tracker_view \{([\s\S]*?)\n\}/)[1];
+  assert.ok(lightBlock.includes('color-scheme: light'), 'light view must pin color-scheme: light');
+  // Dark theme: --wt-primary and --wt-accent are the same amber, so an
+  // accent-filled hero button would vanish into the amber hero. The base
+  // rule uses the ink pairing; light keeps the amber button.
+  const heroStart = css.match(/\.wt_hero_start \{([^}]*)\}/)[1];
+  assert.ok(heroStart.includes('background: var(--wt-primary-text)'), 'dark hero button must be ink-filled');
+  assert.ok(heroStart.includes('color: var(--wt-primary)'), 'dark hero button text must be the amber primary');
+  assert.ok(css.includes(':root[data-theme="light"] .wt_hero_start { background: var(--wt-accent); color: var(--wt-accent-ink); }'),
+    'light hero button keeps the amber fill');
+});
+
+test('launcher keeps the workout tracker card a dark island in both themes', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/app-themes.css'), 'utf8');
+  const block = css.match(/#lando-launcher \.app_theme--workout-tracker \{([^}]*)\}/);
+  assert.ok(block, 'launcher override for workout-tracker must exist');
+  assert.ok(block[1].includes('--app-accent-deep: #2e3a30'), 'card gradient must end at the dark green, not the light tan');
+  assert.ok(block[1].includes('--app-accent-soft: #f5c877'), 'card description must use the pale amber, not the light-theme brown');
+});
+
 test('workout tracker styles use the vendored local font only', () => {
   const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
   assert.ok(css.includes('url("../fonts/barlow-condensed-500-latin.woff2")'));

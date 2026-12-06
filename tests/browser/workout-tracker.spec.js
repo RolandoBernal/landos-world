@@ -206,6 +206,40 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(backTop).toBeGreaterThanOrEqual(0);
   });
 
+  test('hero start button reads as a button and the launcher card stays a dark island', async ({ page }) => {
+    await openFresh(page);
+    const heroStart = root(page).locator('.wt_hero_start');
+    const hero = root(page).locator('.wt_hero');
+    const colors = async () => ({
+      btn: await heroStart.evaluate((el) => getComputedStyle(el).backgroundColor),
+      hero: await hero.evaluate((el) => getComputedStyle(el).backgroundColor),
+    });
+    // Dark: amber hero, ink-filled button (the two ambers must not merge).
+    await page.evaluate(() => window.LandosTheme.setPreference('dark'));
+    let c = await colors();
+    expect(c.hero).toBe('rgb(233, 162, 59)');
+    expect(c.btn).toBe('rgb(20, 33, 30)');
+    // Light: dark hero, amber button.
+    await page.evaluate(() => window.LandosTheme.setPreference('light'));
+    c = await colors();
+    expect(c.hero).toBe('rgb(20, 33, 30)');
+    expect(c.btn).toBe('rgb(233, 162, 59)');
+
+    // The launcher card is a branded dark island even in the light theme:
+    // pale-amber description over the dark-green gradient end.
+    await page.goto('/#/');
+    const card = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button, a')].find((e) => e.textContent.includes('Open Workout Tracker'));
+      let el = btn;
+      for (let i = 0; i < 6 && el.parentElement; i += 1) { el = el.parentElement; if (el.classList.contains('clock_utility_card')) break; }
+      const desc = [...el.querySelectorAll('p')].find((p) => p.textContent.includes('offseason'));
+      return { bg: getComputedStyle(el).backgroundImage, desc: desc ? getComputedStyle(desc).color : null };
+    });
+    expect(card.desc).toBe('rgb(245, 200, 119)');
+    expect(card.bg).toContain('rgb(46, 58, 48)');
+    expect(card.bg).not.toContain('rgb(240, 217, 172)');
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();

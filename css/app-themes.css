@@ -229,6 +229,15 @@
   --app-accent-contrast: #ffffff;
 }
 
+#lando-launcher .app_theme--workout-tracker {
+  --app-accent: #e9a23b;
+  --app-accent-rgb: 233 162 59;
+  --app-accent-soft: #f5c877;
+  --app-accent-bg: #101613;
+  --app-accent-deep: #2e3a30;
+  --app-accent-contrast: #14211e;
+}
+
 /* Launcher cards stay as branded app islands while opened apps honor the shell theme. */
 #lando-launcher .app_theme--daily-chief-briefing,
 #lando-launcher .app_theme--weather {
