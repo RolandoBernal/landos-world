@@ -629,6 +629,16 @@ test('field selects carry the complete chevron rule, background-size included', 
   assert.ok(selectRule.includes('padding-inline-end: 3rem'), 'select needs room for the chevron');
 });
 
+test('settings primary buttons are full width like the other apps', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
+  // Settings action buttons (Download / Import / Reset) span the card,
+  // matching the full-width settings buttons in the other Lando's World
+  // apps; the base .wt_primary_btn stays content-width for inline use.
+  const rule = css.match(/\.wt_settings \.wt_primary_btn \{([^}]*)\}/);
+  assert.ok(rule, 'settings-scoped primary button rule must exist');
+  assert.ok(rule[1].includes('width: 100%'), 'settings primary buttons must span the card width');
+});
+
 test('launcher keeps the workout tracker card a dark island in both themes', () => {
   const css = fs.readFileSync(path.join(projectRoot, 'css/app-themes.css'), 'utf8');
   const block = css.match(/#lando-launcher \.app_theme--workout-tracker \{([^}]*)\}/);
