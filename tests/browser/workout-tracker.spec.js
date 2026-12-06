@@ -166,6 +166,34 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(ticked).toBe(total);
   });
 
+  test('a FIT read that finishes after leaving the workout cannot touch the next one', async ({ page }) => {
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Bike 1 workout', exact: true }).click();
+    await expect(root(page).getByText('Rode it on the Wahoo?')).toBeVisible();
+    // Hold the file read until the test releases it, so the import is
+    // still in flight while the user moves on.
+    await page.evaluate(() => {
+      const original = File.prototype.arrayBuffer;
+      window.__releaseFitRead = null;
+      File.prototype.arrayBuffer = function () {
+        const file = this;
+        return new Promise((resolve) => { window.__releaseFitRead = () => resolve(original.call(file)); });
+      };
+    });
+    await root(page).locator('[data-wt-fit-file]').setInputFiles(fitPath);
+    // Cancel Bike 1 and open Day A before the read completes.
+    await root(page).getByRole('button', { name: 'Cancel session' }).click();
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    const dateInput = root(page).locator('input[type="date"]');
+    const before = await dateInput.inputValue();
+    expect(before).not.toBe('2026-12-01');
+    await page.evaluate(() => window.__releaseFitRead());
+    await page.waitForTimeout(300);
+    // The Dec 1 file must not rewrite Day A: same date, no import summary.
+    await expect(dateInput).toHaveValue(before);
+    await expect(root(page)).not.toContainText('From the file:');
+  });
+
   test('the view keeps the shell page top space so the header clears the status bar', async ({ page }) => {
     await openFresh(page);
     // Desktop Chromium reports a zero safe-area inset, so the top space
