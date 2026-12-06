@@ -613,12 +613,13 @@ test('native controls carry their own color-scheme and the guide sheet clears th
 
 test('field selects carry the complete chevron rule, background-size included', () => {
   const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
-  // The shared .app_theme select rule sets the chevron gradients WITHOUT
-  // background-size; in WebKit the unsized gradients paint the whole
-  // control dark (reproduced under OS-dark in desktop WebKit — the
-  // device screenshots' dark box with the pale notch). The load-bearing
-  // line is background-size, which LLT's own select rule has and the
-  // shared copy dropped.
+  // The shared .app_theme select rule is complete, background-size
+  // included; what breaks LWWT's selects is the shared .wt_field
+  // rule's `background:` shorthand, which resets background-size to
+  // auto. In the light theme the shared override re-declares the
+  // chevron image at higher specificity, and WebKit then paints it
+  // unsized across the whole control (the device screenshots' dark
+  // box with the pale notch). The local rule restores the sizing.
   const selectRule = css.match(/\.wt_field select \{([^}]*)\}/)[1];
   assert.ok(selectRule.includes('appearance: none'), 'select must drop native appearance');
   assert.ok(selectRule.includes('linear-gradient(45deg, transparent 50%, currentColor 50%)'), 'chevron must be drawn in currentColor');

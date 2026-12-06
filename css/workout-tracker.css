@@ -183,18 +183,19 @@
   border: 1px solid var(--wt-border); background: var(--wt-surface); color: var(--wt-text);
   border-radius: 0.5rem; padding: 0.5rem 0.75rem; font-size: 1rem;
 }
-/* The closed select needs the COMPLETE chevron rule, not just
-   appearance: none. The shared .app_theme select rule (maintenance-
-   total.css) sets the two chevron linear-gradients but omits
-   background-size — in WebKit the unsized gradients paint the whole
-   control, covering the token background with a dark wedge and a pale
-   notch (reproduced in desktop WebKit under an OS-dark setting: the
-   exact dark box from the device screenshots, despite computed styles
-   reporting the cream surface colour). LLT's own select rule carries
-   background-size: 0.42rem, which confines the gradients to a small
-   chevron. This rule gives LWWT's selects that complete shape in its
-   own stylesheet; the color-scheme pins from #275/#277 were never the
-   mechanism and stay only as hints for the opened picker list. */
+/* The local select rule must re-declare the chevron sizing. The
+   shared .app_theme select rule (maintenance-total.css) is complete —
+   it sets background-size: .42rem — but the shared .wt_field rule
+   above paints the field background with the `background:` shorthand,
+   which resets background-size to auto. In the light theme the shared
+   light override re-declares the chevron background-image at higher
+   specificity, so the image paints at the reset (auto) size: WebKit
+   stretches the unsized gradients across the whole control — the
+   dark wedge and pale notch from the device screenshots (reproduced
+   in desktop WebKit; Chromium paints the same state as a plain
+   control, which is why Chromium-only checks kept passing). This
+   rule restores the sizing for LWWT's selects. The color-scheme
+   pins from #275/#277 were never the mechanism. */
 .wt_field select {
   -webkit-appearance: none;
   appearance: none;

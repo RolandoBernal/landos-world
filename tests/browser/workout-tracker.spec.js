@@ -386,10 +386,11 @@ test.describe('Workout Tracker (LWWT)', () => {
       const cs = getComputedStyle(el);
       return { appearance: cs.appearance, bg: cs.backgroundColor, color: cs.color, bgSize: cs.backgroundSize };
     });
-    // The discriminating value is backgroundSize: the shared .app_theme
-    // rule leaves it 'auto, auto', and WebKit paints the unsized chevron
-    // gradients across the whole control (the dark box from the device
-    // screenshots). LWWT's own rule must size them to the small chevron.
+    // The discriminating value is backgroundSize: LWWT's shared field
+    // rule resets it to 'auto, auto' via the background shorthand, and
+    // in the light theme WebKit paints the shared rule's chevron image
+    // at that unsized size, across the whole control (the dark box
+    // from the device screenshots). The local rule restores the sizing.
     await page.evaluate(() => window.LandosTheme.setPreference('light'));
     let p = await probe();
     expect(p.appearance).toBe('none');
