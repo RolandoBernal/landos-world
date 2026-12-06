@@ -374,6 +374,37 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(geometry.titleTop).toBeGreaterThanOrEqual(59);
   });
 
+  test('the Progress picker is a styled control whose colours come from the theme tokens', async ({ page }) => {
+    await openFresh(page);
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
+    await expect(root(page)).toContainText('Imported 4 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    const select = root(page).locator('select[data-wt-change="progress-exercise"]');
+    const probe = async () => select.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { appearance: cs.appearance, bg: cs.backgroundColor, color: cs.color, bgSize: cs.backgroundSize };
+    });
+    // The discriminating value is backgroundSize: LWWT's shared field
+    // rule resets it to 'auto, auto' via the background shorthand, and
+    // in the light theme WebKit paints the shared rule's chevron image
+    // at that unsized size, across the whole control (the dark box
+    // from the device screenshots). The local rule restores the sizing.
+    await page.evaluate(() => window.LandosTheme.setPreference('light'));
+    let p = await probe();
+    expect(p.appearance).toBe('none');
+    expect(p.bgSize).toBe('6.72px 6.72px, 6.72px 6.72px');
+    expect(p.bg).toBe('rgb(255, 254, 249)');
+    expect(p.color).toBe('rgb(20, 33, 30)');
+    await page.evaluate(() => window.LandosTheme.setPreference('dark'));
+    p = await probe();
+    expect(p.appearance).toBe('none');
+    expect(p.bgSize).toBe('6.72px 6.72px, 6.72px 6.72px');
+    expect(p.bg).toBe('rgb(24, 32, 25)');
+    expect(p.color).toBe('rgb(236, 234, 222)');
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
