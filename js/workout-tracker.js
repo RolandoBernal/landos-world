@@ -2276,7 +2276,12 @@
     }
     if (demoName) html += renderGuideSheet();
     root.innerHTML = html;
-    const viewKey = `${currentView}:${draft ? 'logger' : ''}:${demoName || ''}`;
+    // The History session page is a separate screen from the list, so the
+    // list/session distinction belongs in the key: opening a session (or
+    // returning to All Sessions) resets scroll like any page entry, while
+    // same-screen re-renders (delete confirmations, edits in place) do not.
+    const historyKey = currentView === 'history' ? (detailId != null ? `session-${detailId}` : 'list') : '';
+    const viewKey = `${currentView}:${draft ? 'logger' : ''}:${demoName || ''}:${historyKey}`;
     if (viewKey !== lastViewKey) {
       lastViewKey = viewKey;
       // Only scroll the document when LWWT is the shell's active view — a
