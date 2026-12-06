@@ -611,6 +611,23 @@ test('native controls carry their own color-scheme and the guide sheet clears th
     'sheet must size its cap including padding and borders');
 });
 
+test('field selects carry the complete chevron rule, background-size included', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/workout-tracker.css'), 'utf8');
+  // The shared .app_theme select rule sets the chevron gradients WITHOUT
+  // background-size; in WebKit the unsized gradients paint the whole
+  // control dark (reproduced under OS-dark in desktop WebKit — the
+  // device screenshots' dark box with the pale notch). The load-bearing
+  // line is background-size, which LLT's own select rule has and the
+  // shared copy dropped.
+  const selectRule = css.match(/\.wt_field select \{([^}]*)\}/)[1];
+  assert.ok(selectRule.includes('appearance: none'), 'select must drop native appearance');
+  assert.ok(selectRule.includes('linear-gradient(45deg, transparent 50%, currentColor 50%)'), 'chevron must be drawn in currentColor');
+  assert.ok(selectRule.includes('linear-gradient(135deg, currentColor 50%, transparent 50%)'), 'chevron must be drawn in currentColor');
+  assert.ok(selectRule.includes('background-size: 0.42rem 0.42rem, 0.42rem 0.42rem'),
+    'the chevron gradients must be sized, or WebKit paints them across the whole control');
+  assert.ok(selectRule.includes('padding-inline-end: 3rem'), 'select needs room for the chevron');
+});
+
 test('launcher keeps the workout tracker card a dark island in both themes', () => {
   const css = fs.readFileSync(path.join(projectRoot, 'css/app-themes.css'), 'utf8');
   const block = css.match(/#lando-launcher \.app_theme--workout-tracker \{([^}]*)\}/);
