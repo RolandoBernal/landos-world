@@ -218,6 +218,63 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page).getByRole('button', { name: '← All Sessions' })).toHaveCount(0);
   });
 
+  test('opening a session deep in History starts its page at the top', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await openFresh(page);
+    // Seed a long list (20 sessions) whose oldest entry — the deepest row —
+    // is a long session (12 exercises x 8 sets, the validation maximum),
+    // via a generated export.
+    const mkSets = (n, load) => Array.from({ length: n }, (_, i) => ({ setNumber: i + 1, loadLb: load, reps: 8, minutes: null, watts: null, rpe: 7, done: true }));
+    const sessions = [];
+    for (let d = 2; d <= 20; d += 1) {
+      sessions.push({
+        id: d, date: `2026-11-${String(d).padStart(2, '0')}`, template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+        notes: '', feeling: '', durationMin: null, bikeTag: null, createdAt: '2026-11-20T00:00:00.000Z',
+        exercises: [{ name: 'Barbell back squat', order: 0, sets: mkSets(3, 100) }],
+      });
+    }
+    sessions.push({
+      id: 1, date: '2026-11-01', template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+      notes: 'A very long session.', feeling: '', durationMin: null, bikeTag: null, createdAt: '2026-11-01T00:00:00.000Z',
+      exercises: Array.from({ length: 12 }, (_, i) => ({ name: `Exercise ${i + 1}`, order: i, sets: mkSets(8, 50) })),
+    });
+    const payload = { version: 1, exportedAt: '2026-11-20T00:00:00.000Z', sessionCount: sessions.length, setCount: 153, sessions };
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles({ name: 'seed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+    await expect(root(page)).toContainText('Imported 20 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    // Scroll deep into the list and open the last row.
+    const lastRow = root(page).getByRole('button', { name: /Day A session/ }).last();
+    await lastRow.scrollIntoViewIfNeeded();
+    const listScroll = await page.evaluate(() => window.scrollY);
+    expect(listScroll).toBeGreaterThan(400);
+    await lastRow.click();
+
+    // The session page must start at its own top, not at the list's offset.
+    await expect(root(page).getByRole('button', { name: '← All Sessions' })).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const titleTop = await root(page).getByRole('heading', { name: /Day A/ }).evaluate((el) => el.getBoundingClientRect().top);
+    expect(titleTop).toBeGreaterThanOrEqual(0);
+
+    // A delete confirmation re-renders the same page: no scroll reset.
+    // (Clicks are dispatched directly so Playwright does not scroll the
+    // button into view first and mask the behaviour under test.)
+    await page.evaluate(() => window.scrollTo(0, 500));
+    expect(await page.evaluate(() => window.scrollY)).toBe(500);
+    await root(page).getByRole('button', { name: 'Delete', exact: true }).evaluate((el) => el.click());
+    await expect(root(page).getByRole('button', { name: 'Yes, delete' })).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(500);
+    await root(page).getByRole('button', { name: 'Keep it' }).evaluate((el) => el.click());
+    expect(await page.evaluate(() => window.scrollY)).toBe(500);
+
+    // Returning to All Sessions is a page entry: back to the top.
+    await root(page).getByRole('button', { name: '← All Sessions' }).evaluate((el) => el.click());
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(root(page).getByRole('button', { name: /Day A session/ }).first()).toBeVisible();
+  });
+
   test('the view keeps the shell page top space so the header clears the status bar', async ({ page }) => {
     await openFresh(page);
     // Desktop Chromium reports a zero safe-area inset, so the top space
@@ -228,6 +285,40 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(paddingTop).toBe('16px');
     const backTop = await page.locator('#workout-tracker-view .ecosystem_nav_back').evaluate((el) => el.getBoundingClientRect().top);
     expect(backTop).toBeGreaterThanOrEqual(0);
+  });
+
+  test('hero start button reads as a button and the launcher card stays a dark island', async ({ page }) => {
+    await openFresh(page);
+    const heroStart = root(page).locator('.wt_hero_start');
+    const hero = root(page).locator('.wt_hero');
+    const colors = async () => ({
+      btn: await heroStart.evaluate((el) => getComputedStyle(el).backgroundColor),
+      hero: await hero.evaluate((el) => getComputedStyle(el).backgroundColor),
+    });
+    // Dark: amber hero, ink-filled button (the two ambers must not merge).
+    await page.evaluate(() => window.LandosTheme.setPreference('dark'));
+    let c = await colors();
+    expect(c.hero).toBe('rgb(233, 162, 59)');
+    expect(c.btn).toBe('rgb(20, 33, 30)');
+    // Light: dark hero, amber button.
+    await page.evaluate(() => window.LandosTheme.setPreference('light'));
+    c = await colors();
+    expect(c.hero).toBe('rgb(20, 33, 30)');
+    expect(c.btn).toBe('rgb(233, 162, 59)');
+
+    // The launcher card is a branded dark island even in the light theme:
+    // pale-amber description over the dark-green gradient end.
+    await page.goto('/#/');
+    const card = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('button, a')].find((e) => e.textContent.includes('Open Workout Tracker'));
+      let el = btn;
+      for (let i = 0; i < 6 && el.parentElement; i += 1) { el = el.parentElement; if (el.classList.contains('clock_utility_card')) break; }
+      const desc = [...el.querySelectorAll('p')].find((p) => p.textContent.includes('offseason'));
+      return { bg: getComputedStyle(el).backgroundImage, desc: desc ? getComputedStyle(desc).color : null };
+    });
+    expect(card.desc).toBe('rgb(245, 200, 119)');
+    expect(card.bg).toContain('rgb(46, 58, 48)');
+    expect(card.bg).not.toContain('rgb(240, 217, 172)');
   });
 
   test('exercise guide sheet shows the local illustration', async ({ page }) => {

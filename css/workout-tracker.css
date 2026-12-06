@@ -44,8 +44,14 @@
   padding: var(--landos-page-top-space) 0 var(--landos-page-bottom-space);
   background: var(--wt-bg);
   color: var(--wt-text);
+  /* Native controls (the Progress exercise select, date and number
+     inputs) must follow the app theme, not the OS appearance: the shell
+     root only declares color-scheme: light dark, so without this an
+     OS-dark phone paints the controls dark inside the light theme. */
+  color-scheme: dark;
 }
 :root[data-theme="light"] .workout_tracker_view {
+  color-scheme: light;
   --wt-bg: #f5f4ee;
   --wt-surface: #fffef9;
   --wt-surface2: #eceade;
@@ -100,7 +106,8 @@
 .wt_hero_kicker { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 0.875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.7; margin: 0; }
 .wt_hero_title { font-size: 3rem; font-weight: 700; text-transform: uppercase; line-height: 1; margin: 0.25rem 0 0; }
 .wt_hero_blurb { font-size: 0.875rem; opacity: 0.85; margin: 0.5rem 0 0; }
-.wt_hero_start { width: 100%; margin-top: 0.75rem; border: 0; border-radius: 0.75rem; background: var(--wt-accent); color: var(--wt-accent-ink); padding: 0.875rem; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.5rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; cursor: pointer; }
+.wt_hero_start { width: 100%; margin-top: 0.75rem; border: 0; border-radius: 0.75rem; background: var(--wt-primary-text); color: var(--wt-primary); padding: 0.875rem; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.5rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; cursor: pointer; }
+:root[data-theme="light"] .wt_hero_start { background: var(--wt-accent); color: var(--wt-accent-ink); }
 .wt_place_group { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.75rem; }
 .wt_place_group--logger { margin-top: 0.25rem; }
 .wt_place_btn { border: 1px solid transparent; border-radius: 0.5rem; background: rgba(255, 255, 255, 0.12); color: inherit; padding: 0.625rem 0.75rem; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.125rem; font-weight: 600; text-transform: uppercase; cursor: pointer; }
