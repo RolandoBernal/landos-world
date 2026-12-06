@@ -1555,7 +1555,7 @@
   let savedTimer = null;
   let weekOverride = null;
   let placeSel = 'gym';
-  let openId = null;
+  let detailId = null;
   let confirmDeleteId = null;
   let selectedExercise = null;
   let demoName = null;
@@ -1976,48 +1976,63 @@
   /* ---------------- History ---------------- */
 
   function renderHistory() {
-    const rows = sortSessionsDesc(sessions()).map(summarizeSession);
+    const all = sessions();
+    // LLT-style: a history item opens its own page rather than expanding
+    // inline. A stale id (session deleted elsewhere) falls back to the list.
+    if (detailId != null) {
+      const full = all.find((x) => x.id === detailId);
+      if (full) return renderSessionPage(full);
+      detailId = null;
+    }
+    const rows = sortSessionsDesc(all).map(summarizeSession);
     if (rows.length === 0) {
       return `<div class="wt_empty">
         <p class="wt_empty_title">No sessions yet</p>
         <p class="wt_empty_text">Head to Start, tap a day, and log your first one. It takes under a minute once the lifting is done — the loads are pre-filled from last time after that.</p>
       </div>`;
     }
-    return `<div class="wt_rows">${rows.map((s) => {
-      const full = sessions().find((x) => x.id === s.id);
-      const ride = isRideTemplate(s.template);
-      return `
+    return `<div class="wt_rows">${rows.map((s) => `
       <div class="wt_history_item">
-        <button type="button" class="wt_history_toggle" data-wt-action="toggle-session" data-id="${s.id}" aria-expanded="${openId === s.id}" aria-label="View ${esc(templateShortName(s.template))} session on ${esc(prettyDate(s.date))}">${sessionRowHtml(s)}</button>
-        ${openId === s.id && full ? `
-        <div class="wt_history_detail">
-          ${full.exercises.map((e) => `
-          <div class="wt_detail_ex">
-            <div class="wt_detail_head">
-              <p class="wt_detail_name">${esc(e.name)}</p>
-              ${guideButton(e.name, true)}
-            </div>
-            <p class="wt_detail_sets">${e.sets.filter((x) => x.done).map((x) => ride
-              ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
-              : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ' lb' : ''} × ${x.reps ?? '—'}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
-          </div>`).join('')}
-          ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
-          ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${full.durationMin} min</p>` : ''}
-          ${rideMetricsLine(full) ? `
-          <div class="wt_ride_metrics">
-            <p class="wt_ride_metrics_title">Ride Metrics</p>
-            <p class="wt_ride_metrics_line">${esc(rideMetricsLine(full))}</p>
-          </div>` : ''}
-          <div class="wt_detail_actions">
-            <button type="button" class="wt_primary_btn" data-wt-action="edit-session" data-id="${s.id}">Edit session</button>
-            ${confirmDeleteId === s.id ? `
-            <button type="button" class="wt_danger_btn" data-wt-action="delete-session" data-id="${s.id}">Yes, delete</button>
-            <button type="button" class="wt_small_btn" data-wt-action="cancel-delete">Keep it</button>`
-            : `<button type="button" class="wt_small_btn wt_delete_btn" data-wt-action="confirm-delete" data-id="${s.id}">Delete</button>`}
+        <button type="button" class="wt_history_toggle" data-wt-action="open-session" data-id="${s.id}" aria-label="View ${esc(templateShortName(s.template))} session on ${esc(prettyDate(s.date))}">${sessionRowHtml(s)}<span class="wt_history_chev" aria-hidden="true">›</span></button>
+      </div>`).join('')}</div>`;
+  }
+
+  function renderSessionPage(full) {
+    const s = summarizeSession(full);
+    const ride = isRideTemplate(full.template);
+    const placeLabel = full.place === 'gym' ? 'Gym' : full.place === 'trainer' ? 'Trainer' : full.place === 'outdoors' ? 'Outdoors' : 'Home';
+    return `
+    <div class="wt_history_page">
+      <button type="button" class="wt_back_btn" data-wt-action="close-session">← All Sessions</button>
+      <h3 class="wt_page_title">${esc(templateShortName(full.template))} · ${esc(prettyDate(full.date))}</h3>
+      <p class="wt_row_meta">${placeLabel} · Week ${full.week} · ${esc(full.phase)}${full.feeling ? ` · ${esc(full.feeling)}` : ''} · ${s.doneSets}/${s.totalSets} sets${ride && s.totalMinutes > 0 ? ` · ${Math.round(s.totalMinutes)} min total` : ''}</p>
+      <div class="wt_history_detail">
+        ${full.exercises.map((e) => `
+        <div class="wt_detail_ex">
+          <div class="wt_detail_head">
+            <p class="wt_detail_name">${esc(e.name)}</p>
+            ${guideButton(e.name, true)}
           </div>
+          <p class="wt_detail_sets">${e.sets.filter((x) => x.done).map((x) => ride
+            ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
+            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ' lb' : ''} × ${x.reps ?? '—'}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
+        </div>`).join('')}
+        ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
+        ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${full.durationMin} min</p>` : ''}
+        ${rideMetricsLine(full) ? `
+        <div class="wt_ride_metrics">
+          <p class="wt_ride_metrics_title">Ride Metrics</p>
+          <p class="wt_ride_metrics_line">${esc(rideMetricsLine(full))}</p>
         </div>` : ''}
-      </div>`;
-    }).join('')}</div>`;
+        <div class="wt_detail_actions">
+          <button type="button" class="wt_primary_btn" data-wt-action="edit-session" data-id="${full.id}">Edit session</button>
+          ${confirmDeleteId === full.id ? `
+          <button type="button" class="wt_danger_btn" data-wt-action="delete-session" data-id="${full.id}">Yes, delete</button>
+          <button type="button" class="wt_small_btn" data-wt-action="cancel-delete">Keep it</button>`
+          : `<button type="button" class="wt_small_btn wt_delete_btn" data-wt-action="confirm-delete" data-id="${full.id}">Delete</button>`}
+        </div>
+      </div>
+    </div>`;
   }
 
   /* ---------------- Progress ---------------- */
@@ -2385,6 +2400,7 @@
     switch (action) {
       case 'tab':
         currentView = el.dataset.view;
+        detailId = null; confirmDeleteId = null;
         settingsMsg = ''; pendingImport = null; confirmReset = false;
         render();
         break;
@@ -2487,13 +2503,16 @@
       case 'save-session':
         saveDraft();
         break;
-      case 'toggle-session': {
-        const id = Number(el.dataset.id);
-        openId = openId === id ? null : id;
+      case 'open-session':
+        detailId = Number(el.dataset.id);
         confirmDeleteId = null;
         render();
         break;
-      }
+      case 'close-session':
+        detailId = null;
+        confirmDeleteId = null;
+        render();
+        break;
       case 'edit-session': {
         const full = sessions().find((s) => s.id === Number(el.dataset.id));
         if (full) {
@@ -2521,7 +2540,7 @@
         if (!saveData(nextData)) { store = { status: 'ok', data: fresh.data }; render(); break; }
         store = { status: 'ok', data: nextData };
         confirmDeleteId = null;
-        openId = null;
+        detailId = null;
         render();
         break;
       }

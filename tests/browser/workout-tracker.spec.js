@@ -194,6 +194,30 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page)).not.toContainText('From the file:');
   });
 
+  test('history items open a session page like LLT, with a way back to the list', async ({ page }) => {
+    await openFresh(page);
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
+    await expect(root(page)).toContainText('Imported 4 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    const row = root(page).getByRole('button', { name: /Free Ride session/ });
+    await expect(row.locator('.wt_history_chev')).toHaveText('›');
+    await row.click();
+
+    // The list is replaced by the session page: back button, title, detail.
+    await expect(root(page).getByRole('button', { name: '← All Sessions' })).toBeVisible();
+    await expect(root(page).getByRole('heading', { name: /Free Ride/ })).toBeVisible();
+    await expect(root(page)).toContainText('Synthetic fixture ride.');
+    await expect(root(page).getByRole('button', { name: 'Edit session' })).toBeVisible();
+    await expect(root(page).getByRole('button', { name: /Bike 2 session/ })).toHaveCount(0);
+
+    await root(page).getByRole('button', { name: '← All Sessions' }).click();
+    await expect(root(page).getByRole('button', { name: /Bike 2 session/ })).toBeVisible();
+    await expect(root(page).getByRole('button', { name: '← All Sessions' })).toHaveCount(0);
+  });
+
   test('the view keeps the shell page top space so the header clears the status bar', async ({ page }) => {
     await openFresh(page);
     // Desktop Chromium reports a zero safe-area inset, so the top space
