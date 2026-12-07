@@ -10,6 +10,7 @@ export const PAGES_RUNTIME_FILES = [
   'violet-dineros/model.js',
   'index.html',
   'index-digital-clock.html',
+  'privacy-policy.html',
   'manifest.webmanifest',
   'service-worker.js',
   'favicon-landos-world.svg',
