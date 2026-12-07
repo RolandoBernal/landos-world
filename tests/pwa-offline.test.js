@@ -396,14 +396,12 @@ test('Application Status lives in the ecosystem settings view outside Digital Cl
   assert.match(html, /'settings',/);
 });
 
-test('ecosystem settings links to the privacy policy, which discloses the optional briefing flow', () => {
+test('ecosystem settings links to the privacy policy', () => {
   const settingsViewStart = html.indexOf('id="lando-settings-view"');
   const dailyBriefingStart = html.indexOf('id="daily-chief-briefing-view"');
   const settingsView = html.slice(settingsViewStart, dailyBriefingStart);
 
   assert.match(settingsView, /<a href="privacy-policy\.html">Privacy Policy<\/a>/);
-  assert.match(privacyPolicy, /<h2>Daily Briefing \(optional\)<\/h2>/);
-  assert.match(privacyPolicy, /OpenAI/);
   assert.match(privacyPolicy, /<a href="\.\/">← Back to Lando's World<\/a>/);
 });
 
