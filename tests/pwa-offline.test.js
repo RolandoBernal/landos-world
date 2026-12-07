@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const privacyPolicy = readFileSync(new URL('../privacy-policy.html', import.meta.url), 'utf8');
 const sw = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
 const pwaManager = readFileSync(new URL('../js/pwa-manager.js', import.meta.url), 'utf8');
 const digitalClockCss = readFileSync(new URL('../css/digital-clock.css', import.meta.url), 'utf8');
@@ -393,6 +394,17 @@ test('Application Status lives in the ecosystem settings view outside Digital Cl
   assert.match(html, /settings: document\.getElementById\('lando-settings-view'\)/);
   assert.match(html, /if \(viewName === 'settings'\) return "Lando's World Settings"/);
   assert.match(html, /'settings',/);
+});
+
+test('ecosystem settings links to the privacy policy, which discloses the optional briefing flow', () => {
+  const settingsViewStart = html.indexOf('id="lando-settings-view"');
+  const dailyBriefingStart = html.indexOf('id="daily-chief-briefing-view"');
+  const settingsView = html.slice(settingsViewStart, dailyBriefingStart);
+
+  assert.match(settingsView, /<a href="privacy-policy\.html">Privacy Policy<\/a>/);
+  assert.match(privacyPolicy, /<h2>Daily Briefing \(optional\)<\/h2>/);
+  assert.match(privacyPolicy, /OpenAI/);
+  assert.match(privacyPolicy, /<a href="\.\/">← Back to Lando's World<\/a>/);
 });
 
 test('PWA settings panel renders directly on the settings screen', async () => {
