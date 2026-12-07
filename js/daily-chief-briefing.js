@@ -39,7 +39,6 @@
     density: 'comfortable',
     showDemoEntry: true,
     defaultSourcesExpanded: false,
-    generationEndpoint: '',
     visibleSections: Object.fromEntries(SECTION_REGISTRY.map((section) => [section.id, true])),
   };
 
@@ -51,8 +50,6 @@
   let dialogReturnFocus = null;
   let dialogScrollLockToken = null;
   let refreshInProgress = false;
-  let generationInProgress = false;
-  let generationError = '';
   let weatherRefreshInProgress = false;
   let weatherState = {
     status: 'idle',
@@ -60,64 +57,6 @@
     error: '',
   };
   let initialized = false;
-
-  const briefingGenerationClient = {
-    getStatus() {
-      const configured = this.isConfigured();
-      return {
-        configured,
-        status: configured ? 'configured' : 'not-configured',
-        message: configured
-          ? 'Automatic generation is connected to the secure briefing service.'
-          : 'Automatic generation requires a secure backend URL in settings.',
-      };
-    },
-    isConfigured() {
-      return Boolean(getGenerationApiBase());
-    },
-    async generateBriefing() {
-      const base = getGenerationApiBase();
-      if (!base) throw new Error('Secure briefing generation is not configured.');
-      const response = await fetch(`${base}/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          dateKey: getLocalDateKey(),
-          timezone: getTimezone(),
-          preferences: {
-            displayName: store.preferences.displayName,
-            preferredLocation: store.preferences.preferredLocation,
-            timeFormat: store.preferences.timeFormat,
-            weather: weatherState.snapshot ? {
-              locationName: weatherState.snapshot.locationName,
-              currentTemperature: weatherState.snapshot.currentTemperature,
-              currentConditionLabel: weatherState.snapshot.currentConditionLabel,
-              todayHigh: weatherState.snapshot.todayHigh,
-              todayLow: weatherState.snapshot.todayLow,
-              precipitationProbability: weatherState.snapshot.precipitationProbability,
-              windSpeed: weatherState.snapshot.windSpeed,
-              fetchedAt: weatherState.snapshot.fetchedAt,
-            } : null,
-          },
-          history: createGenerationHistory(),
-        }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok || !payload?.ok) {
-        throw new Error(payload?.error || 'Briefing generation failed.');
-      }
-      return this.normalizeResponse(payload.document || payload);
-    },
-    async getBriefing(dateKey) {
-      return store.documents[dateKey] || null;
-    },
-    cancelGeneration() {
-      return false;
-    },
-    normalizeResponse(response) {
-      return normalizeBriefingDocument(response, { mode: 'generated' });
-    },
-  };
 
   function createSection(id, type, title, emoji, displayOrder, options = {}) {
     return {
@@ -139,16 +78,6 @@
 
   function getRoot() {
     return document.getElementById('daily-chief-briefing-root');
-  }
-
-  function getGenerationApiBase() {
-    const configured = sanitizeSingleLine(store.preferences.generationEndpoint || '', 260).replace(/\/+$/, '');
-    if (configured) return configured;
-    const host = window.location?.hostname || '';
-    if (host && host !== 'rolandobernal.github.io') {
-      return `${window.location.origin}/api/daily-chief-briefing`;
-    }
-    return '';
   }
 
   function getTimezone() {
@@ -277,7 +206,6 @@
       density: ['compact', 'comfortable'].includes(preferences.density) ? preferences.density : 'comfortable',
       showDemoEntry: preferences.showDemoEntry !== false,
       defaultSourcesExpanded: preferences.defaultSourcesExpanded === true,
-      generationEndpoint: sanitizeSingleLine(preferences.generationEndpoint || '', 260),
       visibleSections,
     };
   }
@@ -604,26 +532,6 @@
     return `${value}${suffix}`;
   }
 
-  function createGenerationHistory() {
-    const documents = Object.values(store.documents).sort((a, b) => b.date.localeCompare(a.date));
-    const collect = (sectionId, blockKind, selector) => documents.flatMap((document) => {
-      const section = document.sections.find((item) => item.id === sectionId);
-      if (!section) return [];
-      return section.content
-        .filter((block) => !blockKind || block.kind === blockKind)
-        .map(selector)
-        .filter(Boolean);
-    }).slice(0, 40);
-    return {
-      recentDadJokes: collect('dad_joke', 'joke', (block) => `${block.setup || ''} ${block.punchline || ''}`),
-      recentRiddles: collect('riddle_for_levi', 'riddle', (block) => `${block.question || ''} ${block.answer || ''}`),
-      recentQuotes: collect('quote', 'quote', (block) => `${block.text || ''} ${block.author || ''}`),
-      recentFacts: collect('fascinating_fact', 'fact', (block) => block.fact || block.text),
-      recentLearningTopics: documents.map((document) => document.sections.find((section) => section.id === 'learning_corner')?.metadata?.topic).filter(Boolean).slice(0, 30),
-      recentOneThingActions: collect('one_thing', 'action', (block) => block.action || block.text),
-    };
-  }
-
   function renderBriefing() {
     const root = getRoot();
     if (!root) return;
@@ -640,7 +548,6 @@
 
   function renderDocumentHeader(document) {
     const mode = document?.mode || 'none';
-    const status = briefingGenerationClient.getStatus();
     return `
       <header class="daily_briefing_doc_header">
         <div class="daily_briefing_header_copy">
@@ -655,7 +562,6 @@
         </div>
         <div class="daily_briefing_doc_actions" aria-label="Briefing actions">
           <button type="button" class="daily_briefing_button" data-briefing-action="refresh-view" ${refreshInProgress ? 'disabled' : ''}>Refresh View</button>
-          <button type="button" class="daily_briefing_button" data-briefing-action="generate-briefing" ${status.configured && !generationInProgress ? '' : 'disabled'}>${generationInProgress ? 'Generating...' : 'Generate Briefing'}</button>
           <button type="button" class="daily_briefing_button daily_briefing_button--quiet" data-briefing-action="go-today">Today</button>
           <button type="button" class="daily_briefing_button" data-briefing-action="open-import">Import Briefing</button>
           ${store.preferences.showDemoEntry ? '<button type="button" class="daily_briefing_button daily_briefing_button--quiet" data-briefing-action="view-demo">View Demo</button>' : ''}
@@ -664,7 +570,6 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 1 2.73 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><path class="settings_close_icon" d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </div>
-        <div class="daily_briefing_generation_note">${escapeHtml(generationError || status.message)}</div>
       </header>
     `;
   }
@@ -684,12 +589,11 @@
   function renderNoBriefingState() {
     return `
       <section class="daily_briefing_empty_state" aria-live="polite">
-        <h2>Today’s briefing has not been generated yet.</h2>
-        <p>Automatic generation is not configured. Import a completed briefing from a trusted source, or view the clearly labeled demo to see the reading experience.</p>
+        <h2>No briefing for today yet.</h2>
+        <p>Import a completed briefing from a trusted source, or view the clearly labeled demo to see the reading experience.</p>
         <div class="daily_briefing_empty_actions">
           <button type="button" class="daily_briefing_button" data-briefing-action="open-import">Import Briefing</button>
           ${store.preferences.showDemoEntry ? '<button type="button" class="daily_briefing_button daily_briefing_button--quiet" data-briefing-action="view-demo">View Demo</button>' : ''}
-          <button type="button" class="daily_briefing_button daily_briefing_button--quiet" data-briefing-action="generate-briefing" ${briefingGenerationClient.isConfigured() && !generationInProgress ? '' : 'disabled'}>${generationInProgress ? 'Generating...' : 'Generate Briefing'}</button>
         </div>
       </section>
     `;
@@ -998,7 +902,7 @@
           <div class="daily_briefing_dialog_header">
             <div>
               <h2 id="briefing-settings-title">Settings</h2>
-              <p>Saved briefings are local. Automatic AI generation requires a secure backend; API keys never belong in this browser app.</p>
+              <p>Saved briefings are stored locally on this device.</p>
             </div>
             <button type="button" class="daily_briefing_dialog_close" data-briefing-action="close-dialog" aria-label="Close settings">×</button>
           </div>
@@ -1028,9 +932,6 @@
                 <option value="comfortable" ${prefs.density === 'comfortable' ? 'selected' : ''}>Comfortable</option>
                 <option value="compact" ${prefs.density === 'compact' ? 'selected' : ''}>Compact</option>
               </select>
-            </label>
-            <label class="daily_briefing_label">Secure backend URL
-              <input class="daily_briefing_field" name="generationEndpoint" maxlength="260" value="${escapeHtml(prefs.generationEndpoint)}" placeholder="https://your-backend.example.com/api/daily-chief-briefing">
             </label>
           </div>
           <section class="daily_briefing_settings_group">
@@ -1136,7 +1037,6 @@
       timeFormat: form.timeFormat.value,
       textSize: form.textSize.value,
       density: form.density.value,
-      generationEndpoint: form.generationEndpoint.value,
       showDemoEntry: Boolean(form.showDemoEntry.checked),
       defaultSourcesExpanded: Boolean(form.defaultSourcesExpanded.checked),
       visibleSections,
@@ -1199,32 +1099,6 @@
     renderBriefing();
   }
 
-  async function generateTodayBriefing() {
-    if (generationInProgress || !briefingGenerationClient.isConfigured()) return;
-    generationInProgress = true;
-    generationError = '';
-    activeDemoDocument = null;
-    activeDateKey = getLocalDateKey();
-    renderBriefing();
-    try {
-      const result = await briefingGenerationClient.generateBriefing(activeDateKey);
-      if (!result.ok) {
-        throw new Error(result.errors?.[0] || 'Generated briefing did not match the expected document shape.');
-      }
-      const document = result.document;
-      store.documents[document.date] = document;
-      store.currentDateKey = document.date;
-      activeDateKey = document.date;
-      saveDocumentStore();
-    } catch (error) {
-      console.warn('Daily Chief Briefing generation failed.', error);
-      generationError = error.message || 'Briefing generation failed.';
-    } finally {
-      generationInProgress = false;
-      renderBriefing();
-    }
-  }
-
   function exportDocuments() {
     const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1271,7 +1145,6 @@
     const action = button.dataset.briefingAction;
     if (action === 'refresh-view') refreshView();
     if (action === 'refresh-weather') loadWeatherForBriefing({ force: true });
-    if (action === 'generate-briefing') generateTodayBriefing();
     if (action === 'go-today') {
       activeDemoDocument = null;
       activeDateKey = getLocalDateKey();
@@ -1338,7 +1211,6 @@
     normalizeBriefingDocument,
     parseImportValue,
     createDemoBriefing,
-    briefingGenerationClient,
     getLocalDateKey,
     loadWeatherForBriefing,
   };
