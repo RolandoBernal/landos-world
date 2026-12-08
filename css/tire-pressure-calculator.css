@@ -21,6 +21,17 @@
   --tpc-pill-bg: rgb(246 244 236 / 0.84);
   --tpc-pill-border: rgb(207 201 184 / 0.7);
   --tpc-pill-shadow: 0 10px 28px rgb(28 31 24 / 0.18), 0 2px 8px rgb(28 31 24 / 0.12);
+  /* Sticky pressure bar follows the theme surface (item 3): light surface
+     in light mode; the dark override below points it at the ink panel. */
+  --tpc-sticky-bg: var(--tpc-surface);
+  --tpc-sticky-text: var(--tpc-text);
+  --tpc-sticky-dim: var(--tpc-dim);
+  --tpc-sticky-border: var(--tpc-border);
+  --tpc-sticky-shadow: 0 10px 24px rgb(28 31 24 / 0.16);
+  /* Headings use the ecosystem font LLT uses (item 5b): Montserrat is
+     vendored in fonts/ and declared by css/lee-lee-diabetes.css, which the
+     shell loads on every page — no new font loading path. */
+  --tpc-heading-font: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --tpc-radius: 10px;
   min-height: 100vh;
   box-sizing: border-box;
@@ -46,10 +57,23 @@
   --tpc-pill-bg: rgb(27 30 25 / 0.84);
   --tpc-pill-border: rgb(51 56 48 / 0.8);
   --tpc-pill-shadow: 0 10px 28px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.45);
+  --tpc-sticky-bg: var(--tpc-ink-panel);
+  --tpc-sticky-text: var(--tpc-ink-panel-text);
+  --tpc-sticky-dim: var(--tpc-ink-panel-dim);
+  --tpc-sticky-border: var(--tpc-border);
+  --tpc-sticky-shadow: 0 10px 24px rgb(0 0 0 / 0.25);
   color-scheme: dark;
 }
 .tire_pressure_view input { color-scheme: light; }
 :root[data-theme="dark"] .tire_pressure_view input { color-scheme: dark; }
+
+/* Shell back link (item 1): other apps get a readable colour from their
+   .app_theme--* tokens (--app-accent-soft); TPC's view carries no app_theme
+   class, so the shell rule fell back to #f7f7f7 — white on the light cream
+   background. Scope the link to TPC's own text/accent tokens instead. */
+.tire_pressure_view .ecosystem_nav_back { color: var(--tpc-text); }
+.tire_pressure_view .ecosystem_nav_back:hover { color: var(--tpc-accent); }
+.tire_pressure_view .ecosystem_nav_back:focus-visible { outline-color: var(--tpc-accent); }
 
 .tire_pressure_app {
   max-width: 42rem;
@@ -78,7 +102,7 @@
   justify-content: space-between;
   gap: 12px;
 }
-.tpc_title { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--tpc-text); }
+.tpc_title { font-family: var(--tpc-heading-font); font-size: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--tpc-text); }
 .tpc_gear {
   display: flex; height: 44px; width: 44px; flex-shrink: 0;
   align-items: center; justify-content: center;
@@ -93,6 +117,7 @@
 
 /* Sections & cards */
 .tpc_section_title {
+  font-family: var(--tpc-heading-font);
   font-size: 11px; font-weight: 700; text-transform: uppercase;
   letter-spacing: 0.14em; color: var(--tpc-dim); margin-top: 20px;
 }
@@ -103,7 +128,7 @@
 }
 .tpc_stack > .tpc_card { margin-top: 0; }
 .tpc_card--accent { border-color: var(--tpc-accent); }
-.tpc_card_title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: var(--tpc-dim); }
+.tpc_card_title { font-family: var(--tpc-heading-font); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: var(--tpc-dim); }
 .tpc_teal { color: var(--tpc-teal); margin-top: 16px; }
 .tpc_card_main { font-size: 15px; font-weight: 700; color: var(--tpc-text); margin-top: 6px; }
 .tpc_card_spaced { margin-top: 12px; }
@@ -130,16 +155,17 @@
 .tpc_sticky {
   position: sticky; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 20;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  border-radius: var(--tpc-radius); background: var(--tpc-ink-panel);
-  padding: 10px 16px; box-shadow: 0 10px 24px rgb(0 0 0 / 0.25); margin-top: 16px;
+  border-radius: var(--tpc-radius); background: var(--tpc-sticky-bg);
+  border: 1px solid var(--tpc-sticky-border);
+  padding: 10px 16px; box-shadow: var(--tpc-sticky-shadow); margin-top: 16px;
 }
-.tpc_sticky_pressures { white-space: nowrap; font-size: 16px; font-weight: 700; color: var(--tpc-ink-panel-text); }
-.tpc_sticky_sep { margin: 0 6px; color: var(--tpc-ink-panel-dim); }
-.tpc_sticky_unit { margin-left: 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--tpc-ink-panel-dim); }
+.tpc_sticky_pressures { white-space: nowrap; font-size: 16px; font-weight: 700; color: var(--tpc-sticky-text); }
+.tpc_sticky_sep { margin: 0 6px; color: var(--tpc-sticky-dim); }
+.tpc_sticky_unit { margin-left: 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--tpc-sticky-dim); }
 .tpc_sticky_wet { margin-left: 8px; font-size: 12px; font-weight: 700; color: var(--tpc-accent); }
 .tpc_sticky_bike {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  text-align: right; font-size: 12px; color: var(--tpc-ink-panel-dim);
+  text-align: right; font-size: 12px; color: var(--tpc-sticky-dim);
 }
 
 /* Duration */
@@ -311,6 +337,29 @@
   box-shadow: var(--tpc-pill-shadow);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
+}
+/* Bottom scrim (item 2): the same house pattern LLT's nav shell, iMT's
+   floating controls and LWVD's nav use — a ::before veil from the pill's
+   top border down past the bottom of the viewport, gradient into the app
+   background with a backdrop blur and a fade mask at the top. TPC's pill
+   sits 14px above the safe-area bottom, so the veil ends 14px below it. */
+.tpc_pill_nav::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -16px;
+  top: 0;
+  bottom: calc(-14px - env(safe-area-inset-bottom, 0px));
+  width: calc(100% + 32px);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 90%, transparent) 100%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 55%);
+  mask-image: linear-gradient(to bottom, transparent, black 55%);
+  pointer-events: none;
+}
+:root[data-theme="light"] .tpc_pill_nav::before {
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 85%, transparent) 100%);
 }
 .tpc_pill_item {
   display: flex; min-height: 48px; min-width: 118px; align-items: center; justify-content: center;

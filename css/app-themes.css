@@ -147,6 +147,17 @@
   --app-accent-contrast: #14211e;
 }
 
+/* TPC keeps its standalone ink/amber theme in-app (css/tire-pressure-calculator.css);
+   these tokens only paint its launcher card in the same palette. */
+.app_theme--tire-pressure-calculator {
+  --app-accent: #f2a007;
+  --app-accent-rgb: 242 160 7;
+  --app-accent-soft: #f5c877;
+  --app-accent-bg: #171a14;
+  --app-accent-deep: #23271f;
+  --app-accent-contrast: #171a14;
+}
+
 :root[data-theme="light"] .app_theme--daily-chief-briefing,
 :root[data-theme="light"] .app_theme--weather {
   --app-accent: #a86f00;
@@ -227,6 +238,24 @@
   --app-accent-bg: #fdf3e0;
   --app-accent-deep: #f0d9ac;
   --app-accent-contrast: #ffffff;
+}
+
+:root[data-theme="light"] .app_theme--tire-pressure-calculator {
+  --app-accent: #b97a04;
+  --app-accent-rgb: 185 122 4;
+  --app-accent-soft: #8a5c0d;
+  --app-accent-bg: #efeadd;
+  --app-accent-deep: #cfc9b8;
+  --app-accent-contrast: #ffffff;
+}
+
+#lando-launcher .app_theme--tire-pressure-calculator {
+  --app-accent: #f2a007;
+  --app-accent-rgb: 242 160 7;
+  --app-accent-soft: #f5c877;
+  --app-accent-bg: #171a14;
+  --app-accent-deep: #23271f;
+  --app-accent-contrast: #171a14;
 }
 
 #lando-launcher .app_theme--workout-tracker {

@@ -346,6 +346,50 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page)).toContainText('no guessing here');
   });
 
+  test('polish: back link, sticky bar, headings, scrim and launcher card follow the theme', async ({ page }) => {
+    await mockWeather(page);
+    // Light theme (default): back link is TPC ink, not the shell's near-white
+    // fallback; the sticky bar sits on the light surface with ink text.
+    await openSeeded(page);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const back = view(page).locator('.ecosystem_nav_back');
+    await expect(back).toHaveCSS('color', 'rgb(28, 31, 24)');
+    const sticky = root(page).locator('.tpc_sticky');
+    await expect(sticky).toHaveCSS('background-color', 'rgb(246, 244, 236)');
+    await expect(root(page).locator('.tpc_sticky_pressures')).toHaveCSS('color', 'rgb(28, 31, 24)');
+    // Headings render Montserrat (LLT's stack), not the browser default.
+    await expect(root(page).locator('.tpc_title')).toHaveCSS('font-family', /Montserrat/);
+    // The pill nav carries the bottom scrim veil (house pattern).
+    const scrim = await root(page).locator('.tpc_pill_nav').evaluate((el) => {
+      const p = getComputedStyle(el, '::before');
+      return { content: p.content, backdrop: p.backdropFilter, mask: p.maskImage, pointer: p.pointerEvents };
+    });
+    expect(scrim.content).not.toBe('none');
+    expect(scrim.backdrop).toContain('blur(14px)');
+    expect(scrim.mask).toContain('linear-gradient');
+    expect(scrim.pointer).toBe('none');
+    // The big pressure panel stays dark in light mode (prototype by design).
+    await expect(root(page).locator('.tpc_panel')).toHaveCSS('background-color', 'rgb(23, 26, 20)');
+
+    // Dark theme: back link flips to the cream text token and the sticky
+    // bar returns to the dark ink panel with cream text.
+    await page.addInitScript(() => localStorage.setItem('landos_world_appearance_preference_v1', 'dark'));
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(back).toHaveCSS('color', 'rgb(237, 234, 226)');
+    await expect(sticky).toHaveCSS('background-color', 'rgb(11, 13, 10)');
+    await expect(root(page).locator('.tpc_sticky_pressures')).toHaveCSS('color', 'rgb(237, 234, 226)');
+
+    // Launcher card: TPC's accent tokens are ink/amber, not purple.
+    await page.goto('/#/');
+    const cardAccent = await page.locator('#open-tire-pressure-calculator').evaluate((btn) => {
+      const card = btn.closest('section');
+      const cs = getComputedStyle(card);
+      return { accent: cs.getPropertyValue('--app-accent').trim(), bg: cs.getPropertyValue('--app-accent-bg').trim() };
+    });
+    expect(cardAccent).toEqual({ accent: '#f2a007', bg: '#171a14' });
+  });
+
   test('direct route works while the app is hidden in saved launcher preferences', async ({ page }) => {
     await mockWeather(page);
     await page.goto('/#/settings');

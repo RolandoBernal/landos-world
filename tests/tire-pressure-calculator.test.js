@@ -570,3 +570,73 @@ test('shipped TPC code contains no personal garage data and no dropdowns', () =>
   assert.ok(!/<select/i.test(viewBlock), 'TPC view block must not contain a <select>');
   assert.equal(app.CITIES.length, 22);
 });
+
+/* ---------------- production polish (PR follow-up) ---------------- */
+
+test('polish: back link, bottom scrim, sticky bar, headings and gear are TPC-scoped', () => {
+  const css = fs.readFileSync(path.join(projectRoot, 'css/tire-pressure-calculator.css'), 'utf8');
+  const js = moduleSource;
+
+  // Item 1: the shell back link must resolve to TPC's own text colour in
+  // both themes (the shell fallback #f7f7f7 was white on the light cream bg).
+  assert.match(css, /\.tire_pressure_view \.ecosystem_nav_back \{ color: var\(--tpc-text\); \}/);
+  assert.match(css, /--tpc-text: #1c1f18;/);
+  assert.match(css, /:root\[data-theme="dark"\] \.tire_pressure_view \{[^}]*--tpc-text: #edeae2;/s);
+
+  // Item 2: bottom scrim on the pill nav, in the LLT/iMT house pattern:
+  // ::before veil from the pill's top border to below the viewport bottom,
+  // gradient into the app bg, backdrop blur, fade mask at the top.
+  const scrim = css.match(/\.tpc_pill_nav::before \{([^}]*)\}/s);
+  assert.ok(scrim, 'pill nav must have a ::before scrim');
+  assert.match(scrim[1], /bottom: calc\(-14px - env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(scrim[1], /backdrop-filter: blur\(14px\) saturate\(140%\)/);
+  assert.match(scrim[1], /mask-image: linear-gradient\(to bottom, transparent, black 55%\)/);
+  assert.match(scrim[1], /color-mix\(in srgb, var\(--tpc-bg\) 90%, transparent\)/);
+
+  // Item 3: the sticky bar follows the theme surface — light surface in
+  // light mode, ink panel in dark mode — with matching text tokens.
+  assert.match(css, /--tpc-sticky-bg: var\(--tpc-surface\);/);
+  assert.match(css, /--tpc-sticky-text: var\(--tpc-text\);/);
+  const darkBlock = css.match(/:root\[data-theme="dark"\] \.tire_pressure_view \{([^}]*)\}/s);
+  assert.match(darkBlock[1], /--tpc-sticky-bg: var\(--tpc-ink-panel\);/);
+  assert.match(darkBlock[1], /--tpc-sticky-text: var\(--tpc-ink-panel-text\);/);
+  assert.match(css, /\.tpc_sticky \{[^}]*background: var\(--tpc-sticky-bg\);/s);
+  assert.match(css, /\.tpc_sticky_pressures \{[^}]*color: var\(--tpc-sticky-text\);/s);
+
+  // Item 5a: the big pressure panel stays dark in BOTH themes (prototype
+  // theme.css keeps --ink-panel dark in its light root too).
+  assert.match(css, /\.tpc_panel \{[^}]*background: var\(--tpc-ink-panel\);/s);
+  assert.match(css, /--tpc-ink-panel: #171a14;/);
+
+  // Item 5b: headings use LLT's font stack (Montserrat first).
+  assert.match(css, /--tpc-heading-font: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;/);
+  assert.match(css, /\.tpc_title \{ font-family: var\(--tpc-heading-font\);/);
+  assert.match(css, /\.tpc_section_title \{\n  font-family: var\(--tpc-heading-font\);/);
+
+  // Item 5c: the Settings gear is the ecosystem gear (same path as LLT/LWVD).
+  assert.ok(js.includes('M12.22 2h-.44a2 2 0 0 0-2 2v.18'), 'TPC gear must use the ecosystem gear path');
+  assert.ok(!js.includes('M18.2 12h3.4'), 'the old bespoke TPC gear must be gone');
+});
+
+test('polish: launcher card tokens for TPC are ink/amber, never purple', () => {
+  const themes = fs.readFileSync(path.join(projectRoot, 'css/app-themes.css'), 'utf8');
+  const dark = themes.match(/\.app_theme--tire-pressure-calculator \{([^}]*)\}/s);
+  assert.ok(dark, 'app-themes.css must define .app_theme--tire-pressure-calculator');
+  assert.match(dark[1], /--app-accent: #f2a007;/);
+  assert.match(dark[1], /--app-accent-bg: #171a14;/);
+  const light = themes.match(/:root\[data-theme="light"\] \.app_theme--tire-pressure-calculator \{([^}]*)\}/s);
+  assert.ok(light, 'light launcher tokens for TPC must exist');
+  assert.match(light[1], /--app-accent: #b97a04;/);
+  assert.match(light[1], /--app-accent-bg: #efeadd;/);
+  const launcher = themes.match(/#lando-launcher \.app_theme--tire-pressure-calculator \{([^}]*)\}/s);
+  assert.ok(launcher, 'launcher pin for TPC must exist');
+  assert.match(launcher[1], /--app-accent: #f2a007;/);
+  for (const block of [dark[1], light[1], launcher[1]]) {
+    assert.ok(!/#(7e35d8|b265ff|8b5cf6|a855f7)/i.test(block), 'TPC card tokens must not be purple');
+  }
+  // The icon stays at the ecosystem filenames/sizes.
+  const svg = fs.readFileSync(path.join(projectRoot, 'icons/tire-pressure-calculator.svg'), 'utf8');
+  assert.match(svg, /viewBox="0 0 512 512"/);
+  assert.match(svg, /fill="#171A14"/);
+  assert.match(svg, /#F2A007/);
+});
