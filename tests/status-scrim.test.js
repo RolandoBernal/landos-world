@@ -21,7 +21,7 @@ function setup({ installed = true, media = false, pathname = '/', hash = '#/', v
 test('installed ecosystem routes receive presentation adapters without changing location', () => {
   const state = setup();
   for (const route of ['', 'settings', 'daily-chief-briefing', 'weather', 'lee-lees-tracker',
-    'digital-clock', 'violet-sprints', 'violet-futbol-game-tracker', 'road-bike-checklist', 'maintenance-total', 'violet-dineros', 'workout-tracker']) {
+    'digital-clock', 'violet-sprints', 'violet-futbol-game-tracker', 'road-bike-checklist', 'maintenance-total', 'violet-dineros', 'workout-tracker', 'tire-pressure-calculator']) {
     state.location.hash = `#/${route}`;
     state.events.hashchange();
     assert.ok(state.root.dataset.statusApp, route || 'launcher');

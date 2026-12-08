@@ -15,7 +15,9 @@ function fixture(raw = null) {
 }
 const config = (visible = ids, order = ids) => ({ schemaVersion: 1, visibleAppIds: visible, appOrder: order });
 test('missing preserves complete registry order without any write', () => {
-  assert.equal(ids.length, 10);
+  assert.equal(ids.length, 11);
+  // TPC sits in its canonical slot, right after Workout Tracker (spec D3).
+  assert.equal(ids[ids.indexOf('workout-tracker') + 1], 'tire-pressure-calculator');
   const f = fixture();
   assert.deepEqual(f.store.read(), { status: 'missing', preferences: config() });
   assert.deepEqual(f.writes, []);

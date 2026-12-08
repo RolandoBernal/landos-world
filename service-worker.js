@@ -39,6 +39,7 @@ const PRECACHE_URLS = [
   './css/road-bike-checklist.css',
   './css/maintenance-total.css',
   './css/workout-tracker.css',
+  './css/tire-pressure-calculator.css',
   './violet-dineros/index.html',
   './violet-dineros/styles.css',
   './js/theme-manager.js',
@@ -64,6 +65,7 @@ const PRECACHE_URLS = [
   './js/road-bike-checklist.js',
   './js/maintenance-total-v2.js',
   './js/workout-tracker.js',
+  './js/tire-pressure-calculator.js',
   './violet-dineros/app.js',
   './violet-dineros/model.js',
   './fonts/geist-mono-variable.woff2',
@@ -130,6 +132,8 @@ const PRECACHE_URLS = [
   './fonts/barlow-condensed-OFL.txt',
   './icons/workout-tracker.svg',
   './icons/workout-tracker.png',
+  './icons/tire-pressure-calculator.svg',
+  './icons/tire-pressure-calculator.png',
 ];
 
 const WEATHER_HOSTS = new Set([

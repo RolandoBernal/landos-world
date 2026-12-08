@@ -28,6 +28,7 @@ export const PAGES_RUNTIME_FILES = [
   'css/lee-lee-diabetes.css',
   'css/maintenance-total.css',
   'css/workout-tracker.css',
+  'css/tire-pressure-calculator.css',
   'css/road-bike-checklist.css',
   'css/sprints.css',
   'css/violet-futbol-game-tracker.css',
@@ -49,6 +50,7 @@ export const PAGES_RUNTIME_FILES = [
   'js/vendor/supabase-js.LICENSE.txt',
   'js/maintenance-total-v2.js',
   'js/workout-tracker.js',
+  'js/tire-pressure-calculator.js',
   'js/pwa-manager.js',
   'js/road-bike-checklist.js',
   'js/sprints-app.js',
@@ -121,4 +123,6 @@ export const PAGES_RUNTIME_FILES = [
   'fonts/barlow-condensed-OFL.txt',
   'icons/workout-tracker.png',
   'icons/workout-tracker.svg',
+  'icons/tire-pressure-calculator.png',
+  'icons/tire-pressure-calculator.svg',
 ];

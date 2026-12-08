@@ -483,6 +483,7 @@
     createWeatherCallout,
     geocodeLocation,
     getWeather,
+    getWeatherForLocation,
     getCachedWeather,
     clearLocation,
     _test: {
