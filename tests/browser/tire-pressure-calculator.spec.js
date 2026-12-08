@@ -163,6 +163,60 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(stored.bikes).toHaveLength(5);
   });
 
+  test('after a successful bike save the editor form is gone immediately, so Save cannot be clicked again', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+
+    // Edit save: the form (and its Save button) must not survive the save.
+    // Pre-fix, commit() rendered before the edit state was cleared, so the
+    // form stayed visible until the 2.5s toast expired — with editDraft
+    // already null, a second Save click threw. The 1s timeout keeps this
+    // test from passing via that toast expiry.
+    await root(page).locator('[data-tpc-action="edit-bike"]').first().click();
+    await root(page).locator('[data-tpc-draft="name"]').fill('Renamed Bike');
+    await root(page).locator('[data-tpc-action="save-edit-bike"]').click();
+    await expect(root(page).locator('[data-tpc-action="save-edit-bike"]')).toHaveCount(0, { timeout: 1000 });
+    await expect(root(page).locator('[data-tpc-draft="name"]')).toHaveCount(0);
+    await expect(root(page)).toContainText('Renamed Bike');
+
+    // Add save: same ordering — the add form clears before the render.
+    await root(page).locator('[data-tpc-action="show-add-bike"]').click();
+    const addForm = root(page).locator('.tpc_card--accent');
+    await addForm.locator('[data-tpc-draft="name"]').fill('Fresh Bike');
+    await root(page).locator('[data-tpc-action="save-add-bike"]').click();
+    await expect(root(page).locator('[data-tpc-action="save-add-bike"]')).toHaveCount(0, { timeout: 1000 });
+    await expect(root(page)).toContainText('Fresh Bike');
+  });
+
+  test('a stale second tab changing the ride surface does not erase a bike added in the first tab', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    // A second tab on the same origin shares localStorage but holds its
+    // own in-memory store, loaded before the first tab changes anything.
+    const page2 = await page.context().newPage();
+    await mockWeather(page2);
+    await openSeeded(page2);
+
+    // First tab adds a bike in the Garage.
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('[data-tpc-action="show-add-bike"]').click();
+    const addForm = root(page).locator('.tpc_card--accent');
+    await addForm.locator('[data-tpc-draft="name"]').fill('Second Tab Bike');
+    await root(page).locator('[data-tpc-action="save-add-bike"]').click();
+    await expect(root(page)).toContainText('Second Tab Bike');
+
+    // The stale second tab changes the ride surface. Its write must be
+    // planned against the fresh store, so the new bike survives.
+    await root(page2).locator('[data-tpc-action="pick-surface"][data-id="gravel"]').click();
+    await expect(root(page2).locator('[data-tpc-action="pick-surface"][data-id="gravel"]')).toHaveAttribute('aria-pressed', 'true');
+    const stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes).toHaveLength(6);
+    expect(stored.bikes.map((b) => b.name)).toContain('Second Tab Bike');
+    expect(stored.prefs.surface).toBe('gravel');
+    await page2.close();
+  });
+
   test('Settings: rider weight, units, city panel pick, and current-location fallback', async ({ page }) => {
     await mockWeather(page);
     await openSeeded(page);

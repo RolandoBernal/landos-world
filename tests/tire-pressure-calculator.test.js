@@ -23,7 +23,7 @@ function createStorage(initial = {}) {
   };
 }
 
-function loadModule(storage = createStorage()) {
+function loadModuleSandbox(storage = createStorage()) {
   const documentStub = {
     readyState: 'complete',
     getElementById: () => null,
@@ -46,7 +46,11 @@ function loadModule(storage = createStorage()) {
   sandbox.window.document = documentStub;
   vm.createContext(sandbox);
   vm.runInContext(moduleSource, sandbox, { filename: 'js/tire-pressure-calculator.js' });
-  return sandbox.window.LandoTPC;
+  return { app: sandbox.window.LandoTPC, sandbox };
+}
+
+function loadModule(storage = createStorage()) {
+  return loadModuleSandbox(storage).app;
 }
 
 const app = loadModule();
@@ -325,6 +329,165 @@ test('a simulated write failure during import leaves the old stored value in pla
   assert.equal(app.saveData(prepared.data, storage), false);
   assert.equal(storage.raw(STORAGE_KEY), before);
   assert.equal(app.loadState(storage).data.bikes.length, 5);
+});
+
+/* ---------------- cross-tab freshness (review fix 1) ---------------- */
+
+const TAB_BIKE = { id: 1, name: 'Tab A Bike', frontMm: 32, rearMm: 32, setup: 'tubeless', brake: 'disc', weightLb: 18 };
+
+test('stale tab: a ride-surface change planned against fresh storage does not erase a bike added by another tab', () => {
+  const storage = createStorage();
+  const tabA = loadModule(storage);
+  const tabB = loadModule(storage);
+  // Both tabs load the same (empty) store; tab B's in-memory copy is now
+  // the stale snapshot its old whole-store write would have persisted.
+  tabA.loadState(storage);
+  tabB.loadState(storage);
+  // Tab A adds a bike (the UI add-bike mutator pattern).
+  const added = tabA.mutateData((fresh) => ({ ...fresh, bikes: [...fresh.bikes, TAB_BIKE], prefs: { ...fresh.prefs, bikeId: TAB_BIKE.id } }), storage);
+  assert.equal(added.ok, true);
+  // Tab B, still holding the stale empty store, changes the ride surface
+  // (the updatePrefs mutator pattern). Pre-fix, commit() wrote tab B's
+  // whole in-memory store and the bike disappeared.
+  const changed = tabB.mutateData((fresh) => ({ ...fresh, prefs: { ...fresh.prefs, surface: 'gravel' } }), storage);
+  assert.equal(changed.ok, true);
+  const loaded = tabB.loadState(storage);
+  assert.equal(loaded.data.bikes.length, 1);
+  assert.equal(loaded.data.bikes[0].name, 'Tab A Bike');
+  assert.equal(loaded.data.prefs.surface, 'gravel');
+  assert.equal(loaded.data.prefs.bikeId, TAB_BIKE.id);
+});
+
+test('stale tab: weight, units, wet and location mutations from a stale tab preserve bikes saved by another tab', () => {
+  const storage = createStorage();
+  const tabA = loadModule(storage);
+  const tabB = loadModule(storage);
+  tabA.loadState(storage);
+  tabB.loadState(storage);
+  assert.equal(tabA.mutateData((fresh) => ({ ...fresh, bikes: [...fresh.bikes, TAB_BIKE] }), storage).ok, true);
+  // Each of these is the mutator shape its UI write path uses.
+  assert.equal(tabB.mutateData((fresh) => ({ ...fresh, riderWeightLb: 180 }), storage).ok, true);
+  assert.equal(tabB.mutateData((fresh) => ({ ...fresh, prefs: { ...fresh.prefs, unitSystem: 'metric' } }), storage).ok, true);
+  assert.equal(tabB.mutateData((fresh) => ({ ...fresh, prefs: { ...fresh.prefs, wetAdjust: true } }), storage).ok, true);
+  assert.equal(tabB.mutateData((fresh) => ({ ...fresh, location: { mode: 'city', cityId: 'chicago', label: 'Chicago, Illinois', lat: 41.85003, lon: -87.65005 } }), storage).ok, true);
+  assert.equal(tabB.mutateData((fresh) => ({ ...fresh, bikes: fresh.bikes.filter((b) => b.id !== 99) }), storage).ok, true);
+  const loaded = tabB.loadState(storage);
+  assert.equal(loaded.data.bikes.length, 1);
+  assert.equal(loaded.data.riderWeightLb, 180);
+  assert.equal(loaded.data.prefs.unitSystem, 'metric');
+  assert.equal(loaded.data.prefs.wetAdjust, true);
+  assert.equal(loaded.data.location.cityId, 'chicago');
+});
+
+test('stale tab: editing a bike deleted by another tab conflicts and writes nothing', () => {
+  const storage = createStorage();
+  const tabA = loadModule(storage);
+  const tabB = loadModule(storage);
+  tabA.loadState(storage);
+  tabB.loadState(storage);
+  assert.equal(tabA.mutateData((fresh) => ({ ...fresh, bikes: [...fresh.bikes, TAB_BIKE] }), storage).ok, true);
+  // Tab A deletes the bike; tab B then tries to edit it (the saveEditBike
+  // mutator returns null when its target is gone from the fresh store).
+  assert.equal(tabA.mutateData((fresh) => ({ ...fresh, bikes: fresh.bikes.filter((b) => b.id !== TAB_BIKE.id) }), storage).ok, true);
+  const before = storage.raw(STORAGE_KEY);
+  const edit = tabB.mutateData((fresh) => (fresh.bikes.some((b) => b.id === TAB_BIKE.id)
+    ? { ...fresh, bikes: fresh.bikes.map((b) => (b.id === TAB_BIKE.id ? { ...b, name: 'Renamed' } : b)) }
+    : null), storage);
+  assert.equal(edit.ok, false);
+  assert.equal(edit.conflict, true);
+  assert.equal(storage.raw(STORAGE_KEY), before);
+});
+
+test('stale tab: replace-style writes (import / reset) are refused after another tab saves, then allowed after a refresh', () => {
+  const storage = createStorage();
+  const tabA = loadModule(storage);
+  const tabB = loadModule(storage);
+  tabA.loadState(storage);
+  tabB.loadState(storage);
+  assert.equal(tabA.mutateData((fresh) => ({ ...fresh, bikes: [...fresh.bikes, TAB_BIKE] }), storage).ok, true);
+  // Tab B has not re-read storage since tab A saved: its replace is stale.
+  assert.equal(tabB.replaceIsStale(storage), true);
+  const refused = tabB.replaceData(tabB.emptyData(), storage);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.stale, true);
+  // The other tab's bike survived the refused replace.
+  assert.equal(tabB.loadState(storage).data.bikes.length, 1);
+  // After the refresh, tab B's known state is current and replace works.
+  const allowed = tabB.replaceData(tabB.emptyData(), storage);
+  assert.equal(allowed.ok, true);
+  assert.equal(tabB.loadState(storage).data.bikes.length, 0);
+});
+
+test('mutateData adopts fresh data on a write failure and writes nothing', () => {
+  const storage = createStorage();
+  const tab = loadModule(storage);
+  tab.loadState(storage);
+  assert.equal(tab.mutateData((fresh) => ({ ...fresh, bikes: [...fresh.bikes, TAB_BIKE] }), storage).ok, true);
+  const before = storage.raw(STORAGE_KEY);
+  storage.failSet = true;
+  const failed = tab.mutateData((fresh) => ({ ...fresh, prefs: { ...fresh.prefs, surface: 'gravel' } }), storage);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.writeFailed, true);
+  assert.equal(failed.data.bikes.length, 1);
+  assert.equal(storage.raw(STORAGE_KEY), before);
+});
+
+/* ---------------- current-location weather by coordinates (review fix 3) ---------------- */
+
+function weatherStub(calls) {
+  return {
+    getWeatherForLocation: async (location) => {
+      calls.byLocation.push(location);
+      return {
+        status: 'ready',
+        snapshot: {
+          locationName: location.locationName, currentConditionLabel: 'Clear',
+          currentTemperature: 62, apparentTemperature: 62, windSpeed: 7,
+          todayHigh: 68, precipitationProbability: 10, fetchedAt: 0, timezone: 'America/Chicago',
+        },
+      };
+    },
+    getWeather: async (name) => { calls.byName.push(name); return { status: 'error', snapshot: null }; },
+  };
+}
+
+test('weather: GPS success with a failed place-name lookup fetches by coordinates, never by the string "Current location"', async () => {
+  const { app: tpc, sandbox } = loadModuleSandbox(createStorage());
+  const calls = { byLocation: [], byName: [] };
+  sandbox.window.LandosWeatherService = weatherStub(calls);
+  // The stored current-location record a failed reverse-geocode produces.
+  const location = { mode: 'current', cityId: 'nashville', label: 'Current location', lat: 36.163, lon: -86.782 };
+  const weather = await tpc.fetchWeatherFor(location);
+  assert.equal(weather.ok, true);
+  assert.equal(calls.byLocation.length, 1);
+  assert.equal(calls.byLocation[0].latitude, 36.163);
+  assert.equal(calls.byLocation[0].longitude, -86.782);
+  assert.deepEqual(calls.byName, []);
+});
+
+test('weather: GPS success with a resolved label still fetches by coordinates; the label is display-only', async () => {
+  const { app: tpc, sandbox } = loadModuleSandbox(createStorage());
+  const calls = { byLocation: [], byName: [] };
+  sandbox.window.LandosWeatherService = weatherStub(calls);
+  const location = { mode: 'current', cityId: 'nashville', label: 'Franklin, Tennessee', lat: 35.925, lon: -86.869 };
+  const weather = await tpc.fetchWeatherFor(location);
+  assert.equal(weather.ok, true);
+  assert.equal(weather.placeLabel, 'Franklin, Tennessee');
+  assert.equal(calls.byLocation.length, 1);
+  assert.equal(calls.byLocation[0].latitude, 35.925);
+  assert.equal(calls.byLocation[0].longitude, -86.869);
+  assert.equal(calls.byLocation[0].locationName, 'Franklin, Tennessee');
+  assert.deepEqual(calls.byName, []);
+});
+
+test('weather: "Current location" is never sent as a place query even without coordinates', async () => {
+  const { app: tpc, sandbox } = loadModuleSandbox(createStorage());
+  const calls = { byLocation: [], byName: [] };
+  sandbox.window.LandosWeatherService = weatherStub(calls);
+  const weather = await tpc.fetchWeatherFor({ mode: 'current', cityId: 'nashville', label: 'Current location', lat: null, lon: null });
+  assert.equal(weather.ok, false);
+  assert.deepEqual(calls.byName, []);
+  assert.equal(tpc.weatherLocationFor({ mode: 'city', cityId: 'chicago', label: 'Chicago, Illinois', lat: 41.85003, lon: -87.65005 }).latitude, 41.85003);
 });
 
 /* ---------------- shipped-code hygiene ---------------- */

@@ -341,6 +341,13 @@
     }
   }
 
+  // The exact stored string this instance last read or wrote (null = no
+  // stored value). Replace-style mutations (import, reset) compare against
+  // it so a stale tab cannot silently overwrite data saved elsewhere;
+  // ordinary mutations re-read storage and merge instead (below). This is
+  // the LWWT storage pattern, adapted to TPC's single-object store.
+  let knownRaw = null;
+
   // The stored value itself failing validation is the one protected case:
   // editing is disabled, export still offered (LWWT/iMT pattern).
   function loadState(storage = getStorage()) {
@@ -351,7 +358,7 @@
     } catch {
       return { status: 'blocked', data: null };
     }
-    if (raw === null) return { status: 'ok', data: emptyData() };
+    if (raw === null) { knownRaw = null; return { status: 'ok', data: emptyData() }; }
     let value;
     try {
       value = JSON.parse(raw);
@@ -359,6 +366,7 @@
       return { status: 'blocked', data: null };
     }
     if (validateDataValue(value) !== null) return { status: 'blocked', data: null };
+    knownRaw = raw;
     return { status: 'ok', data: normalizeData(value) };
   }
 
@@ -372,7 +380,50 @@
     } catch {
       return false;
     }
+    knownRaw = serialized;
     return true;
+  }
+
+  function storedRawNow(storage = getStorage()) {
+    if (!storage) return undefined;
+    try {
+      return storage.getItem(STORAGE_KEY);
+    } catch {
+      return undefined;
+    }
+  }
+
+  // True when storage has moved on since this instance last read or wrote
+  // it — the guard for replace-style mutations (import, reset).
+  function replaceIsStale(storage = getStorage()) {
+    const raw = storedRawNow(storage);
+    return raw !== undefined && raw !== knownRaw;
+  }
+
+  // Apply a mutation to a freshly read store, so data saved by another tab
+  // since this instance loaded survives this write. The mutator receives
+  // the fresh data and returns the next data, or null to signal a conflict
+  // (e.g. the bike being edited was deleted in another tab) — on conflict
+  // nothing is written and the caller adopts the fresh data.
+  function mutateData(mutator, storage = getStorage()) {
+    const fresh = loadState(storage);
+    if (fresh.status !== 'ok' || !fresh.data) return { ok: false, blocked: true, data: null };
+    const next = mutator(fresh.data);
+    if (next === null || next === undefined) return { ok: false, conflict: true, data: fresh.data };
+    if (!saveData(next, storage)) return { ok: false, writeFailed: true, data: fresh.data };
+    return { ok: true, data: normalizeData(next) };
+  }
+
+  // Replace the whole store (import, reset), but only when storage has not
+  // moved on since this instance last read or wrote it. A stale replace is
+  // refused and the caller refreshes from the fresh data instead.
+  function replaceData(nextData, storage = getStorage()) {
+    if (replaceIsStale(storage)) {
+      const fresh = loadState(storage);
+      return { ok: false, stale: true, status: fresh.status, data: fresh.data };
+    }
+    if (!saveData(nextData, storage)) return { ok: false, writeFailed: true, data: null };
+    return { ok: true, data: normalizeData(nextData) };
   }
 
   function buildExport(data, exportedAt = new Date().toISOString()) {
@@ -433,12 +484,37 @@
     };
   }
 
+  // The forecast is always looked up by coordinates when the location
+  // carries them (city picks and GPS fixes both do); the place label is
+  // display-only. In particular the generic GPS label "Current location"
+  // is never sent as a place query — a reverse-geocode failure must not
+  // turn into a weather lookup for that literal string.
+  function weatherLocationFor(location) {
+    if (!location || !Number.isFinite(location.lat) || !Number.isFinite(location.lon)) return null;
+    return {
+      locationIdentifier: `tpc:${location.lat},${location.lon}`,
+      locationName: location.label,
+      latitude: location.lat,
+      longitude: location.lon,
+      timezone: 'auto',
+    };
+  }
+
   async function fetchWeatherFor(location) {
     const service = window.LandosWeatherService;
-    if (!service || typeof service.getWeather !== 'function') {
-      return { ok: false, placeLabel: location.label };
-    }
+    if (!service) return { ok: false, placeLabel: location.label };
     try {
+      const weatherLocation = weatherLocationFor(location);
+      if (weatherLocation && typeof service.getWeatherForLocation === 'function') {
+        const result = await service.getWeatherForLocation(weatherLocation, { unitSystem: 'imperial' });
+        if (!result || !result.snapshot) return { ok: false, placeLabel: location.label };
+        return snapshotToWeather(result.snapshot, location.label);
+      }
+      // No coordinates to look up by: fall back to the label query, except
+      // for the generic GPS label, which is not a place.
+      if (location.label === 'Current location' || typeof service.getWeather !== 'function') {
+        return { ok: false, placeLabel: location.label };
+      }
       const result = await service.getWeather(location.label, { unitSystem: 'imperial' });
       if (!result || !result.snapshot) return { ok: false, placeLabel: location.label };
       return snapshotToWeather(result.snapshot, location.label);
@@ -503,23 +579,42 @@
     render();
   }
 
-  // Persist a mutation; on write failure keep the old in-memory data and
-  // say so — editing is never disabled by a failed write (spec §3.2).
-  function commit(nextData, successMsg) {
-    if (!saveData(nextData)) {
+  // Persist a mutation. The mutator is applied to a freshly read store
+  // (mutateData), never to this tab's possibly stale in-memory copy, so a
+  // change saved by another tab is not overwritten. On a write failure the
+  // fresh stored data is adopted and editing is never disabled (spec §3.2).
+  // `onCommitted` runs after the write succeeds but BEFORE the render that
+  // follows, so callers clear editor state there — the rendered UI must
+  // never show a form whose draft is already gone.
+  function commit(mutator, successMsg, onCommitted) {
+    const result = mutateData(mutator);
+    if (result.blocked) {
+      store = { status: 'blocked', data: null };
+      render();
+      return false;
+    }
+    if (result.conflict) {
+      store = { status: 'ok', data: result.data };
+      flashError('That bike was removed in another tab — your garage has been refreshed, so nothing was overwritten.');
+      return false;
+    }
+    if (!result.ok) {
+      store = { status: 'ok', data: result.data };
       flashError("Unable to save — this device's storage refused the write. Your existing data is unchanged.");
       return false;
     }
-    store = { status: 'ok', data: nextData };
+    store = { status: 'ok', data: result.data };
+    if (onCommitted) onCommitted(result.data);
     if (successMsg) flash(successMsg);
     else render();
     return true;
   }
 
   function updatePrefs(patch) {
-    const d = data();
-    const bike = selectedBike();
-    commit({ ...d, prefs: { ...d.prefs, bikeId: d.prefs.bikeId ?? (bike ? bike.id : null), ...patch } });
+    commit((fresh) => {
+      const bike = fresh.bikes.find((b) => b.id === fresh.prefs.bikeId) || fresh.bikes[0] || null;
+      return { ...fresh, prefs: { ...fresh.prefs, bikeId: fresh.prefs.bikeId ?? (bike ? bike.id : null), ...patch } };
+    });
   }
 
   function setUnitSystem(unitSystem) {
@@ -550,7 +645,7 @@
   /* ---------------- weather loading ---------------- */
 
   function locationKey(location) {
-    return `${location.mode}:${location.cityId}:${location.label}`;
+    return `${location.mode}:${location.cityId}:${location.label}:${location.lat}:${location.lon}`;
   }
 
   function ensureWeather() {
@@ -660,11 +755,10 @@
   function chooseCity(city) {
     locationError = '';
     cityPanelOpen = false;
-    const d = data();
-    commit({
-      ...d,
+    commit((fresh) => ({
+      ...fresh,
       location: { mode: 'city', cityId: city.id, label: city.label, lat: city.lat, lon: city.lon },
-    }, 'Location saved');
+    }), 'Location saved');
   }
 
   // One tap, on demand only — no background tracking. Denied/failed
@@ -695,11 +789,10 @@
           }
         } catch { /* keep the generic label */ }
         locating = false;
-        const current = data();
-        commit({
-          ...current,
-          location: { mode: 'current', cityId: current.location.cityId, label, lat, lon },
-        }, `Location set to ${label}`);
+        commit((fresh) => ({
+          ...fresh,
+          location: { mode: 'current', cityId: fresh.location.cityId, label, lat, lon },
+        }), `Location set to ${label}`);
       },
       () => {
         locating = false;
@@ -763,38 +856,49 @@
     const error = validateDraft(addDraft);
     if (error) { bikeFormError = error; render(); return; }
     bikeFormError = '';
-    const d = data();
-    const nextId = d.bikes.reduce((max, b) => Math.max(max, b.id), 0) + 1;
-    const bike = { id: nextId, ...draftToBikeFields(addDraft) };
-    const next = { ...d, bikes: [...d.bikes, bike] };
-    if (commit(next, 'Bike added')) {
+    const fields = draftToBikeFields(addDraft);
+    // The new id is assigned against the fresh store inside the mutator,
+    // and the add form is cleared in onCommitted — before commit renders —
+    // so the form never stays visible with its draft already reset.
+    commit((fresh) => {
+      const nextId = fresh.bikes.reduce((max, b) => Math.max(max, b.id), 0) + 1;
+      return { ...fresh, bikes: [...fresh.bikes, { id: nextId, ...fields }] };
+    }, 'Bike added', () => {
       showAdd = false;
       addDraft = blankDraft();
-    }
+    });
   }
 
   function saveEditBike() {
     const error = validateDraft(editDraft);
     if (error) { bikeFormError = error; render(); return; }
     bikeFormError = '';
-    const d = data();
     const fields = draftToBikeFields(editDraft);
-    const next = { ...d, bikes: d.bikes.map((b) => (b.id === editingBikeId ? { ...b, ...fields } : b)) };
-    if (commit(next, 'Bike saved')) {
+    const id = editingBikeId;
+    // Editor state is cleared in onCommitted — before commit renders — so
+    // the rendered UI never shows the edit form (or its Save button) after
+    // editDraft is gone; a second Save activation cannot throw.
+    commit((fresh) => {
+      if (!fresh.bikes.some((b) => b.id === id)) return null; // deleted in another tab
+      return { ...fresh, bikes: fresh.bikes.map((b) => (b.id === id ? { ...b, ...fields } : b)) };
+    }, 'Bike saved', () => {
       editingBikeId = null;
       editDraft = null;
-    }
+    });
   }
 
   function deleteBike(id) {
-    const d = data();
-    const bikes = d.bikes.filter((b) => b.id !== id);
-    const prefs = d.prefs.bikeId === id ? { ...d.prefs, bikeId: bikes[0] ? bikes[0].id : null } : d.prefs;
-    if (commit({ ...d, bikes, prefs }, 'Bike removed')) {
+    // Same ordering as the saves: the editor state is cleared before the
+    // render that follows the successful write.
+    commit((fresh) => {
+      const bikes = fresh.bikes.filter((b) => b.id !== id);
+      const prefs = fresh.prefs.bikeId === id ? { ...fresh.prefs, bikeId: bikes[0] ? bikes[0].id : null } : fresh.prefs;
+      return { ...fresh, bikes, prefs };
+    }, 'Bike removed', () => {
       editingBikeId = null;
       editDraft = null;
       confirmDeleteId = null;
-    }
+    });
   }
 
   /* ---------------- export / import / reset ---------------- */
@@ -853,14 +957,23 @@
       render();
       return;
     }
-    if (!saveData(prepared.data)) {
+    // Replace-style write: refuse when another tab saved since this page
+    // loaded, rather than overwriting its data (LWWT pattern).
+    const result = replaceData(prepared.data);
+    if (result.stale) {
+      store = { status: result.status, data: result.data };
+      settingsError = 'Your calculator data changed in another tab since this page loaded, so the import was stopped to avoid overwriting it. Your data has been refreshed — please review it and import again.';
+      render();
+      return;
+    }
+    if (!result.ok) {
       settingsError = "Unable to import — this device's storage refused the write. Your existing data is unchanged.";
       render();
       return;
     }
-    store = { status: 'ok', data: prepared.data };
+    store = { status: 'ok', data: result.data };
     weatherState = { status: 'idle', weather: null, key: '' };
-    settingsMsg = `Imported ${prepared.data.bikes.length} bike${prepared.data.bikes.length === 1 ? '' : 's'}.`;
+    settingsMsg = `Imported ${result.data.bikes.length} bike${result.data.bikes.length === 1 ? '' : 's'}.`;
     render();
   }
 
@@ -869,25 +982,39 @@
     const prepared = prepareImport(data(), pendingImport, { replace: true });
     pendingImport = null;
     if (!prepared.ok) { settingsError = prepared.error; render(); return; }
-    if (!saveData(prepared.data)) {
+    const result = replaceData(prepared.data);
+    if (result.stale) {
+      store = { status: result.status, data: result.data };
+      settingsError = 'Your calculator data changed in another tab since this page loaded, so the import was stopped to avoid overwriting it. Your data has been refreshed — please review it and import again.';
+      render();
+      return;
+    }
+    if (!result.ok) {
       settingsError = "Unable to import — this device's storage refused the write. Your existing data is unchanged.";
       render();
       return;
     }
-    store = { status: 'ok', data: prepared.data };
+    store = { status: 'ok', data: result.data };
     weatherState = { status: 'idle', weather: null, key: '' };
-    settingsMsg = `Imported ${prepared.data.bikes.length} bike${prepared.data.bikes.length === 1 ? '' : 's'} — previous data was replaced.`;
+    settingsMsg = `Imported ${result.data.bikes.length} bike${result.data.bikes.length === 1 ? '' : 's'} — previous data was replaced.`;
     render();
   }
 
   function doReset() {
-    const empty = emptyData();
-    if (!saveData(empty)) {
+    // Replace-style write, stale-guarded like the imports above.
+    const result = replaceData(emptyData());
+    if (result.stale) {
+      store = { status: result.status, data: result.data };
+      settingsError = 'Your calculator data changed in another tab since this page loaded, so the reset was stopped to avoid overwriting it. Your data has been refreshed.';
+      render();
+      return;
+    }
+    if (!result.ok) {
       settingsError = "Unable to reset — this device's storage refused the write. Your data is unchanged.";
       render();
       return;
     }
-    store = { status: 'ok', data: empty };
+    store = { status: 'ok', data: result.data };
     confirmReset = false;
     pendingImport = null;
     editingBikeId = null;
@@ -1390,8 +1517,7 @@
         if (riderDraft === null) break;
         const lb = weightInputToLb(riderDraft, metric());
         if (!(lb >= 50 && lb <= 400)) break;
-        const d = data();
-        if (commit({ ...d, riderWeightLb: Math.round(lb * 10) / 10 }, 'Rider weight saved')) riderDraft = null;
+        commit((fresh) => ({ ...fresh, riderWeightLb: Math.round(lb * 10) / 10 }), 'Rider weight saved', () => { riderDraft = null; });
         break;
       }
       case 'city-panel':
@@ -1513,6 +1639,12 @@
     buildExport,
     loadState,
     saveData,
+    mutateData,
+    replaceData,
+    replaceIsStale,
+    storedRawNow,
+    weatherLocationFor,
+    fetchWeatherFor,
     snapshotToWeather,
     renderApp: render,
   };
