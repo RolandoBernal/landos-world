@@ -50,6 +50,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
   <link rel="stylesheet" href="css/road-bike-checklist.css?v=20260822-4">
   <link rel="stylesheet" href="css/maintenance-total.css?v=20260918-1">
   <link rel="stylesheet" href="css/workout-tracker.css?v=20261204-1">
+  <link rel="stylesheet" href="css/tire-pressure-calculator.css?v=20261208-1">
   <link rel="stylesheet" href="violet-dineros/styles.css">
   <link rel="stylesheet" href="css/status-scrim.css">
   <script defer src="js/status-scrim.js"></script>
@@ -392,6 +393,15 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
     </div>
     <main class="workout_tracker_app" id="workout-tracker-root" aria-label="Workout Tracker"><p>Loading workout tracker...</p></main>
   </div>
+  <div class="tire_pressure_view" id="tire-pressure-calculator-view" hidden>
+    <nav class="ecosystem_nav" aria-label="Lando's World app navigation" data-ecosystem-nav>
+      <a class="ecosystem_nav_back" href="#/" aria-label="Return to Lando's World home">
+        <span class="ecosystem_nav_arrow" aria-hidden="true">←</span>
+        <span>Lando's World</span>
+      </a>
+    </nav>
+    <main class="tire_pressure_app" id="tire-pressure-calculator-root" aria-label="Tire Pressure Calculator"><p>Loading tire pressure calculator...</p></main>
+  </div>
   <div id="violet-dineros-view" hidden>
     <div class="shell lwvd-scope">
       <header>
@@ -598,6 +608,20 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         route: 'workout-tracker',
         accent: 'workout-tracker',
         theme: 'workout-tracker',
+      },
+      {
+        id: 'tire-pressure-calculator',
+        settingsTitle: 'Tire Pressure Calculator (TPC)',
+        iconSrc: 'icons/tire-pressure-calculator.png',
+        iconAlt: '',
+        iconClass: 'clock_utility_icon--exact',
+        title: 'Tire Pressure Calculator',
+        description: 'Dial in front and rear tire pressure for the bike, surface, and ride.',
+        buttonId: 'open-tire-pressure-calculator',
+        buttonLabel: 'Open Tire Pressure Calculator',
+        route: 'tire-pressure-calculator',
+        accent: 'tire-pressure-calculator',
+        theme: 'tire-pressure-calculator',
       },
       {
         id: 'road-bike-checklist',
@@ -1114,6 +1138,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       'maintenance-total',
       'workout-tracker',
       'violet-dineros',
+      'tire-pressure-calculator',
     ]);
     const LANDO_SCROLL_RESTORATION_SUPPORTED = 'scrollRestoration' in window.history;
     if (LANDO_SCROLL_RESTORATION_SUPPORTED) {
@@ -1134,6 +1159,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         'road-bike-checklist': document.getElementById('road-bike-checklist-view'),
         'maintenance-total': document.getElementById('maintenance-total-view'),
         'workout-tracker': document.getElementById('workout-tracker-view'),
+        'tire-pressure-calculator': document.getElementById('tire-pressure-calculator-view'),
         'violet-dineros': document.getElementById('violet-dineros-view'),
       };
       Object.entries(views).forEach(([name, element]) => {
@@ -1154,6 +1180,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       if (viewName === 'road-bike-checklist') return 'Road Bike Trip Checklist';
       if (viewName === 'maintenance-total') return 'iMaintenanceTotal';
       if (viewName === 'workout-tracker') return 'Workout Tracker';
+      if (viewName === 'tire-pressure-calculator') return 'Tire Pressure Calculator';
       if (viewName === 'violet-dineros') return 'Violet Dineros';
       return "Lando's World";
     }
@@ -1902,6 +1929,7 @@ ${dateLongParts.year}`;
   <script src="js/road-bike-checklist.js?v=20260812-1"></script>
   <script src="js/maintenance-total-v2.js?v=20260917-1"></script>
   <script src="js/workout-tracker.js?v=20261204-1"></script>
+  <script src="js/tire-pressure-calculator.js?v=20261208-1"></script>
 </body>
 
 </html>

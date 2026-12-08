@@ -1,0 +1,263 @@
+import { test, expect } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const STORAGE_KEY = 'lando-world:tire-pressure-calculator:v1';
+const fixturePath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'tire-pressure-calculator-export.json');
+const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+// The stored value is the export payload minus its header (spec §3.5).
+const storedFixture = {
+  version: fixture.version,
+  bikes: fixture.bikes,
+  riderWeightLb: fixture.riderWeightLb,
+  location: fixture.location,
+  prefs: fixture.prefs,
+};
+const view = (page) => page.locator('#tire-pressure-calculator-view');
+const root = (page) => page.locator('#tire-pressure-calculator-root');
+
+// The weather service talks to Open-Meteo directly; answer both endpoints
+// with a fixed Nashville forecast so specs never touch the network.
+async function mockWeather(page, { precipChance = 10, code = 0 } = {}) {
+  await page.route('https://geocoding-api.open-meteo.com/**', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      results: [{
+        name: 'Nashville', admin1: 'Tennessee', country_code: 'US',
+        latitude: 36.16589, longitude: -86.78444, timezone: 'America/Chicago',
+      }],
+    }),
+  }));
+  const hours = Array.from({ length: 24 }, (_, h) => `2026-12-08T${String(h).padStart(2, '0')}:00`);
+  await page.route('https://api.open-meteo.com/**', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      timezone: 'America/Chicago',
+      current: {
+        temperature_2m: 62, apparent_temperature: 62, relative_humidity_2m: 40,
+        weather_code: code, wind_speed_10m: 7, wind_direction_10m: 180,
+      },
+      hourly: {
+        time: hours,
+        temperature_2m: hours.map(() => 62),
+        apparent_temperature: hours.map(() => 62),
+        weather_code: hours.map(() => code),
+        precipitation_probability: hours.map(() => precipChance),
+        wind_speed_10m: hours.map(() => 7),
+      },
+      daily: {
+        time: ['2026-12-08'],
+        weather_code: [code],
+        temperature_2m_max: [68],
+        temperature_2m_min: [50],
+        precipitation_probability_max: [precipChance],
+        wind_speed_10m_max: [9],
+      },
+    }),
+  }));
+}
+
+async function openSeeded(page) {
+  await page.goto('/#/');
+  await page.evaluate(({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)), { key: STORAGE_KEY, value: storedFixture });
+  await page.goto('/#/tire-pressure-calculator');
+  // Hash-only navigation does not re-run the app init, so reload to make
+  // TPC read the seeded store at startup.
+  await page.reload();
+  await expect(view(page)).toBeVisible();
+}
+
+async function openFresh(page) {
+  await page.goto('/#/');
+  await page.evaluate((key) => window.localStorage.removeItem(key), STORAGE_KEY);
+  await page.goto('/#/tire-pressure-calculator');
+  await expect(view(page)).toBeVisible();
+}
+
+test.describe('Tire Pressure Calculator (TPC)', () => {
+  test('selecting bike/surface updates pressures and the sticky bar stays visible', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    // Fixture prefs: Top Ganna selected. Pick the Mandalorian (bike id 3).
+    await root(page).locator('[data-tpc-action="pick-bike"][data-id="3"]').click();
+    const sticky = root(page).locator('.tpc_sticky');
+    // Rider 215 lb + 20 lb bike = 235 lb system: 47 front / 51 rear (§3.4 fixture math).
+    await expect(sticky).toContainText('F 47');
+    await expect(sticky).toContainText('R 51');
+    await expect(sticky).toContainText('psi');
+    // Smooth road (factor 1.05) raises both pressures.
+    await root(page).locator('[data-tpc-action="pick-surface"][data-id="smooth"]').click();
+    await expect(sticky).toContainText('F 49');
+    await expect(sticky).toContainText('R 53');
+    // The sticky bar remains visible after scrolling to the bottom.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(sticky).toBeVisible();
+    await expect(root(page).locator('.tpc_panel')).toContainText('system weight');
+  });
+
+  test('reload restores the last ride selection', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    await root(page).locator('[data-tpc-action="pick-bike"][data-id="3"]').click();
+    await root(page).locator('[data-tpc-action="pick-surface"][data-id="gravel"]').click();
+    await root(page).locator('[data-tpc-action="pick-duration"][data-min="60"]').click();
+    await expect(root(page).locator('.tpc_sticky')).toContainText('F 41');
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await expect(root(page).locator('.tpc_sticky')).toContainText('F 41');
+    await expect(root(page).locator('[data-tpc-action="pick-bike"][data-id="3"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(root(page).locator('[data-tpc-action="pick-surface"][data-id="gravel"]')).toHaveAttribute('aria-pressed', 'true');
+    const stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.prefs.bikeId).toBe(3);
+    expect(stored.prefs.surface).toBe('gravel');
+    expect(stored.prefs.durationMin).toBe(60);
+  });
+
+  test('wet adjustment applies and is labeled when the forecast is wet and the toggle is on', async ({ page }) => {
+    await mockWeather(page, { precipChance: 80, code: 63 });
+    await openSeeded(page);
+    // Fixture prefs have wetAdjust on.
+    await root(page).locator('[data-tpc-action="pick-bike"][data-id="3"]').click();
+    await expect(root(page).locator('.tpc_sticky')).toContainText('wet −5%');
+    await expect(root(page).locator('.tpc_panel')).toContainText('Wet adjustment applied: −5%');
+    await expect(root(page).locator('.tpc_panel')).toContainText('rain chance 80%');
+    // Toggling it off removes the adjustment and the label.
+    await root(page).locator('[data-tpc-action="wet-toggle"]').click();
+    await expect(root(page).locator('.tpc_sticky')).not.toContainText('wet −5%');
+    await expect(root(page).locator('.tpc_sticky')).toContainText('F 47');
+  });
+
+  test('Garage add / edit / delete', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await expect(root(page).locator('[data-tpc-action="edit-bike"]')).toHaveCount(5);
+
+    // Add a bike.
+    await root(page).locator('[data-tpc-action="show-add-bike"]').click();
+    const addForm = root(page).locator('.tpc_card--accent');
+    await addForm.locator('[data-tpc-draft="name"]').fill('Test Bike');
+    await addForm.locator('[data-tpc-draft="frontMm"]').fill('32');
+    await addForm.locator('[data-tpc-draft="rearMm"]').fill('32');
+    await addForm.locator('[data-tpc-draft="weight"]').fill('19');
+    await addForm.locator('[data-tpc-action="draft-toggle"][data-field="setup"][data-value="tubes"]').click();
+    await root(page).locator('[data-tpc-action="save-add-bike"]').click();
+    await expect(root(page)).toContainText('Test Bike');
+    await expect(root(page).locator('[data-tpc-action="edit-bike"]')).toHaveCount(6);
+
+    // Edit it: rename and save.
+    await root(page).locator('[data-tpc-action="edit-bike"]').last().click();
+    await root(page).locator('[data-tpc-draft="name"]').fill('Test Bike II');
+    await root(page).locator('[data-tpc-action="save-edit-bike"]').click();
+    await expect(root(page)).toContainText('Test Bike II');
+
+    // Delete it (two taps, like the prototype).
+    await root(page).locator('[data-tpc-action="edit-bike"]').last().click();
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await expect(root(page).locator('[data-tpc-action="delete-bike"]')).toContainText('Tap again to remove');
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await expect(root(page)).not.toContainText('Test Bike II');
+    await expect(root(page).locator('[data-tpc-action="edit-bike"]')).toHaveCount(5);
+    const stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes).toHaveLength(5);
+  });
+
+  test('Settings: rider weight, units, city panel pick, and current-location fallback', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    await root(page).getByRole('button', { name: 'Settings' }).click();
+    await expect(root(page).getByRole('heading', { name: 'Settings' })).toBeVisible();
+    // The pill nav is hidden while Settings is open.
+    await expect(root(page).locator('.tpc_pill_nav')).toHaveCount(0);
+
+    // Rider weight.
+    await root(page).locator('[data-tpc-rider]').fill('180');
+    await root(page).locator('[data-tpc-action="save-rider"]').click();
+    await expect(root(page)).toContainText('Rider weight saved');
+    let stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.riderWeightLb).toBe(180);
+
+    // City panel: closed header shows the current place; a pick applies + collapses.
+    await expect(root(page).locator('#tpc-city-panel')).toHaveCount(0);
+    await root(page).locator('.tpc_city_header').click();
+    await expect(root(page).locator('#tpc-city-panel')).toBeVisible();
+    await root(page).locator('[data-tpc-action="pick-city"][data-id="chicago"]').click();
+    await expect(root(page).locator('#tpc-city-panel')).toHaveCount(0);
+    await expect(root(page).locator('.tpc_city_header_label')).toHaveText('Chicago, Illinois');
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.location).toMatchObject({ mode: 'city', cityId: 'chicago', label: 'Chicago, Illinois' });
+
+    // Current location without permission falls back to the saved city, with a message.
+    await root(page).locator('[data-tpc-action="current-location"]').click();
+    await expect(root(page).getByRole('alert')).toContainText('still using Chicago, Illinois');
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.location.cityId).toBe('chicago');
+
+    // Units: switch to metric and see bar on Home.
+    await root(page).locator('[data-tpc-action="units"][data-id="metric"]').click();
+    await root(page).locator('[data-tpc-action="settings-back"]').click();
+    await expect(root(page).locator('.tpc_sticky')).toContainText('bar');
+    await expect(root(page).locator('.tpc_panel')).toContainText('kg');
+  });
+
+  test('export → reset → import round trip restores identical state', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    await root(page).getByRole('button', { name: 'Settings' }).click();
+
+    const downloadPromise = page.waitForEvent('download');
+    await root(page).locator('[data-tpc-action="export"]').click();
+    const download = await downloadPromise;
+    const exportFile = test.info().outputPath('tpc-export.json');
+    await download.saveAs(exportFile);
+    const exported = JSON.parse(fs.readFileSync(exportFile, 'utf8'));
+    expect(exported.bikeCount).toBe(5);
+    expect(exported.bikes.map((b) => b.name)).toEqual(fixture.bikes.map((b) => b.name));
+
+    // Wipe via Reset.
+    await root(page).locator('[data-tpc-action="reset"]').click();
+    await root(page).locator('[data-tpc-action="reset-confirm"]').click();
+    await expect(root(page)).toContainText('Calculator data has been reset.');
+    let stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes).toHaveLength(0);
+
+    // Import the export back into the empty store — no replace prompt needed.
+    await root(page).locator('[data-tpc-import-file]').setInputFiles(exportFile);
+    await expect(root(page)).toContainText('Imported 5 bikes.');
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes.map((b) => b.name)).toEqual(fixture.bikes.map((b) => b.name));
+    expect(stored.riderWeightLb).toBe(215);
+    expect(stored.prefs).toEqual(fixture.prefs);
+
+    // A second import over the now non-empty garage asks for replace first.
+    await root(page).locator('[data-tpc-import-file]').setInputFiles(fixturePath);
+    await expect(root(page)).toContainText('Replace everything?');
+    await root(page).locator('[data-tpc-action="import-cancel"]').click();
+    await expect(root(page)).toContainText('Import cancelled — nothing was changed.');
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes).toHaveLength(5);
+  });
+
+  test('weather failure shows the honest unavailable state', async ({ page }) => {
+    await page.route('https://geocoding-api.open-meteo.com/**', (route) => route.abort());
+    await page.route('https://api.open-meteo.com/**', (route) => route.abort());
+    await openSeeded(page);
+    await expect(root(page)).toContainText('Weather unavailable right now.');
+    await expect(root(page)).toContainText('no guessing here');
+  });
+
+  test('direct route works while the app is hidden in saved launcher preferences', async ({ page }) => {
+    await mockWeather(page);
+    await page.goto('/#/settings');
+    const toggle = page.locator('[data-my-app-id="tire-pressure-calculator"]');
+    await expect(toggle).toBeVisible();
+    await toggle.uncheck();
+    await page.goto('/#/');
+    await expect(page.locator('#open-tire-pressure-calculator')).toHaveCount(0);
+    // The route itself still opens the app (empty first-run state).
+    await openFresh(page);
+    await expect(root(page)).toContainText('No bikes in the garage yet.');
+    await expect(page).toHaveTitle(/Tire Pressure Calculator/);
+  });
+});
