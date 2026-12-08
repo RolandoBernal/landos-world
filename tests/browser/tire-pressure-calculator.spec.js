@@ -217,6 +217,51 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await page2.close();
   });
 
+  test('a stale tab selecting a bike deleted in another tab is refreshed, not locked out on reload', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    // Second tab (tab B) loads the same garage, including bike id 3.
+    const page2 = await page.context().newPage();
+    await mockWeather(page2);
+    await openSeeded(page2);
+    await expect(root(page2).locator('[data-tpc-action="pick-bike"][data-id="3"]')).toHaveCount(1);
+
+    // Tab A deletes bike id 3 in the Garage (edit, then two delete taps).
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('[data-tpc-action="edit-bike"]').nth(2).click();
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await expect(root(page).locator('[data-tpc-action="edit-bike"]')).toHaveCount(4);
+    let stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes.map((b) => b.id)).not.toContain(3);
+
+    // Tab B is stale: bike 3's button is still visible there. Clicking it
+    // must be rejected with the refreshed notice, never written.
+    await root(page2).locator('[data-tpc-action="pick-bike"][data-id="3"]').click();
+    await expect(root(page2)).toContainText('removed in another tab');
+    await expect(root(page2)).toContainText('refreshed');
+    // Tab B re-rendered from the fresh garage: the deleted button is gone
+    // and the fresh selection (bike 1) is current.
+    await expect(root(page2).locator('[data-tpc-action="pick-bike"][data-id="3"]')).toHaveCount(0);
+    await expect(root(page2).locator('[data-tpc-action="pick-bike"]')).toHaveCount(4);
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.prefs.bikeId).not.toBe(3);
+    expect(stored.prefs.bikeId).toBe(1);
+    expect(stored.bikes).toHaveLength(4);
+
+    // Reloading tab B must NOT land in the protected state: editing stays
+    // enabled and the deleted bike stays gone.
+    await page2.reload();
+    await expect(view(page2)).toBeVisible();
+    await expect(root(page2)).not.toContainText("couldn't be read");
+    await expect(root(page2)).not.toContainText('Editing is paused');
+    await expect(root(page2).locator('[data-tpc-action="pick-bike"][data-id="3"]')).toHaveCount(0);
+    await expect(root(page2).locator('[data-tpc-action="pick-bike"][data-id="1"]')).toHaveAttribute('aria-pressed', 'true');
+    await root(page2).locator('[data-tpc-action="pick-bike"][data-id="2"]').click();
+    await expect(root(page2).locator('[data-tpc-action="pick-bike"][data-id="2"]')).toHaveAttribute('aria-pressed', 'true');
+    await page2.close();
+  });
+
   test('Settings: rider weight, units, city panel pick, and current-location fallback', async ({ page }) => {
     await mockWeather(page);
     await openSeeded(page);

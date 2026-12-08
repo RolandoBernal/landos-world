@@ -410,6 +410,11 @@
     if (fresh.status !== 'ok' || !fresh.data) return { ok: false, blocked: true, data: null };
     const next = mutator(fresh.data);
     if (next === null || next === undefined) return { ok: false, conflict: true, data: fresh.data };
+    // Defense in depth: never write a value the loader itself would
+    // reject (e.g. prefs pointing at a bike deleted in another tab) —
+    // that stored value would lock editing in the protected state on the
+    // next load. Refuse it as a conflict and adopt the fresh data instead.
+    if (validateDataValue(next) !== null) return { ok: false, conflict: true, data: fresh.data };
     if (!saveData(next, storage)) return { ok: false, writeFailed: true, data: fresh.data };
     return { ok: true, data: normalizeData(next) };
   }
@@ -610,11 +615,26 @@
     return true;
   }
 
+  // Build the next data for a prefs patch against the FRESH store, or
+  // return null to reject the patch as a conflict. A bikeId in the patch
+  // (the bike-selection path) must exist in the fresh garage — a stale
+  // tab can still show a button for a bike another tab deleted, and
+  // writing that id would store a value the loader rejects ("the
+  // preferred bike is not in the garage"), locking editing on reload.
+  // The resulting data is also run through the loader's own validation,
+  // so this path can never produce a stored value that fails it.
+  function applyPrefsPatch(fresh, patch) {
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'bikeId')
+      && patch.bikeId !== null && patch.bikeId !== undefined
+      && !fresh.bikes.some((b) => b.id === patch.bikeId)) return null;
+    const bike = fresh.bikes.find((b) => b.id === fresh.prefs.bikeId) || fresh.bikes[0] || null;
+    const next = { ...fresh, prefs: { ...fresh.prefs, bikeId: fresh.prefs.bikeId ?? (bike ? bike.id : null), ...patch } };
+    if (validateDataValue(next) !== null) return null;
+    return next;
+  }
+
   function updatePrefs(patch) {
-    commit((fresh) => {
-      const bike = fresh.bikes.find((b) => b.id === fresh.prefs.bikeId) || fresh.bikes[0] || null;
-      return { ...fresh, prefs: { ...fresh.prefs, bikeId: fresh.prefs.bikeId ?? (bike ? bike.id : null), ...patch } };
-    });
+    return commit((fresh) => applyPrefsPatch(fresh, patch));
   }
 
   function setUnitSystem(unitSystem) {
@@ -1640,6 +1660,7 @@
     loadState,
     saveData,
     mutateData,
+    applyPrefsPatch,
     replaceData,
     replaceIsStale,
     storedRawNow,

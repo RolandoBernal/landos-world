@@ -418,6 +418,70 @@ test('stale tab: replace-style writes (import / reset) are refused after another
   assert.equal(tabB.loadState(storage).data.bikes.length, 0);
 });
 
+test('stale tab: selecting a bike deleted by another tab is rejected, refreshes to the fresh garage, and never locks editing on reload', () => {
+  const storage = createStorage();
+  const tabA = loadModule(storage);
+  const tabB = loadModule(storage);
+  tabA.loadState(storage);
+  tabB.loadState(storage);
+  const bikeX = { ...TAB_BIKE, id: 2, name: 'Bike X' };
+  // Fresh garage: bikes 1 and 2, bike 1 selected.
+  assert.equal(tabA.mutateData((fresh) => ({ ...fresh, bikes: [TAB_BIKE, bikeX], prefs: { ...fresh.prefs, bikeId: TAB_BIKE.id } }), storage).ok, true);
+  // Tab A deletes bike X (the deleteBike mutator pattern).
+  assert.equal(tabA.mutateData((fresh) => {
+    const bikes = fresh.bikes.filter((b) => b.id !== bikeX.id);
+    const prefs = fresh.prefs.bikeId === bikeX.id ? { ...fresh.prefs, bikeId: bikes[0] ? bikes[0].id : null } : fresh.prefs;
+    return { ...fresh, bikes, prefs };
+  }, storage).ok, true);
+  const before = storage.raw(STORAGE_KEY);
+  // Stale tab B still shows bike X's button and selects it. This is the
+  // pre-fix updatePrefs mutator shape: merge the patch over the fresh
+  // prefs with no existence check. The write path itself must refuse it.
+  const attempt = tabB.mutateData((fresh) => {
+    const bike = fresh.bikes.find((b) => b.id === fresh.prefs.bikeId) || fresh.bikes[0] || null;
+    return { ...fresh, prefs: { ...fresh.prefs, bikeId: fresh.prefs.bikeId ?? (bike ? bike.id : null), bikeId: bikeX.id } };
+  }, storage);
+  // (a) The write is rejected; no stored value contains the dangling bikeId.
+  assert.equal(attempt.ok, false);
+  assert.equal(attempt.conflict, true);
+  assert.equal(storage.raw(STORAGE_KEY), before);
+  const stored = JSON.parse(storage.raw(STORAGE_KEY));
+  assert.notEqual(stored.prefs.bikeId, bikeX.id);
+  // (b) Tab B adopts / refreshes to the fresh garage.
+  assert.equal(attempt.data.bikes.length, 1);
+  assert.equal(attempt.data.bikes[0].id, TAB_BIKE.id);
+  assert.equal(attempt.data.prefs.bikeId, TAB_BIKE.id);
+  // (c) The stored value passes the app's own validation and a simulated
+  // reload does not enter the protected state — editing stays enabled.
+  assert.equal(tabB.validateDataValue(stored), null);
+  const reloaded = tabB.loadState(storage);
+  assert.equal(reloaded.status, 'ok');
+  assert.equal(reloaded.data.bikes.length, 1);
+  assert.equal(reloaded.data.prefs.bikeId, TAB_BIKE.id);
+});
+
+test('stale tab: applyPrefsPatch rejects a deleted bike, accepts a live bike, and validates the resulting prefs', () => {
+  const tab = loadModule(createStorage());
+  const fresh = {
+    ...tab.emptyData(),
+    bikes: [TAB_BIKE],
+    prefs: { ...tab.emptyData().prefs, bikeId: TAB_BIKE.id },
+  };
+  assert.equal(typeof tab.applyPrefsPatch, 'function');
+  // A bikeId that is not in the fresh garage is rejected outright.
+  assert.equal(tab.applyPrefsPatch(fresh, { bikeId: 99 }), null);
+  // A live bike and ordinary ride prefs still apply, and validate cleanly.
+  const byBike = tab.applyPrefsPatch(fresh, { bikeId: TAB_BIKE.id });
+  assert.equal(byBike.prefs.bikeId, TAB_BIKE.id);
+  assert.equal(tab.validateDataValue(byBike), null);
+  const bySurface = tab.applyPrefsPatch(fresh, { surface: 'gravel' });
+  assert.equal(bySurface.prefs.surface, 'gravel');
+  assert.equal(bySurface.prefs.bikeId, TAB_BIKE.id);
+  // Defense in depth: a patch whose result would fail validation (an
+  // unknown surface here) is refused rather than written.
+  assert.equal(tab.applyPrefsPatch(fresh, { surface: 'tarmac' }), null);
+});
+
 test('mutateData adopts fresh data on a write failure and writes nothing', () => {
   const storage = createStorage();
   const tab = loadModule(storage);
