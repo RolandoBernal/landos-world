@@ -1,20 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="96" fill="#171A14"/>
-  <!-- tire -->
-  <circle cx="256" cy="256" r="168" fill="none" stroke="#EDEAE2" stroke-width="44"/>
-  <circle cx="256" cy="256" r="118" fill="none" stroke="#5F6455" stroke-width="6"/>
-  <!-- tread ticks -->
-  <g stroke="#EDEAE2" stroke-width="20" stroke-linecap="round">
-    <path d="M256 66v28"/>
-    <path d="M256 418v28"/>
-    <path d="M66 256h28"/>
-    <path d="M418 256h28"/>
+  <!-- tire: chunky cream donut, drawn as one filled ring -->
+  <path fill="#EDEAE2" fill-rule="evenodd" d="M256 72a184 184 0 1 0 0 368 184 184 0 0 0 0-368Zm0 92a92 92 0 1 1 0 184 92 92 0 0 1 0-184Z"/>
+  <!-- tread cuts: ink notches across the ring, every 45 degrees -->
+  <g stroke="#171A14" stroke-width="22" stroke-linecap="round">
+    <path d="M256 62v44"/>
+    <path d="M256 406v44"/>
+    <path d="M62 256h44"/>
+    <path d="M406 256h44"/>
+    <path d="M119 119l31 31"/>
+    <path d="M362 362l31 31"/>
+    <path d="M393 119l-31 31"/>
+    <path d="M150 362l-31 31"/>
   </g>
-  <!-- gauge arc -->
-  <path d="M188 300a84 84 0 0 1 136 0" fill="none" stroke="#F2A007" stroke-width="16" stroke-linecap="round"/>
+  <!-- pressure gauge arc inside the wheel -->
+  <path d="M172 256a84 84 0 0 1 168 0" fill="none" stroke="#F2A007" stroke-width="22" stroke-linecap="round"/>
   <!-- gauge needle -->
-  <path d="M256 256 L306 190" stroke="#F2A007" stroke-width="18" stroke-linecap="round"/>
+  <path d="M256 256 L312 188" stroke="#F2A007" stroke-width="26" stroke-linecap="round"/>
   <!-- hub -->
-  <circle cx="256" cy="256" r="30" fill="#F2A007"/>
-  <circle cx="256" cy="256" r="12" fill="#171A14"/>
+  <circle cx="256" cy="256" r="34" fill="#F2A007"/>
+  <circle cx="256" cy="256" r="13" fill="#171A14"/>
 </svg>
