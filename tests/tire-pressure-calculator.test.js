@@ -624,6 +624,10 @@ test('polish: back link, bottom scrim, sticky bar, headings and gear are TPC-sco
   const viewRoot = css.match(/\.tire_pressure_view \{([^}]*)\}/s);
   assert.match(viewRoot[1], /font-family: var\(--tpc-heading-font\);/);
   assert.match(css, /\.tire_pressure_view button,\n\.tire_pressure_view select,\n\.tire_pressure_view textarea \{\n  font-family: inherit;\n\}/);
+  // The inherit rule (0,1,1) would outrank the lone .tpc_num class (0,1,0)
+  // on numeric inputs and the duration-preset <button>s, so their
+  // deliberate monospace is re-stated scoped to those controls.
+  assert.match(css, /\.tire_pressure_view input\.tpc_num,\n\.tire_pressure_view button\.tpc_duration_preset \{\n  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;\n\}/);
   assert.match(css, /\.tpc_title \{ font-family: var\(--tpc-heading-font\);/);
   assert.match(css, /\.tpc_section_title \{\n  font-family: var\(--tpc-heading-font\);/);
 

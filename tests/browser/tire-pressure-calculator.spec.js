@@ -430,6 +430,25 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(darkVeil).toBeGreaterThanOrEqual(390 * 0.95);
   });
 
+  test('numeric form controls keep their deliberate monospace', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    // Duration presets are <button>s carrying their own monospace rule —
+    // the form-control inherit rule must not override it.
+    await expect(root(page).locator('.tpc_duration_preset').first()).toHaveCSS('font-family', /monospace/);
+    // Garage edit form: the numeric draft inputs carry .tpc_num and must
+    // compute to monospace, while the (non-numeric) name input keeps the
+    // Montserrat UI stack via the form-control inherit rule.
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('[data-tpc-action="edit-bike"]').first().click();
+    await expect(root(page).locator('[data-tpc-draft="frontMm"]')).toHaveCSS('font-family', /monospace/);
+    await expect(root(page).locator('[data-tpc-draft="weight"]')).toHaveCSS('font-family', /monospace/);
+    await expect(root(page).locator('[data-tpc-draft="name"]')).toHaveCSS('font-family', /Montserrat/);
+    // Settings: the rider-weight input is also a .tpc_num input.
+    await root(page).getByRole('button', { name: 'Settings' }).click();
+    await expect(root(page).locator('[data-tpc-rider]')).toHaveCSS('font-family', /monospace/);
+  });
+
   test('direct route works while the app is hidden in saved launcher preferences', async ({ page }) => {
     await mockWeather(page);
     await page.goto('/#/settings');

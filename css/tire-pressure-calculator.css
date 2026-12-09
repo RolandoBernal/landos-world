@@ -54,6 +54,15 @@
 .tire_pressure_view textarea {
   font-family: inherit;
 }
+/* Deliberate monospace on form controls must beat the inherit rule above:
+   .tire_pressure_view input (0,1,1) outranks the lone .tpc_num class
+   (0,1,0), and likewise for the duration-preset <button>s. Re-state the
+   monospace stack scoped to those controls so numeric fields and presets
+   keep the prototype's mono instead of inheriting Montserrat. */
+.tire_pressure_view input.tpc_num,
+.tire_pressure_view button.tpc_duration_preset {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
 :root[data-theme="dark"] .tire_pressure_view {
   --tpc-bg: #10130f;
   --tpc-surface: #1b1e19;
