@@ -405,6 +405,45 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(p.color).toBe('rgb(236, 234, 222)');
   });
 
+  test('RPE set input is 16px like Weight so iOS does not auto-zoom on focus', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
+
+    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
+    const rpe = root(page).getByLabel('RPE, set 1 of Barbell back squat');
+    await expect(load).toBeVisible();
+    await expect(rpe).toBeVisible();
+
+    const sizes = await page.evaluate(([loadEl, rpeEl]) => ({
+      load: parseFloat(getComputedStyle(loadEl).fontSize),
+      rpe: parseFloat(getComputedStyle(rpeEl).fontSize),
+    }), [await load.elementHandle(), await rpe.elementHandle()]);
+    // iOS Safari/WebKit auto-zooms when a focused input is under 16px.
+    expect(sizes.rpe).toBeGreaterThanOrEqual(16);
+    expect(sizes.rpe).toBe(sizes.load);
+
+    // The whole set row (checkmark through RPE) fits inside its exercise card
+    // at phone width, with no horizontal page overflow.
+    const fit = await rpe.evaluate((el) => {
+      const row = el.closest('.wt_set_row');
+      const card = el.closest('.wt_exercise');
+      const rowRect = row.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      return {
+        rowLeft: rowRect.left,
+        rowRight: rowRect.right,
+        cardLeft: cardRect.left,
+        cardRight: cardRect.right,
+        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(fit.rowLeft).toBeGreaterThanOrEqual(fit.cardLeft - 1);
+    expect(fit.rowRight).toBeLessThanOrEqual(fit.cardRight + 1);
+    expect(fit.pageOverflow).toBeLessThanOrEqual(0);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
