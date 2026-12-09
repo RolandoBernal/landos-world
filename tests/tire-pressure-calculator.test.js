@@ -592,6 +592,14 @@ test('polish: back link, bottom scrim, sticky bar, headings and gear are TPC-sco
   assert.match(scrim[1], /backdrop-filter: blur\(14px\) saturate\(140%\)/);
   assert.match(scrim[1], /mask-image: linear-gradient\(to bottom, transparent, black 55%\)/);
   assert.match(scrim[1], /color-mix\(in srgb, var\(--tpc-bg\) 90%, transparent\)/);
+  // The veil is viewport-wide, not pill-width: LLT's shell is already
+  // nearly full width so its -16px offsets suffice, but TPC's pill is
+  // content-width — the veil is centred on the pill at viewport width
+  // (LLT shell max 398px + 32px overhang = 430px cap).
+  assert.match(scrim[1], /left: 50%;/);
+  assert.match(scrim[1], /transform: translateX\(-50%\);/);
+  assert.match(scrim[1], /width: min\(100vw, 430px\);/);
+  assert.match(scrim[1], /pointer-events: none;/);
 
   // Item 3: the sticky bar follows the theme surface — light surface in
   // light mode, ink panel in dark mode — with matching text tokens.
@@ -610,6 +618,16 @@ test('polish: back link, bottom scrim, sticky bar, headings and gear are TPC-sco
 
   // Item 5b: headings use LLT's font stack (Montserrat first).
   assert.match(css, /--tpc-heading-font: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;/);
+  // The same stack is the view root's base font, so ALL body text (not
+  // just headings) inherits it instead of the shell's serif default; form
+  // controls opt into inheritance explicitly, as LLT's shell does.
+  const viewRoot = css.match(/\.tire_pressure_view \{([^}]*)\}/s);
+  assert.match(viewRoot[1], /font-family: var\(--tpc-heading-font\);/);
+  assert.match(css, /\.tire_pressure_view button,\n\.tire_pressure_view select,\n\.tire_pressure_view textarea \{\n  font-family: inherit;\n\}/);
+  // The inherit rule (0,1,1) would outrank the lone .tpc_num class (0,1,0)
+  // on numeric inputs and the duration-preset <button>s, so their
+  // deliberate monospace is re-stated scoped to those controls.
+  assert.match(css, /\.tire_pressure_view input\.tpc_num,\n\.tire_pressure_view button\.tpc_duration_preset \{\n  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;\n\}/);
   assert.match(css, /\.tpc_title \{ font-family: var\(--tpc-heading-font\);/);
   assert.match(css, /\.tpc_section_title \{\n  font-family: var\(--tpc-heading-font\);/);
 

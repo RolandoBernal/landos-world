@@ -28,9 +28,13 @@
   --tpc-sticky-dim: var(--tpc-dim);
   --tpc-sticky-border: var(--tpc-border);
   --tpc-sticky-shadow: 0 10px 24px rgb(28 31 24 / 0.16);
-  /* Headings use the ecosystem font LLT uses (item 5b): Montserrat is
-     vendored in fonts/ and declared by css/lee-lee-diabetes.css, which the
-     shell loads on every page — no new font loading path. */
+  /* All TPC text uses the ecosystem font LLT uses (--llt-ui-font):
+     Montserrat is vendored in fonts/ and declared by
+     css/lee-lee-diabetes.css, which the shell loads on every page — no
+     new font loading path. Set once on the view root so body text
+     inherits it; headings reuse the same stack via --tpc-heading-font,
+     and the numeric monospace rules below stay as the prototype drew
+     them. */
   --tpc-heading-font: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --tpc-radius: 10px;
   min-height: 100vh;
@@ -38,7 +42,26 @@
   padding: var(--landos-page-top-space, 16px) 0 var(--landos-page-bottom-space, 16px);
   background: var(--tpc-bg);
   color: var(--tpc-text);
+  font-family: var(--tpc-heading-font);
   color-scheme: light;
+}
+/* Form controls do not inherit font-family on their own (LLT carries the
+   same rule for its shell) — without this, button sublabels and inputs
+   fall back to the platform default instead of the root stack. */
+.tire_pressure_view input,
+.tire_pressure_view button,
+.tire_pressure_view select,
+.tire_pressure_view textarea {
+  font-family: inherit;
+}
+/* Deliberate monospace on form controls must beat the inherit rule above:
+   .tire_pressure_view input (0,1,1) outranks the lone .tpc_num class
+   (0,1,0), and likewise for the duration-preset <button>s. Re-state the
+   monospace stack scoped to those controls so numeric fields and presets
+   keep the prototype's mono instead of inheriting Montserrat. */
+.tire_pressure_view input.tpc_num,
+.tire_pressure_view button.tpc_duration_preset {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] .tire_pressure_view {
   --tpc-bg: #10130f;
@@ -342,15 +365,23 @@
    floating controls and LWVD's nav use — a ::before veil from the pill's
    top border down past the bottom of the viewport, gradient into the app
    background with a backdrop blur and a fade mask at the top. TPC's pill
-   sits 14px above the safe-area bottom, so the veil ends 14px below it. */
+   sits 14px above the safe-area bottom, so the veil ends 14px below it.
+   Width: LLT's veil only needs -16px offsets because its shell is
+   already nearly viewport-wide (min(100% - 32px, 398px), so shell + 32px
+   spans the screen). TPC's pill is content-width, so the same offsets
+   left hard vertical edges at the pill's sides — size the veil to the
+   viewport instead (LLT's shell max 398px + its 32px overhang = 430px)
+   and centre it on the pill, which is itself viewport-centred. The pill
+   does not render in Settings, so the veil hides with it. */
 .tpc_pill_nav::before {
   content: "";
   position: absolute;
   z-index: -1;
-  left: -16px;
+  left: 50%;
+  transform: translateX(-50%);
   top: 0;
   bottom: calc(-14px - env(safe-area-inset-bottom, 0px));
-  width: calc(100% + 32px);
+  width: min(100vw, 430px);
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 90%, transparent) 100%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);

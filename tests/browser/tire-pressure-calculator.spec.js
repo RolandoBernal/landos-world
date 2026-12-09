@@ -390,6 +390,65 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(cardAccent).toEqual({ accent: '#f2a007', bg: '#171a14' });
   });
 
+  test('body text uses the Montserrat UI stack and the pill veil spans the viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockWeather(page);
+    await openSeeded(page);
+    // Wait for the weather card (Dress For It list + Open-Meteo meta line).
+    await expect(root(page)).toContainText('Open-Meteo');
+    // Representative body text — none of these carry their own font-family,
+    // so they must resolve to the root UI stack (Montserrat), not the
+    // shell's serif default. Covers a list item, the meta line, a button
+    // sublabel (inside a <button>, so form controls must inherit too) and
+    // hydration/fueling card copy.
+    await expect(root(page).locator('.tpc_clothing_item').first()).toHaveCSS('font-family', /Montserrat/);
+    await expect(root(page).locator('.tpc_fineprint', { hasText: 'Open-Meteo' })).toHaveCSS('font-family', /Montserrat/);
+    await expect(root(page).locator('.tpc_choice_hint').first()).toHaveCSS('font-family', /Montserrat/);
+    await expect(root(page).locator('.tpc_card_main').first()).toHaveCSS('font-family', /Montserrat/);
+    // The gauge numbers keep their deliberate monospace (prototype design).
+    await expect(root(page).locator('.tpc_gauge_num').first()).toHaveCSS('font-family', /monospace/);
+    // The scrim veil behind the pill must span (nearly) the full viewport
+    // width like LLT's nav shell veil — not just the pill's own width.
+    const veil = await root(page).locator('.tpc_pill_nav').evaluate((el) => {
+      const p = getComputedStyle(el, '::before');
+      return { width: parseFloat(p.width), backdrop: p.backdropFilter, pointer: p.pointerEvents };
+    });
+    expect(veil.width).toBeGreaterThanOrEqual(390 * 0.95);
+    expect(veil.backdrop).toContain('blur(14px)');
+    expect(veil.pointer).toBe('none');
+    // The pill itself keeps its size: two ~118px items + gap + padding.
+    const pillWidth = await root(page).locator('.tpc_pill_nav').evaluate((el) => el.getBoundingClientRect().width);
+    expect(pillWidth).toBeLessThan(390 * 0.95);
+
+    // Dark theme: same root font and full-width veil.
+    await page.addInitScript(() => localStorage.setItem('landos_world_appearance_preference_v1', 'dark'));
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(root(page)).toContainText('Open-Meteo');
+    await expect(root(page).locator('.tpc_clothing_item').first()).toHaveCSS('font-family', /Montserrat/);
+    const darkVeil = await root(page).locator('.tpc_pill_nav').evaluate((el) => parseFloat(getComputedStyle(el, '::before').width));
+    expect(darkVeil).toBeGreaterThanOrEqual(390 * 0.95);
+  });
+
+  test('numeric form controls keep their deliberate monospace', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    // Duration presets are <button>s carrying their own monospace rule —
+    // the form-control inherit rule must not override it.
+    await expect(root(page).locator('.tpc_duration_preset').first()).toHaveCSS('font-family', /monospace/);
+    // Garage edit form: the numeric draft inputs carry .tpc_num and must
+    // compute to monospace, while the (non-numeric) name input keeps the
+    // Montserrat UI stack via the form-control inherit rule.
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('[data-tpc-action="edit-bike"]').first().click();
+    await expect(root(page).locator('[data-tpc-draft="frontMm"]')).toHaveCSS('font-family', /monospace/);
+    await expect(root(page).locator('[data-tpc-draft="weight"]')).toHaveCSS('font-family', /monospace/);
+    await expect(root(page).locator('[data-tpc-draft="name"]')).toHaveCSS('font-family', /Montserrat/);
+    // Settings: the rider-weight input is also a .tpc_num input.
+    await root(page).getByRole('button', { name: 'Settings' }).click();
+    await expect(root(page).locator('[data-tpc-rider]')).toHaveCSS('font-family', /monospace/);
+  });
+
   test('direct route works while the app is hidden in saved launcher preferences', async ({ page }) => {
     await mockWeather(page);
     await page.goto('/#/settings');
