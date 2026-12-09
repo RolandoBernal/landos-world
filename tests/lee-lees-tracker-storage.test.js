@@ -601,20 +601,26 @@ test('Issue 13 Today and History carb coverage use saved raw component', () => {
     insulinPlanSnapshot: { insulinCarbRatioGrams: 15 } });
   const original = JSON.stringify(base);
   const today = reports.renderTimelineItem(base);
-  assert.match(today, /Suggested carb coverage: <span[^>]*>3<\/span> units/);
+  // Today shows the saved raw component once, inside Dose math, plus the
+  // ratio saved on the entry itself. History keeps the previous wording.
+  assert.match(today, /Carb coverage: <span[^>]*>3<\/span> units/);
+  assert.match(today, /Insulin-to-carb ratio: <span[^>]*>1<\/span> unit per <span[^>]*>15<\/span> g carbs/);
+  assert.doesNotMatch(today, /Suggested carb coverage/);
   assert.match(reports.renderHistoryRecord(base), /Suggested carb coverage: <span[^>]*>3<\/span> units/);
   assert.equal(JSON.stringify(base), original);
   for (const type of ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Snacks']) {
-    assert.match(reports.renderTimelineItem({ ...base, type }), /Suggested carb coverage:/);
+    assert.match(reports.renderTimelineItem({ ...base, type }), /Carb coverage:/);
   }
-  for (const patch of [{ mealCarbs: 0 }, { type: 'Correction' }, { type: 'Bedtime' }, { eventType: 'meal' }]) {
-    assert.doesNotMatch(reports.renderTimelineItem({ ...base, ...patch }), /Suggested carb coverage/);
+  for (const patch of [{ type: 'Correction' }, { type: 'Bedtime' }, { eventType: 'meal' }]) {
+    assert.doesNotMatch(reports.renderTimelineItem({ ...base, ...patch }), /Carb coverage/);
   }
+  // A recorded zero carb dose stays visible, distinct from a missing value.
+  assert.match(reports.renderTimelineItem({ ...base, mealCarbs: 0, rawCarbDose: 0 }), /Carb coverage: <span[^>]*>0<\/span> units/);
   for (const rawCarbDose of [null, undefined, NaN, -1]) {
-    assert.match(reports.renderTimelineItem({ ...base, rawCarbDose }), /Suggested carb coverage unavailable/);
+    assert.match(reports.renderTimelineItem({ ...base, rawCarbDose, suggestedCarbDoseUnits: null }), /Carb coverage: unavailable/);
   }
-  assert.match(reports.renderTimelineItem({ ...base, mealCarbs: 20, rawCarbDose: 20 / 12 }), /≈ <span[^>]*>1.67<\/span> units/);
-  assert.match(reports.renderTimelineItem({ ...base, rawCarbDose: 0 }), /<span[^>]*>0<\/span> units/);
+  assert.match(reports.renderTimelineItem({ ...base, mealCarbs: 20, rawCarbDose: 20 / 12 }), /Carb coverage: ≈ <span[^>]*>1.67<\/span> units/);
+  assert.match(reports.renderTimelineItem({ ...base, rawCarbDose: 0 }), /Carb coverage: <span[^>]*>0<\/span> units/);
 });
 
 test('Issue 13 food rows preserve saved contributions, quantity, decimals, manual foods and meal snapshots', () => {
@@ -635,7 +641,7 @@ test('Issue 13 food rows preserve saved contributions, quantity, decimals, manua
     assert.ok(html.includes(`${name} · <span class="lee_lee_diabetes_numeric">${value}</span> g`));
   }
   assert.doesNotMatch(html, /Changed My Food|Changed Meal|12\.499999/);
-  assert.match(html, /Suggested carb coverage/);
+  assert.match(html, /Carb coverage:/);
   assert.equal(JSON.stringify(record), before);
   assert.doesNotMatch(reports.renderHistoryRecord(record), /food_contribution/);
   assert.equal(components.reduce((sum, c) => sum + c.carbTotal, 0).toFixed(2), record.mealCarbs.toFixed(2));
@@ -654,7 +660,7 @@ test('Issue 13 food fallback uses only complete entry-local snapshots and never 
   assert.match(html, /Missing amount · Carbs unavailable/);
   assert.match(html, /Missing quantity · Carbs unavailable/);
   assert.match(html, /&lt;unsafe&gt; · <span[^>]*>7.25<\/span> g/);
-  assert.match(html, />999<\/span> g carbs/);
+  assert.match(html, /Carbs: <span[^>]*>999<\/span> g/);
   assert.doesNotMatch(reports.renderTimelineItem({ ...record, mealComponents: [] }), /food_contributions|Unknown food/);
   assert.match(reports.renderTimelineItem({ ...record, mealCarbs: 0, mealComponents: [{ nameSnapshot: 'Zero food', carbTotal: 0 }] }), /Zero food · <span[^>]*>0<\/span> g/);
 });
@@ -677,10 +683,10 @@ test('Issue 13 Today labels saved actual insulin as given, including zero and de
     const record = sampleRecord({ eventType: 'check-insulin', mealCarbs: 142, rawCarbDose: 142 / 12,
       administeredInsulinUnits: value, insulinUnits: 99, suggestedTotalUnits: 12 });
     const html = reports.renderTimelineItem(record);
-    assert.match(html, new RegExp(`<span class="lee_lee_diabetes_numeric">${String(value).replace('.', '\\.')}<\\/span> units given`));
-    assert.match(html, /Suggested carb coverage: ≈ <span[^>]*>11.83<\/span> units/);
-    assert.doesNotMatch(reports.renderHistoryRecord(record), /units given/);
+    assert.match(html, new RegExp(`<span class="lee_lee_diabetes_entry_given">Insulin given: <span class="lee_lee_diabetes_numeric">${String(value).replace('.', '\\.')}<\\/span> units<\\/span>`));
+    assert.match(html, /Carb coverage: ≈ <span[^>]*>11.83<\/span> units/);
+    assert.doesNotMatch(reports.renderHistoryRecord(record), /Insulin given:/);
   }
   const fallback = reports.renderTimelineItem(sampleRecord({ eventType: 'check-insulin', bloodSugar: null, mealCarbs: null, administeredInsulinUnits: 1 }));
-  assert.match(fallback, /<span[^>]*>1<\/span> unit given/);
+  assert.match(fallback, /Insulin given: <span[^>]*>1<\/span> unit/);
 });

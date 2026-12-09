@@ -4466,8 +4466,103 @@
     return `Dose breakdown: ${parts.join(' + ')}${details.length ? ` · ${details.join(' · ')}` : ''}`;
   }
 
+  // Today-only card layout: one left-aligned, labelled line per item, in a
+  // fixed order. Display only — every value comes from the saved record;
+  // nothing is recalculated and current settings are never consulted.
+  // A saved numeric zero is a real value and renders; only a missing
+  // (null/empty/non-finite) value omits its line.
+  function savedEntryAmount(value) {
+    return value != null && value !== '' && Number.isFinite(Number(value));
+  }
+
+  function isCarbBearingEntry(record) {
+    return [...MEAL_TYPES, 'Snack', 'Snacks'].includes(record?.type);
+  }
+
+  function renderTodayDoseMathLines(record) {
+    const lines = [];
+    // Carb coverage uses only the saved, unrounded raw component (the
+    // Issue 13 authority rule): legacy rounded aliases stored in other
+    // fields cannot establish it, so a missing raw component reads as
+    // unavailable — it is never rebuilt from another field.
+    let carbLineShown = false;
+    if (isCarbBearingEntry(record) && savedEntryAmount(record.rawCarbDose) && Number(record.rawCarbDose) >= 0) {
+      const approximate = Number(formatDoseNumber(record.rawCarbDose)) !== Number(record.rawCarbDose);
+      lines.push(`Carb coverage: ${approximate ? '≈ ' : ''}${renderInsulin(record.rawCarbDose)}`);
+      carbLineShown = true;
+    } else if (isCarbBearingEntry(record) && record.mealCarbs != null && Number(record.mealCarbs) > 0) {
+      lines.push('Carb coverage: unavailable');
+      carbLineShown = true;
+    }
+    if (!carbLineShown && savedEntryAmount(record.suggestedBaseUnits)) {
+      lines.push(`Base: ${renderInsulin(record.suggestedBaseUnits)}`);
+    }
+    if (savedEntryAmount(record.suggestedCorrectionUnits)) {
+      lines.push(`Correction: ${renderInsulin(record.suggestedCorrectionUnits)}`);
+    }
+    if (record.temporaryEatingAdjustmentApplied === true && savedEntryAmount(record.temporaryEatingAdjustmentUnits)) {
+      lines.push(`Temporary eating adjustment: +${renderInsulin(record.temporaryEatingAdjustmentUnits)}`);
+    }
+    if (savedEntryAmount(record.rawAggregateDose)) {
+      lines.push(`Total before rounding: ${renderInsulin(record.rawAggregateDose)}`);
+    }
+    if (savedEntryAmount(record.rawAggregateDose) && savedEntryAmount(record.roundedBaseDose)) {
+      lines.push(`Rounded: ${renderInsulin(record.roundedBaseDose)}`);
+    }
+    return lines;
+  }
+
+  function renderTodayEntryCardContent(record, content) {
+    const lines = [];
+    if (record.eventType === 'check-insulin') {
+      if (record.bloodSugar != null) lines.push(`Glucose: ${renderBloodSugar(record.bloodSugar)}`);
+      if (record.mealCarbs != null) lines.push(`Carbs: ${renderCarbGrams(record.mealCarbs)}`);
+      // The ratio line uses only the ratio saved on this entry, and only
+      // where a carb dose actually applied it. No saved ratio (older
+      // entries, bedtime/correction/non-meal entries) means no line —
+      // never a fallback to today's ratio.
+      if (isCarbBearingEntry(record) && record.mealCarbs != null && savedEntryAmount(record.insulinCarbRatioGrams)) {
+        lines.push(`Insulin-to-carb ratio: ${renderNumeric(1)} unit per ${renderNumeric(formatDoseNumber(record.insulinCarbRatioGrams))} g carbs`);
+      }
+      if (savedEntryAmount(record.suggestedTotalUnits)) {
+        lines.push(`Suggested dose: ${renderInsulin(record.suggestedTotalUnits)}`);
+      }
+      const actualInsulin = getRecordActualInsulin(record);
+      if (actualInsulin != null) {
+        lines.push(`<span class="lee_lee_diabetes_entry_given">Insulin given: ${renderInsulin(actualInsulin)}</span>`);
+      }
+      const doseMath = renderTodayDoseMathLines(record);
+      if (doseMath.length) {
+        lines.push('<span class="lee_lee_diabetes_dose_math_title">Dose math</span>');
+        doseMath.forEach((line) => lines.push(`<span class="lee_lee_diabetes_dose_math_line">${line}</span>`));
+      }
+      const foodSummary = renderTodayFoodContributions(record);
+      if (foodSummary) lines.push(foodSummary);
+      if (record.notes) lines.push(escapeHtml(record.notes));
+    } else if (record.eventType === 'meal') {
+      if (record.bloodSugar != null) lines.push(`Glucose: ${renderBloodSugar(record.bloodSugar)}`);
+      if (record.mealCarbs != null) lines.push(`Carbs: ${renderCarbGrams(record.mealCarbs)}`);
+      if (record.mealDescription) lines.push(escapeHtml(record.mealDescription));
+      const foodSummary = renderTodayFoodContributions(record);
+      if (foodSummary) lines.push(foodSummary);
+      if (record.notes) lines.push(escapeHtml(record.notes));
+    } else {
+      // Activity, note, and other entry types keep their existing lines.
+      const primary = getRenderedRecordPrimaryValue(record);
+      if (primary) lines.push(primary);
+      lines.push(...getRenderedRecordSecondaryLines(record, { today: true }));
+    }
+    return `
+      <div>
+        <div class="lee_lee_diabetes_timeline_type">${escapeHtml(content.title)}</div>
+        ${lines.map((line) => `<div class="lee_lee_diabetes_timeline_notes">${line}</div>`).join('')}
+      </div>
+    `;
+  }
+
   function renderEntryCardContent(record, { today = false } = {}) {
     if (isLowGlucoseRecord(record)) return renderLowGlucoseCard(record, { interactive: today || ['history', 'history-day'].includes(currentEditor?.mode) });
+    if (today) return renderTodayEntryCardContent(record, getEntryCardContent(record));
     const content = getEntryCardContent(record);
     const renderedPrimary = getRenderedRecordPrimaryValue(record);
     const primary = record.eventType === 'check-insulin'
