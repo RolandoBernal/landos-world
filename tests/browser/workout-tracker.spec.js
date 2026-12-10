@@ -499,13 +499,19 @@ test.describe('Workout Tracker (LWWT)', () => {
   });
 
   test('rest timer auto-starts on marking a set done (2:00 main, 1:30 accessory)', async ({ page }) => {
-    await page.clock.install();
+    await page.clock.install({ time: new Date('2026-12-10T10:00:00') });
     await page.setViewportSize({ width: 390, height: 844 });
     await openFresh(page);
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
     const bar = root(page).locator('[data-wt-rest]');
     await expect(bar).toHaveCount(0);
+
+    // Freeze the simulated clock before starting the timer: an installed
+    // clock keeps advancing with real time, so on a slow run the bar could
+    // correctly read 1:59 by the time the exact 2:00 assertion runs. The
+    // fastForward calls below advance it explicitly from here.
+    await page.clock.pauseAt(new Date('2026-12-10T10:05:00'));
 
     // Main lift set done -> 2:00 rest, counting down.
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
