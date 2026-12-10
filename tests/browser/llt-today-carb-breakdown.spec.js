@@ -54,11 +54,13 @@ for (const width of [320, 393, 768, 1280, 852]) {
     const card = (id) => cards.filter({ has: page.locator(`[data-action="edit-today-record"][data-id="${id}"]`) });
     await expect(card('meal')).toContainText('Carb coverage: 3 units');
     await expect(card('tea')).toContainText('Carb coverage: 1.5 units');
-    await expect(card('tea')).toContainText('Temporary eating adjustment: +0.5 units');
+    await expect(card('tea')).toContainText('Temporary eating adjustment:');
+    await expect(card('tea')).toContainText('+0.5 units');
     await expect(card('actual')).toContainText('Insulin given: 7 units');
     await expect(card('actual')).toContainText('Suggested dose: 4 units');
     await expect(card('actual')).not.toContainText('Given: 7 units');
-    await expect(card('actual')).not.toContainText('Dose breakdown:');
+    await expect(card('actual')).toContainText('Dose breakdown:');
+    await expect(card('actual')).not.toContainText('Dose breakdown: 3 units carbs');
     await expect(card('actual')).toContainText('Carb coverage: 3 units');
     await expect(card('old')).toContainText('Carb coverage: 2.4 units');
     await expect(card('old')).toContainText('Insulin-to-carb ratio: 1 unit per 15 g carbs');
@@ -68,7 +70,7 @@ for (const width of [320, 393, 768, 1280, 852]) {
     for (const id of ['correction', 'bedtime']) await expect(card(id)).not.toContainText('Carb coverage');
     await expect(card('correction')).not.toContainText('Insulin-to-carb ratio');
     await expect(card('zero')).toContainText('Carb coverage: 0 units');
-    await expect(card('zero')).toContainText('Correction: 0 units');
+    await expect(card('zero')).toContainText('0 units correction');
     await expect(card('meal').locator('.lee_lee_diabetes_food_contribution')).toHaveText(['🥪 Saved sandwich · 18 g', '2× Saved chips · 12 g', 'Saved fruit · 6 g']);
     await expect(card('snack').locator('.lee_lee_diabetes_food_contribution')).toHaveText(['Single snack · 24 g']);
     await expect(card('zero')).toContainText('Lean Beef Jerky · 0 g');
@@ -108,7 +110,7 @@ test('Today cards at iPhone width use labelled lines in order, with Insulin give
   const cards = page.locator('.lee_lee_diabetes_timeline_item--today');
   const card = (id) => cards.filter({ has: page.locator(`[data-action="edit-today-record"][data-id="${id}"]`) });
   const mealText = await card('meal').innerText();
-  const order = ['Glucose: 124 mg/dL', 'Carbs: 36 g', 'Suggested dose: 3 units', 'Insulin given: 3 units', 'Dose math', 'Carb coverage: 3 units', 'Correction: 0 units'];
+  const order = ['Glucose: 124 mg/dL', 'Carbs: 36 g', 'Suggested dose: 3 units', 'Insulin given: 3 units', 'Carb coverage: 3 units', 'Dose breakdown:', '3 units carbs (before rounding) + 0 units correction'];
   order.forEach((line, index) => {
     expect(mealText).toContain(line);
     if (index) expect(mealText.indexOf(line)).toBeGreaterThan(mealText.indexOf(order[index - 1]));

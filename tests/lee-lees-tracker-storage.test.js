@@ -601,7 +601,7 @@ test('Issue 13 Today and History carb coverage use saved raw component', () => {
     insulinPlanSnapshot: { insulinCarbRatioGrams: 15 } });
   const original = JSON.stringify(base);
   const today = reports.renderTimelineItem(base);
-  // Today shows the saved raw component once, inside Dose math, plus the
+  // Today shows the saved raw component once, as Carb coverage, plus the
   // ratio saved on the entry itself. History keeps the previous wording.
   assert.match(today, /Carb coverage: <span[^>]*>3<\/span> units/);
   assert.match(today, /Insulin-to-carb ratio: <span[^>]*>1<\/span> unit per <span[^>]*>15<\/span> g carbs/);

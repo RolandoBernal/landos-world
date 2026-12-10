@@ -998,7 +998,7 @@ test('LLT entry cards semantically separate numeric values from labels and units
   // No raw carb component was saved on this record, so Today shows the
   // coverage as unavailable rather than reusing a rounded alias.
   assert.match(html, /Carb coverage: unavailable/);
-  assert.match(html, /Correction: <span class="lee_lee_diabetes_numeric">0<\/span> units/);
+  assert.match(html, /units carbs \+ <span class="lee_lee_diabetes_numeric">0<\/span> units correction/);
   assert.doesNotMatch(html, /Given: .* · Suggested:/);
   assert.match(html, /<span class="lee_lee_diabetes_numeric">2<\/span>× 🍕 Thin-Crust Pizza/);
   assert.match(html, /<time[^>]*><span class="lee_lee_diabetes_numeric">/);
@@ -2811,7 +2811,7 @@ test('canonical entry cards render check insulin dinner once in today and histor
   // Today uses one labelled line per item, in order, with the duplicate
   // summary removed and Insulin given carrying the strongest emphasis.
   const todayText = stripHtml(todayHtml);
-  const order = ['Glucose: 269 mg/dL', 'Suggested dose: 8 units', 'Insulin given: 8 units', 'Dose math', 'Base: 6 units', 'Correction: 2 units'];
+  const order = ['Glucose: 269 mg/dL', 'Suggested dose: 8 units', 'Insulin given: 8 units', 'Dose breakdown:', '6 units base + 2 units correction'];
   order.forEach((line, index) => {
     assert.ok(todayText.includes(line), `missing today line: ${line}`);
     if (index) assert.ok(todayText.indexOf(line) > todayText.indexOf(order[index - 1]), `today line out of order: ${line}`);
@@ -2831,8 +2831,9 @@ test('Today cards show the saved ratio only where it applied, and keep recorded 
   });
   const html = stripHtml(reports.renderTimelineItem(withRatio));
   const order = ['Glucose: 131 mg/dL', 'Carbs: 15 g', 'Insulin-to-carb ratio: 1 unit per 12 g carbs',
-    'Suggested dose: 1 unit', 'Insulin given: 1 unit', 'Dose math', 'Carb coverage: 1.25 units',
-    'Correction: 0 units', 'Before rounding: 1.25 units → 1 unit rounded'];
+    'Suggested dose: 1 unit', 'Insulin given: 1 unit', 'Carb coverage: 1.25 units',
+    'Dose breakdown:', '1.25 units carbs (before rounding) + 0 units correction',
+    'Before rounding:', '1.25 units → 1 unit rounded'];
   order.forEach((line, index) => {
     assert.ok(html.includes(line), `missing today line: ${line}`);
     if (index) assert.ok(html.indexOf(line) > html.indexOf(order[index - 1]), `today line out of order: ${line}`);
@@ -2858,7 +2859,7 @@ test('Today cards show the saved ratio only where it applied, and keep recorded 
   assert.ok(correction.includes('Suggested dose: 2 units'));
   // A recorded zero given is shown, distinct from a missing value.
   assert.ok(correction.includes('Insulin given: 0 units'));
-  assert.ok(correction.includes('Correction: 2 units'));
+  assert.ok(correction.includes('2 units correction'));
 });
 
 test('Today cards preserve the saved base dose, the rounding step, and adjustment order', () => {
@@ -2875,7 +2876,7 @@ test('Today cards preserve the saved base dose, the rounding step, and adjustmen
     administeredInsulinUnits: 8, doseCalculationStatus: 'calculated',
     recordTimestamp: '2026-09-04T23:34:00.000Z',
   })));
-  const legacyOrder = ['Carb coverage: unavailable', 'Base: 6 units', 'Correction: 2 units'];
+  const legacyOrder = ['Carb coverage: unavailable', 'Dose breakdown:', '6 units base + 2 units correction'];
   legacyOrder.forEach((line, index) => {
     assert.ok(legacy.includes(line), `missing today line: ${line}`);
     if (index) assert.ok(legacy.indexOf(line) > legacy.indexOf(legacyOrder[index - 1]), `today line out of order: ${line}`);
@@ -2883,18 +2884,22 @@ test('Today cards preserve the saved base dose, the rounding step, and adjustmen
   assert.doesNotMatch(legacy, /Carb coverage: 6/);
 
   // The rounding step keeps the form the card has always used: the
-  // saved pre-rounding total and its saved rounded result on one line,
+  // saved pre-rounding total and its saved rounded result together,
   // at the standard display precision. A saved 1.249 displays as 1.25,
-  // and the arrowed result beside it (1 unit) states the actual
-  // outcome, so the total's digits never stand alone implying the
-  // opposite rounding.
+  // and the arrowed result with it (1 unit) states the actual outcome,
+  // so the total's digits never stand alone implying the opposite
+  // rounding.
   const threshold = stripHtml(reports.renderTimelineItem(record({
     eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
     rawCarbDose: 1.249, suggestedCorrectionUnits: 0, rawAggregateDose: 1.249,
     roundedBaseDose: 1, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
     doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
   })));
-  assert.ok(threshold.includes('Before rounding: 1.25 units → 1 unit rounded'));
+  const thresholdOrder = ['Dose breakdown:', '1.25 units carbs (before rounding) + 0 units correction', 'Before rounding:', '1.25 units → 1 unit rounded'];
+  thresholdOrder.forEach((line, index) => {
+    assert.ok(threshold.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(threshold.indexOf(line) > threshold.indexOf(thresholdOrder[index - 1]), `today line out of order: ${line}`);
+  });
   assert.doesNotMatch(threshold, /Total before rounding:|Rounded:/);
 
   const repeating = stripHtml(reports.renderTimelineItem(record({
@@ -2903,18 +2908,18 @@ test('Today cards preserve the saved base dose, the rounding step, and adjustmen
     roundedBaseDose: 6, suggestedTotalUnits: 6, administeredInsulinUnits: 6,
     doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T23:44:00.000Z',
   })));
-  assert.ok(repeating.includes('Before rounding: 5.83 units → 6 units rounded'));
+  assert.ok(repeating.includes('5.83 units → 6 units rounded'));
 
   // The same holds at the extreme: a saved total a hair below the 1.25
   // threshold displays at standard precision, with the saved outcome
-  // stated beside it.
+  // stated with it.
   const belowThreshold = stripHtml(reports.renderTimelineItem(record({
     eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
     rawCarbDose: 1.24995004995005, suggestedCorrectionUnits: 0, rawAggregateDose: 1.24995004995005,
     roundedBaseDose: 1, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
     doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
   })));
-  assert.ok(belowThreshold.includes('Before rounding: 1.25 units → 1 unit rounded'));
+  assert.ok(belowThreshold.includes('1.25 units → 1 unit rounded'));
 
   // The temporary eating adjustment is added after rounding in the saved
   // calculation, so it lists below the rounded subtotal: 1.5 + 0.5 = 2.
@@ -2926,7 +2931,7 @@ test('Today cards preserve the saved base dose, the rounding step, and adjustmen
     administeredInsulinUnits: 2, doseCalculationStatus: 'calculated',
     recordTimestamp: '2026-09-04T23:50:00.000Z',
   })));
-  const adjustedOrder = ['Before rounding: 1.5 units → 1.5 units rounded', 'Temporary eating adjustment: +0.5 units'];
+  const adjustedOrder = ['Before rounding:', '1.5 units → 1.5 units rounded', 'Temporary eating adjustment:', '+0.5 units'];
   adjustedOrder.forEach((line, index) => {
     assert.ok(adjusted.includes(line), `missing today line: ${line}`);
     if (index) assert.ok(adjusted.indexOf(line) > adjusted.indexOf(adjustedOrder[index - 1]), `today line out of order: ${line}`);

@@ -4446,24 +4446,33 @@
     return `Suggested carb coverage: ${approximate ? '≈ ' : ''}${renderInsulin(raw)}`;
   }
 
-  function renderEntryDoseBreakdown(record) {
-    // Display saved components only; never derive a suggestion from insulin given.
-    if (record.type === BEDTIME_CONTEXT_TYPE) return '';
+  // The saved dose breakdown as label/value blocks, in the card's
+  // long-standing wording and field precedence. Display only; never
+  // derive a suggestion from insulin given.
+  function getDoseBreakdownBlocks(record) {
+    if (record.type === BEDTIME_CONTEXT_TYPE) return null;
     const parts = [];
     const savedAmount = value => value != null && value !== '' && Number.isFinite(Number(value));
     if (savedAmount(record.suggestedCarbDoseUnits)) parts.push(`${renderInsulin(record.suggestedCarbDoseUnits)} carbs`);
     else if (savedAmount(record.rawCarbDose)) parts.push(`${renderInsulin(record.rawCarbDose)} carbs (before rounding)`);
     else if (savedAmount(record.suggestedBaseUnits)) parts.push(`${renderInsulin(record.suggestedBaseUnits)} base`);
     if (savedAmount(record.suggestedCorrectionUnits)) parts.push(`${renderInsulin(record.suggestedCorrectionUnits)} correction`);
-    if (!parts.length) return '';
-    const details = [];
+    if (!parts.length) return null;
+    const blocks = [{ label: 'Dose breakdown:', value: parts.join(' + ') }];
     if (savedAmount(record.rawAggregateDose) && savedAmount(record.roundedBaseDose)) {
-      details.push(`Before rounding: ${renderInsulin(record.rawAggregateDose)} → ${renderInsulin(record.roundedBaseDose)} rounded`);
+      blocks.push({ label: 'Before rounding:', value: `${renderInsulin(record.rawAggregateDose)} → ${renderInsulin(record.roundedBaseDose)} rounded` });
     }
     if (record.temporaryEatingAdjustmentApplied === true && savedAmount(record.temporaryEatingAdjustmentUnits)) {
-      details.push(`Temporary eating adjustment: +${renderInsulin(record.temporaryEatingAdjustmentUnits)}`);
+      blocks.push({ label: 'Temporary eating adjustment:', value: `+${renderInsulin(record.temporaryEatingAdjustmentUnits)}` });
     }
-    return `Dose breakdown: ${parts.join(' + ')}${details.length ? ` · ${details.join(' · ')}` : ''}`;
+    return blocks;
+  }
+
+  function renderEntryDoseBreakdown(record) {
+    const blocks = getDoseBreakdownBlocks(record);
+    if (!blocks) return '';
+    const [first, ...details] = blocks;
+    return `${first.label} ${first.value}${details.length ? ` · ${details.map((block) => `${block.label} ${block.value}`).join(' · ')}` : ''}`;
   }
 
   // Today-only card layout: one left-aligned, labelled line per item, in a
@@ -4479,39 +4488,31 @@
     return [...MEAL_TYPES, 'Snack', 'Snacks'].includes(record?.type);
   }
 
-  function renderTodayDoseMathLines(record) {
+  function renderTodayDoseLines(record) {
     const lines = [];
     // Carb coverage uses only the saved, unrounded raw component (the
     // Issue 13 authority rule): legacy rounded aliases stored in other
     // fields cannot establish it, so a missing raw component reads as
     // unavailable — it is never rebuilt from another field.
-    let carbCoverageShown = false;
     if (isCarbBearingEntry(record) && savedEntryAmount(record.rawCarbDose) && Number(record.rawCarbDose) >= 0) {
       const approximate = Number(formatDoseNumber(record.rawCarbDose)) !== Number(record.rawCarbDose);
       lines.push(`Carb coverage: ${approximate ? '≈ ' : ''}${renderInsulin(record.rawCarbDose)}`);
-      carbCoverageShown = true;
     } else if (isCarbBearingEntry(record) && record.mealCarbs != null && Number(record.mealCarbs) > 0) {
       lines.push('Carb coverage: unavailable');
     }
-    // The saved base dose is its own component (the legacy fixed-dose
-    // workflow, Bedtime): list it whenever no saved raw carb dose
-    // established carb coverage. It never stands in for carb coverage.
-    if (!carbCoverageShown && savedEntryAmount(record.suggestedBaseUnits)) {
+    // The breakdown keeps its long-standing wording and values, laid
+    // out one item per line: a label line, its value line, and a gap
+    // before the next group. The saved base dose reaches the card as
+    // the breakdown's own component for legacy fixed-dose entries.
+    const blocks = getDoseBreakdownBlocks(record);
+    if (blocks) {
+      blocks.forEach((block, index) => {
+        lines.push(`<span class="lee_lee_diabetes_breakdown_label${index ? ' lee_lee_diabetes_breakdown_label--spaced' : ''}">${block.label}</span>`);
+        lines.push(block.value);
+      });
+    } else if (savedEntryAmount(record.suggestedBaseUnits)) {
+      // Bedtime has no breakdown; its saved base dose still lists.
       lines.push(`Base: ${renderInsulin(record.suggestedBaseUnits)}`);
-    }
-    if (savedEntryAmount(record.suggestedCorrectionUnits)) {
-      lines.push(`Correction: ${renderInsulin(record.suggestedCorrectionUnits)}`);
-    }
-    // The rounding step in the form the card has always used: the saved
-    // pre-rounding total and its saved rounded result on one line, so
-    // the outcome is shown rather than implied by the total's digits.
-    if (savedEntryAmount(record.rawAggregateDose) && savedEntryAmount(record.roundedBaseDose)) {
-      lines.push(`Before rounding: ${renderInsulin(record.rawAggregateDose)} → ${renderInsulin(record.roundedBaseDose)} rounded`);
-    }
-    // The saved calculation adds the temporary eating adjustment after
-    // rounding, so it lists below the rounded subtotal.
-    if (record.temporaryEatingAdjustmentApplied === true && savedEntryAmount(record.temporaryEatingAdjustmentUnits)) {
-      lines.push(`Temporary eating adjustment: +${renderInsulin(record.temporaryEatingAdjustmentUnits)}`);
     }
     return lines;
   }
@@ -4535,11 +4536,7 @@
       if (actualInsulin != null) {
         lines.push(`<span class="lee_lee_diabetes_entry_given">Insulin given: ${renderInsulin(actualInsulin)}</span>`);
       }
-      const doseMath = renderTodayDoseMathLines(record);
-      if (doseMath.length) {
-        lines.push('<span class="lee_lee_diabetes_dose_math_title">Dose math</span>');
-        doseMath.forEach((line) => lines.push(`<span class="lee_lee_diabetes_dose_math_line">${line}</span>`));
-      }
+      lines.push(...renderTodayDoseLines(record));
       const foodSummary = renderTodayFoodContributions(record);
       if (foodSummary) lines.push(foodSummary);
       if (record.notes) lines.push(escapeHtml(record.notes));

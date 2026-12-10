@@ -4189,9 +4189,9 @@ dialog.lee_lee_diabetes_carb_calc_layer::backdrop { background: transparent; }
 
 .lee_lee_diabetes_entry_given { color: var(--lee-lee-text); font-weight: 700; font-size: 1rem; }
 
-.lee_lee_diabetes_dose_math_title { color: var(--lee-lee-text); font-weight: 600; }
+.lee_lee_diabetes_breakdown_label { display: inline-block; color: var(--lee-lee-text); font-weight: 600; }
 
-.lee_lee_diabetes_dose_math_line { display: inline-block; margin-left: 0.85rem; }
+.lee_lee_diabetes_breakdown_label--spaced { margin-top: 0.6rem; }
 
 .lee_lee_diabetes_carb_meal_panel {
   box-sizing: border-box;
