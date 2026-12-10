@@ -4479,32 +4479,6 @@
     return [...MEAL_TYPES, 'Snack', 'Snacks'].includes(record?.type);
   }
 
-  // The pre-rounding total needs enough precision to stay on the saved
-  // value's side of a rounding threshold: at the usual 2 decimals a saved
-  // 1.249 would read as 1.25, which rounds the other way under
-  // nearest-half rounding. Add decimals until the display is exact, or
-  // until it at least lands in the saved value's eighth-unit segment —
-  // every rounding threshold for the configured modes and increments
-  // (nearest/up/down at 1, 0.5, or 0.25 units) falls on a multiple of
-  // 0.125, so sharing a segment means sharing the rounding decision.
-  // Anything inexact keeps the ≈ marker.
-  function renderTotalBeforeRounding(value) {
-    const number = Number(value);
-    if (Number(formatDoseNumber(number)) === number) return renderInsulin(number);
-    const segment = (x) => Math.floor(x * 8);
-    for (let decimals = 2; decimals <= 10; decimals += 1) {
-      const text = number.toFixed(decimals).replace(/\.?0+$/, '');
-      const parsed = Number(text);
-      if (parsed === number) {
-        return `${renderNumeric(text)} ${parsed === 1 ? 'unit' : 'units'}`;
-      }
-      if (segment(parsed) === segment(number)) {
-        return `≈ ${renderNumeric(text)} ${parsed === 1 ? 'unit' : 'units'}`;
-      }
-    }
-    return `≈ ${renderNumeric(String(number))} ${number === 1 ? 'unit' : 'units'}`;
-  }
-
   function renderTodayDoseMathLines(record) {
     const lines = [];
     // Carb coverage uses only the saved, unrounded raw component (the
@@ -4528,11 +4502,11 @@
     if (savedEntryAmount(record.suggestedCorrectionUnits)) {
       lines.push(`Correction: ${renderInsulin(record.suggestedCorrectionUnits)}`);
     }
-    if (savedEntryAmount(record.rawAggregateDose)) {
-      lines.push(`Total before rounding: ${renderTotalBeforeRounding(record.rawAggregateDose)}`);
-    }
+    // The rounding step in the form the card has always used: the saved
+    // pre-rounding total and its saved rounded result on one line, so
+    // the outcome is shown rather than implied by the total's digits.
     if (savedEntryAmount(record.rawAggregateDose) && savedEntryAmount(record.roundedBaseDose)) {
-      lines.push(`Rounded: ${renderInsulin(record.roundedBaseDose)}`);
+      lines.push(`Before rounding: ${renderInsulin(record.rawAggregateDose)} → ${renderInsulin(record.roundedBaseDose)} rounded`);
     }
     // The saved calculation adds the temporary eating adjustment after
     // rounding, so it lists below the rounded subtotal.
