@@ -2861,6 +2861,66 @@ test('Today cards show the saved ratio only where it applied, and keep recorded 
   assert.ok(correction.includes('Correction: 2 units'));
 });
 
+test('Today cards preserve the saved base dose, pre-rounding precision, and adjustment order', () => {
+  const reports = createTrackerReports();
+  // Legacy fixed-dose workflow: carbs were saved alongside a base dose and
+  // a correction, with no raw carb dose. The base is a component of the
+  // suggestion and must be listed; carb coverage stays tied to the saved
+  // raw carb dose, so it still reads unavailable rather than borrowing
+  // the base.
+  const legacy = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Dinner', bloodSugar: 269, mealCarbs: 40,
+    rawCarbDose: null, suggestedCarbDoseUnits: null, insulinCarbRatioGrams: null,
+    suggestedBaseUnits: 6, suggestedCorrectionUnits: 2, suggestedTotalUnits: 8,
+    administeredInsulinUnits: 8, doseCalculationStatus: 'calculated',
+    recordTimestamp: '2026-09-04T23:34:00.000Z',
+  })));
+  const legacyOrder = ['Carb coverage: unavailable', 'Base: 6 units', 'Correction: 2 units'];
+  legacyOrder.forEach((line, index) => {
+    assert.ok(legacy.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(legacy.indexOf(line) > legacy.indexOf(legacyOrder[index - 1]), `today line out of order: ${line}`);
+  });
+  assert.doesNotMatch(legacy, /Carb coverage: 6/);
+
+  // A saved pre-rounding total of 1.249 must not display as 1.25: with
+  // nearest-half rounding those fall on opposite sides of the threshold.
+  const threshold = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
+    rawCarbDose: 1.249, suggestedCorrectionUnits: 0, rawAggregateDose: 1.249,
+    roundedBaseDose: 1, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
+  })));
+  assert.ok(threshold.includes('Total before rounding: 1.249 units'));
+  assert.doesNotMatch(threshold, /Total before rounding: 1\.25 units/);
+  assert.ok(threshold.includes('Rounded: 1 unit'));
+
+  // A repeating total keeps the approximation marker at enough precision
+  // to stay on the saved value's side of the threshold.
+  const repeating = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Dinner', bloodSugar: 168, mealCarbs: 58,
+    rawCarbDose: 4.833333333333333, suggestedCorrectionUnits: 1, rawAggregateDose: 5.833333333333333,
+    roundedBaseDose: 6, suggestedTotalUnits: 6, administeredInsulinUnits: 6,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T23:44:00.000Z',
+  })));
+  assert.ok(repeating.includes('Total before rounding: ≈ 5.8333 units'));
+
+  // The temporary eating adjustment is added after rounding in the saved
+  // calculation, so it lists below the rounded subtotal: 1.5 + 0.5 = 2.
+  const adjusted = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Dinner', bloodSugar: 150, mealCarbs: 18,
+    rawCarbDose: 1.5, suggestedCorrectionUnits: 0, rawAggregateDose: 1.5,
+    roundedBaseDose: 1.5, temporaryEatingAdjustmentApplied: true,
+    temporaryEatingAdjustmentUnits: 0.5, suggestedTotalUnits: 2,
+    administeredInsulinUnits: 2, doseCalculationStatus: 'calculated',
+    recordTimestamp: '2026-09-04T23:50:00.000Z',
+  })));
+  const adjustedOrder = ['Total before rounding: 1.5 units', 'Rounded: 1.5 units', 'Temporary eating adjustment: +0.5 units'];
+  adjustedOrder.forEach((line, index) => {
+    assert.ok(adjusted.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(adjusted.indexOf(line) > adjusted.indexOf(adjustedOrder[index - 1]), `today line out of order: ${line}`);
+  });
+});
+
 test('entry card dose breakdowns trim repeating decimal noise', () => {
   const reports = createTrackerReports();
   const dinner = record({

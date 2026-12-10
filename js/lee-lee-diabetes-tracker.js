@@ -4479,35 +4479,57 @@
     return [...MEAL_TYPES, 'Snack', 'Snacks'].includes(record?.type);
   }
 
+  // The pre-rounding total needs enough precision to stay on the saved
+  // value's side of a rounding threshold: at the usual 2 decimals a saved
+  // 1.249 would read as 1.25, which rounds the other way under
+  // nearest-half rounding. Show up to 4 decimals when that is what the
+  // saved value takes; anything still inexact keeps the ≈ marker.
+  function renderTotalBeforeRounding(value) {
+    const number = Number(value);
+    if (Number(formatDoseNumber(number)) === number) return renderInsulin(number);
+    for (const decimals of [3, 4]) {
+      const text = number.toFixed(decimals).replace(/\.?0+$/, '');
+      if (Number(text) === number) {
+        return `${renderNumeric(text)} ${Number(text) === 1 ? 'unit' : 'units'}`;
+      }
+    }
+    const text = number.toFixed(4).replace(/\.?0+$/, '');
+    return `≈ ${renderNumeric(text)} ${Number(text) === 1 ? 'unit' : 'units'}`;
+  }
+
   function renderTodayDoseMathLines(record) {
     const lines = [];
     // Carb coverage uses only the saved, unrounded raw component (the
     // Issue 13 authority rule): legacy rounded aliases stored in other
     // fields cannot establish it, so a missing raw component reads as
     // unavailable — it is never rebuilt from another field.
-    let carbLineShown = false;
+    let carbCoverageShown = false;
     if (isCarbBearingEntry(record) && savedEntryAmount(record.rawCarbDose) && Number(record.rawCarbDose) >= 0) {
       const approximate = Number(formatDoseNumber(record.rawCarbDose)) !== Number(record.rawCarbDose);
       lines.push(`Carb coverage: ${approximate ? '≈ ' : ''}${renderInsulin(record.rawCarbDose)}`);
-      carbLineShown = true;
+      carbCoverageShown = true;
     } else if (isCarbBearingEntry(record) && record.mealCarbs != null && Number(record.mealCarbs) > 0) {
       lines.push('Carb coverage: unavailable');
-      carbLineShown = true;
     }
-    if (!carbLineShown && savedEntryAmount(record.suggestedBaseUnits)) {
+    // The saved base dose is its own component (the legacy fixed-dose
+    // workflow, Bedtime): list it whenever no saved raw carb dose
+    // established carb coverage. It never stands in for carb coverage.
+    if (!carbCoverageShown && savedEntryAmount(record.suggestedBaseUnits)) {
       lines.push(`Base: ${renderInsulin(record.suggestedBaseUnits)}`);
     }
     if (savedEntryAmount(record.suggestedCorrectionUnits)) {
       lines.push(`Correction: ${renderInsulin(record.suggestedCorrectionUnits)}`);
     }
-    if (record.temporaryEatingAdjustmentApplied === true && savedEntryAmount(record.temporaryEatingAdjustmentUnits)) {
-      lines.push(`Temporary eating adjustment: +${renderInsulin(record.temporaryEatingAdjustmentUnits)}`);
-    }
     if (savedEntryAmount(record.rawAggregateDose)) {
-      lines.push(`Total before rounding: ${renderInsulin(record.rawAggregateDose)}`);
+      lines.push(`Total before rounding: ${renderTotalBeforeRounding(record.rawAggregateDose)}`);
     }
     if (savedEntryAmount(record.rawAggregateDose) && savedEntryAmount(record.roundedBaseDose)) {
       lines.push(`Rounded: ${renderInsulin(record.roundedBaseDose)}`);
+    }
+    // The saved calculation adds the temporary eating adjustment after
+    // rounding, so it lists below the rounded subtotal.
+    if (record.temporaryEatingAdjustmentApplied === true && savedEntryAmount(record.temporaryEatingAdjustmentUnits)) {
+      lines.push(`Temporary eating adjustment: +${renderInsulin(record.temporaryEatingAdjustmentUnits)}`);
     }
     return lines;
   }
