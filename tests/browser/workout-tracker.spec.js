@@ -444,6 +444,60 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(fit.pageOverflow).toBeLessThanOrEqual(0);
   });
 
+  test('at 360px the Weight input itself is wide enough to show its value', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 844 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
+
+    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
+    const reps = root(page).getByLabel('Reps, set 1 of Barbell back squat');
+    const rpe = root(page).getByLabel('RPE, set 1 of Barbell back squat');
+    await load.fill('100');
+    await reps.fill('12');
+    await rpe.fill('8.5');
+
+    const geo = await page.evaluate(([loadEl, repsEl, rpeEl]) => {
+      const box = (el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          borderBox: r.width,
+          contentBox: r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+            - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth),
+          clientWidth: el.clientWidth,
+          scrollWidth: el.scrollWidth,
+          fontSize: parseFloat(cs.fontSize),
+        };
+      };
+      const row = loadEl.closest('.wt_set_row');
+      const card = loadEl.closest('.wt_exercise');
+      const rowRect = row.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      return {
+        load: box(loadEl), reps: box(repsEl), rpe: box(rpeEl),
+        rowLeft: rowRect.left, rowRight: rowRect.right,
+        cardLeft: cardRect.left, cardRight: cardRect.right,
+        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    }, [await load.elementHandle(), await reps.elementHandle(), await rpe.elementHandle()]);
+
+    // The Weight input itself — not just the row — must have room for "100":
+    // the row can fit inside the card while the flexible Weight field is
+    // squeezed to a sliver (16px border-box / 6px content on the P2 report).
+    expect(geo.load.borderBox).toBeGreaterThanOrEqual(44);
+    expect(geo.load.contentBox).toBeGreaterThanOrEqual(34);
+    expect(geo.load.scrollWidth).toBeLessThanOrEqual(geo.load.clientWidth);
+    // Neighbours still fit their values, and RPE stays at 16px.
+    expect(geo.reps.scrollWidth).toBeLessThanOrEqual(geo.reps.clientWidth);
+    expect(geo.rpe.scrollWidth).toBeLessThanOrEqual(geo.rpe.clientWidth);
+    expect(geo.rpe.fontSize).toBe(16);
+    // Whole row still inside the card, no horizontal page overflow.
+    expect(geo.rowLeft).toBeGreaterThanOrEqual(geo.cardLeft - 1);
+    expect(geo.rowRight).toBeLessThanOrEqual(geo.cardRight + 1);
+    expect(geo.pageOverflow).toBeLessThanOrEqual(0);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
