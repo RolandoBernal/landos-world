@@ -61,9 +61,10 @@ for (const theme of ['dark', 'light']) {
    }
    } else {
    // Today lays the same information out one item per line: labelled
-   // main fields, Insulin given with the strongest emphasis, then the
-   // dose math in slightly smaller text — coverage and correction on
-   // their own lines, with no combined breakdown anywhere.
+   // main fields, Insulin given in the primary text colour at regular
+   // weight (the pre-redesign card's style), then the dose math in
+   // slightly smaller text — coverage and correction on their own
+   // lines, with no combined breakdown anywhere.
    for (const type of ['Breakfast','Snacks']) {
     const card=cards.filter({has:page.locator('.lee_lee_diabetes_timeline_type',{hasText:type})});
     const coverage=card.locator('.lee_lee_diabetes_timeline_notes').filter({hasText:'Carb coverage:'});
@@ -79,7 +80,7 @@ for (const theme of ['dark', 'light']) {
    await expect(cards.locator('.lee_lee_diabetes_entry_given')).toHaveCount(4);
    for(const given of await cards.locator('.lee_lee_diabetes_entry_given').all()) {
     const style = await given.evaluate(n=>({weight:getComputedStyle(n).fontWeight,color:getComputedStyle(n).color}));
-    expect(style.weight).toBe('700');
+    expect(style.weight).toBe('400');
     expect(style.color).toBe(theme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(22, 26, 29)');
    }
    }

@@ -116,7 +116,7 @@ test('Today cards at iPhone width use labelled lines in order, with Insulin give
   expect(mealText).not.toContain('Insulin-to-carb ratio');
   expect(mealText).not.toContain('Given:');
   const givenWeight = await card('meal').locator('.lee_lee_diabetes_entry_given').evaluate((n) => Number(getComputedStyle(n).fontWeight));
-  expect(givenWeight).toBeGreaterThanOrEqual(700);
+  expect(givenWeight).toBe(400);
   const correctionText = await card('correction').innerText();
   expect(correctionText).toContain('Glucose: 124 mg/dL');
   expect(correctionText).not.toContain('Carbs:');
