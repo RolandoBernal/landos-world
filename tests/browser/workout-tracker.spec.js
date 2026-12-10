@@ -511,6 +511,9 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
     await expect(bar).toBeVisible();
     await expect(bar).toContainText('Rest 2:00');
+    // Screen readers get the remaining time from the bar's accessible name,
+    // not just a fixed "Dismiss rest timer".
+    await expect(root(page).getByRole('button', { name: /Rest 2:00.*dismiss/i })).toBeVisible();
 
     // Logging stays fully usable while it runs: typing in the next set and
     // bumping a stepper (which re-renders) neither dismiss nor reset it.
@@ -546,8 +549,22 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.clock.fastForward(120_000);
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
+    // The Ready transition is announced once via a polite live region, and
+    // the bar's accessible name carries the Ready state too.
+    const live = page.locator('[data-wt-rest-live]');
+    await expect(live).toHaveAttribute('aria-live', 'polite');
+    await expect(live).toContainText(/Ready/);
+    await expect(root(page).getByRole('button', { name: /Ready.*next set.*dismiss/i })).toBeVisible();
     await page.clock.fastForward(30_000);
     await expect(bar).toContainText('Ready');
+
+    // Leaving Workout Tracker clears even a Ready bar (its interval has
+    // already stopped, so cleanup cannot ride on a tick): navigate to the
+    // launcher and back — no stale Ready bar resurrects, logger intact.
+    await page.goto('/#/');
+    await page.goto('/#/workout-tracker');
+    await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
+    await expect(bar).toHaveCount(0);
 
     // Leaving the logger clears it — no bar on the next screen.
     await root(page).getByRole('button', { name: 'Cancel session' }).click();

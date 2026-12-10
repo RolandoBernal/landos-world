@@ -1572,6 +1572,11 @@
   // interval that repaints only the bar's text. Null endsAt = no timer.
   let restEndsAt = null;
   let restInterval = null;
+  // Persistent polite live region (created in init, outside the re-rendered
+  // root) so the Ready transition is announced exactly once and re-renders
+  // while Ready persists never re-announce it.
+  let restLive = null;
+  let restReadyAnnounced = false;
 
   const restRemainingMs = () => (restEndsAt == null ? null : restEndsAt - Date.now());
 
@@ -1581,16 +1586,33 @@
     return `Rest ${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, '0')}`;
   }
 
+  // Accessible name carries the current state, so a screen-reader user
+  // focusing the bar hears the remaining time (or Ready), not just the
+  // dismiss action.
+  function restBarLabel(remainingMs) {
+    return `${restBarText(remainingMs)}. Dismiss rest timer`;
+  }
+
   function renderRestBar() {
     const remaining = restRemainingMs();
     if (remaining == null) return '';
     const ready = remaining <= 0;
-    return `<button type="button" class="wt_rest_bar${ready ? ' wt_rest_bar--ready' : ''}" data-wt-rest data-wt-action="rest-dismiss" aria-label="Dismiss rest timer"><span data-wt-rest-text>${restBarText(remaining)}</span><span class="wt_rest_x" aria-hidden="true">✕</span></button>`;
+    return `<button type="button" class="wt_rest_bar${ready ? ' wt_rest_bar--ready' : ''}" data-wt-rest data-wt-action="rest-dismiss" aria-label="${restBarLabel(remaining)}"><span data-wt-rest-text>${restBarText(remaining)}</span><span class="wt_rest_x" aria-hidden="true">✕</span></button>`;
   }
 
   function clearRestTimer() {
     restEndsAt = null;
+    restReadyAnnounced = false;
+    if (restLive && restLive.textContent) restLive.textContent = '';
     if (restInterval != null) { window.clearInterval(restInterval); restInterval = null; }
+  }
+
+  // Clear the timer AND its bar from the DOM (view exit, dismiss, tick
+  // cleanup) — a stale bar must never resurrect on the next screen.
+  function dismissRestBar() {
+    clearRestTimer();
+    root?.querySelector('[data-wt-rest]')?.remove();
+    root?.querySelector('.wt_logger--resting')?.classList.remove('wt_logger--resting');
   }
 
   // Tick repaints only the bar (never a full render, which would steal
@@ -1601,9 +1623,7 @@
     if (!draft || (shellView && shellView.hidden)) {
       // Left the logger (or the whole app): no leaked interval, no bar
       // resurrecting on the next screen.
-      clearRestTimer();
-      root?.querySelector('[data-wt-rest]')?.remove();
-      root?.querySelector('.wt_logger--resting')?.classList.remove('wt_logger--resting');
+      dismissRestBar();
       return;
     }
     const remaining = restRemainingMs();
@@ -1612,7 +1632,15 @@
     if (bar) {
       const text = bar.querySelector('[data-wt-rest-text]');
       if (text) text.textContent = restBarText(remaining);
+      const label = restBarLabel(remaining);
+      if (bar.getAttribute('aria-label') !== label) bar.setAttribute('aria-label', label);
       bar.classList.toggle('wt_rest_bar--ready', remaining <= 0);
+    }
+    if (remaining <= 0 && !restReadyAnnounced) {
+      // Announce the Ready transition once — never per second, and the
+      // persistent live region means re-renders don't repeat it.
+      restReadyAnnounced = true;
+      if (restLive) restLive.textContent = 'Ready — next set';
     }
     if (remaining <= 0 && restInterval != null) {
       // Ready state stays up until dismissed or restarted; the interval
@@ -1626,6 +1654,8 @@
     // Main lift rests 2:00, everything else 1:30. A draft exercise with
     // no role (older saved data) safely gets the accessory duration.
     restEndsAt = Date.now() + (role === 'main' ? 120_000 : 90_000);
+    restReadyAnnounced = false;
+    if (restLive && restLive.textContent) restLive.textContent = '';
     if (restInterval == null) restInterval = window.setInterval(tickRestTimer, 250);
   }
 
@@ -2551,9 +2581,7 @@
         break;
       }
       case 'rest-dismiss':
-        clearRestTimer();
-        el.remove();
-        root.querySelector('.wt_logger--resting')?.classList.remove('wt_logger--resting');
+        dismissRestBar();
         break;
       case 'bump': {
         const set = draft.exercises[ei]?.sets[si];
@@ -2739,6 +2767,26 @@
   function init() {
     root = document.getElementById('workout-tracker-root');
     if (!root) return;
+    // Rest-timer a11y + view-exit cleanup, wired once for the app's life:
+    // - a visually hidden polite live region OUTSIDE the re-rendered root,
+    //   so the Ready announcement fires once and survives re-renders;
+    // - a MutationObserver on the shell view's `hidden` attribute (how the
+    //   router shows/hides views), so leaving Workout Tracker clears the
+    //   timer in ANY state — including Ready, whose interval has already
+    //   stopped and so can no longer clean up on a tick.
+    const shellView = document.getElementById('workout-tracker-view');
+    if (shellView) {
+      restLive = document.createElement('span');
+      restLive.className = 'wt_rest_live';
+      restLive.setAttribute('aria-live', 'polite');
+      restLive.setAttribute('data-wt-rest-live', '');
+      shellView.appendChild(restLive);
+      if (window.MutationObserver) {
+        new MutationObserver(() => {
+          if (shellView.hidden && restEndsAt != null) dismissRestBar();
+        }).observe(shellView, { attributes: true, attributeFilter: ['hidden'] });
+      }
+    }
     store = loadState();
     render();
     root.addEventListener('click', onClick);
