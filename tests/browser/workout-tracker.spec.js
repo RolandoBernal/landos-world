@@ -517,6 +517,24 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
     await expect(bar).toBeVisible();
     await expect(bar).toContainText('Rest 2:00');
+    // The pill carries the LLT/LWVD floating-nav recipe — frosted
+    // surface plus the blur veil (::before) — so it reads as floating
+    // chrome over the cards, not part of them (device verdict on the
+    // veil-less pill). Pin the computed styles so it can't regress.
+    const chrome = await bar.evaluate((el) => {
+      const pill = getComputedStyle(el);
+      const veil = getComputedStyle(el, '::before');
+      return {
+        pillBlur: pill.backdropFilter,
+        veilBlur: veil.backdropFilter,
+        veilMask: veil.maskImage,
+        veilPointerEvents: veil.pointerEvents,
+      };
+    });
+    expect(chrome.pillBlur).toBe('blur(18px) saturate(1.5)');
+    expect(chrome.veilBlur).toBe('blur(14px) saturate(1.4)');
+    expect(chrome.veilMask).toContain('linear-gradient');
+    expect(chrome.veilPointerEvents).toBe('none');
     // Screen readers get the remaining time from the bar's accessible name,
     // not just a fixed "Dismiss rest timer".
     await expect(root(page).getByRole('button', { name: /Rest 2:00.*dismiss/i })).toBeVisible();
