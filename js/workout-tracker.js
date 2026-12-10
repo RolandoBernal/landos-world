@@ -1441,6 +1441,7 @@
           return {
             name: e.name,
             slot: block ? block.slot : (tpl ? tpl.exercises[i]?.slot ?? '' : ''),
+            role: tpl ? tpl.exercises[i]?.role ?? null : null,
             label: '',
             bike,
             minutesStep: block ? block.minutesStep : 1,
@@ -1498,7 +1499,7 @@
           minutes: '', watts: '', rpe: '', done: false,
         };
       });
-      exercises.push({ name, slot: ex.slot, label: `${rx.label} · ${rx.rpeLabel}${ex.note ? ` · ${ex.note}` : ''}`, bike: false, minutesStep: 1, showWatts: false, sets });
+      exercises.push({ name, slot: ex.slot, role: ex.role, label: `${rx.label} · ${rx.rpeLabel}${ex.note ? ` · ${ex.note}` : ''}`, bike: false, minutesStep: 1, showWatts: false, sets });
     }
     return {
       sessionId: null, scheduledTag: 'FTP1', date: todayISO(), template, place, week,
@@ -1567,6 +1568,66 @@
   let motionPose = 0;
   let motionPlaying = false;
   let lastViewKey = '';
+  // Rest timer (live strength logger only): an endsAt timestamp plus one
+  // interval that repaints only the bar's text. Null endsAt = no timer.
+  let restEndsAt = null;
+  let restInterval = null;
+
+  const restRemainingMs = () => (restEndsAt == null ? null : restEndsAt - Date.now());
+
+  function restBarText(remainingMs) {
+    if (remainingMs <= 0) return 'Ready — next set';
+    const totalSec = Math.ceil(remainingMs / 1000);
+    return `Rest ${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, '0')}`;
+  }
+
+  function renderRestBar() {
+    const remaining = restRemainingMs();
+    if (remaining == null) return '';
+    const ready = remaining <= 0;
+    return `<button type="button" class="wt_rest_bar${ready ? ' wt_rest_bar--ready' : ''}" data-wt-rest data-wt-action="rest-dismiss" aria-label="Dismiss rest timer"><span data-wt-rest-text>${restBarText(remaining)}</span><span class="wt_rest_x" aria-hidden="true">✕</span></button>`;
+  }
+
+  function clearRestTimer() {
+    restEndsAt = null;
+    if (restInterval != null) { window.clearInterval(restInterval); restInterval = null; }
+  }
+
+  // Tick repaints only the bar (never a full render, which would steal
+  // input focus mid-logging) and derives the time from endsAt, so
+  // background/screen-lock drift self-corrects on the next tick.
+  function tickRestTimer() {
+    const shellView = document.getElementById('workout-tracker-view');
+    if (!draft || (shellView && shellView.hidden)) {
+      // Left the logger (or the whole app): no leaked interval, no bar
+      // resurrecting on the next screen.
+      clearRestTimer();
+      root?.querySelector('[data-wt-rest]')?.remove();
+      root?.querySelector('.wt_logger--resting')?.classList.remove('wt_logger--resting');
+      return;
+    }
+    const remaining = restRemainingMs();
+    if (remaining == null) { clearRestTimer(); return; }
+    const bar = root?.querySelector('[data-wt-rest]');
+    if (bar) {
+      const text = bar.querySelector('[data-wt-rest-text]');
+      if (text) text.textContent = restBarText(remaining);
+      bar.classList.toggle('wt_rest_bar--ready', remaining <= 0);
+    }
+    if (remaining <= 0 && restInterval != null) {
+      // Ready state stays up until dismissed or restarted; the interval
+      // has nothing left to do.
+      window.clearInterval(restInterval);
+      restInterval = null;
+    }
+  }
+
+  function startRestTimer(role) {
+    // Main lift rests 2:00, everything else 1:30. A draft exercise with
+    // no role (older saved data) safely gets the accessory duration.
+    restEndsAt = Date.now() + (role === 'main' ? 120_000 : 90_000);
+    if (restInterval == null) restInterval = window.setInterval(tickRestTimer, 250);
+  }
 
   const sessions = () => (store.data ? store.data.sessions : []);
   const dash = () => getDashboard(sessions());
@@ -1586,6 +1647,7 @@
     draft = buildDraft(tid, placeSel, week, lastMapFor(names), null, d.nextBike1Tag);
     draftError = '';
     resetFitState();
+    clearRestTimer();
     savedFlash = false;
     render();
   }
@@ -1737,7 +1799,7 @@
         <button type="button" class="wt_place_btn wt_place_btn--dark${d.place === p ? ' wt_place_btn--active-dark' : ''}" data-wt-action="${action}" data-place="${p}" aria-pressed="${d.place === p}">${d.place === p ? '✓ ' : ''}${label}</button>`).join('')}
       </div>`;
     return `
-    <div class="wt_logger">
+    <div class="wt_logger${restEndsAt != null ? ' wt_logger--resting' : ''}">
       <div class="wt_logger_head">
         <div>
           <p class="wt_kicker">${esc(templateShortName(d.template))} · Week ${d.week} · ${esc(phaseForWeek(d.week).short)}</p>
@@ -1855,6 +1917,7 @@
         <button type="button" class="wt_save_btn" data-wt-action="save-session" ${savedFlash ? 'disabled' : ''}>${savedFlash ? '✓ Saved' : (d.sessionId != null ? 'Save changes' : 'Finish & save session')}</button>
         <p class="wt_save_note">${doneCount} of ${totalCount} sets marked done — only done sets count toward progress.</p>
       </div>
+      ${renderRestBar()}
     </div>`;
   }
 
@@ -1962,6 +2025,7 @@
     }
     store = { status: 'ok', data: nextData };
     draftError = '';
+    clearRestTimer();
     savedFlash = true;
     render();
     if (savedTimer != null) window.clearTimeout(savedTimer);
@@ -2262,6 +2326,7 @@
 
   function render() {
     if (!root) return;
+    if (!draft) clearRestTimer();
     stopMotion();
     if (savedTimer != null && !draft) { window.clearTimeout(savedTimer); savedTimer = null; }
     let html;
@@ -2471,10 +2536,25 @@
         break;
       }
       case 'toggle-done': {
-        const set = draft.exercises[ei]?.sets[si];
-        if (set) { set.done = !set.done; render(); }
+        const ex = draft.exercises[ei];
+        const set = ex?.sets[si];
+        if (set) {
+          set.done = !set.done;
+          // Auto-start the rest timer on marking a set done in a live
+          // strength workout. Un-marking starts nothing (and cancels
+          // nothing); bike blocks and editing a saved session never start
+          // one. Between exercises is covered too: the last set of an
+          // exercise starts the same timer before the next one.
+          if (set.done && draft.sessionId == null && ex && !ex.bike) startRestTimer(ex.role);
+          render();
+        }
         break;
       }
+      case 'rest-dismiss':
+        clearRestTimer();
+        el.remove();
+        root.querySelector('.wt_logger--resting')?.classList.remove('wt_logger--resting');
+        break;
       case 'bump': {
         const set = draft.exercises[ei]?.sets[si];
         if (!set) break;
@@ -2524,6 +2604,7 @@
           draft = buildDraft(full.template, full.place, full.week, new Map(), full);
           draftError = '';
           resetFitState();
+          clearRestTimer();
           savedFlash = false;
           render();
         }

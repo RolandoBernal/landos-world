@@ -498,6 +498,89 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(geo.pageOverflow).toBeLessThanOrEqual(0);
   });
 
+  test('rest timer auto-starts on marking a set done (2:00 main, 1:30 accessory)', async ({ page }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
+    const bar = root(page).locator('[data-wt-rest]');
+    await expect(bar).toHaveCount(0);
+
+    // Main lift set done -> 2:00 rest, counting down.
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText('Rest 2:00');
+
+    // Logging stays fully usable while it runs: typing in the next set and
+    // bumping a stepper (which re-renders) neither dismiss nor reset it.
+    const load2 = root(page).getByLabel('Load in pounds, set 2 of Barbell back squat');
+    await load2.fill('105');
+    await expect(load2).toHaveValue('105');
+    await root(page).getByRole('button', { name: 'Increase reps for set 2 of Barbell back squat' }).click();
+    await expect(bar).toContainText('Rest 2:00');
+
+    await page.clock.fastForward(60_000);
+    await expect(bar).toContainText('Rest 1:00');
+
+    // Marking an accessory set done restarts it at that exercise's 1:30.
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell Romanian deadlift done' }).click();
+    await expect(bar).toContainText('Rest 1:30');
+    await page.clock.fastForward(10_000);
+    await expect(bar).toContainText('Rest 1:20');
+
+    // Un-marking neither restarts nor cancels a running timer.
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell Romanian deadlift not done' }).click();
+    await expect(bar).toContainText('Rest 1:20');
+
+    // Tapping the bar dismisses it; un-marking a set does not start one.
+    await bar.click();
+    await expect(bar).toHaveCount(0);
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat not done' }).click();
+    await expect(bar).toHaveCount(0);
+
+    // Next set done restarts it, and at zero it flips to the Ready state
+    // and stays there until dismissed.
+    await root(page).getByRole('button', { name: 'Mark set 2 of Barbell back squat done' }).click();
+    await expect(bar).toContainText('Rest 2:00');
+    await page.clock.fastForward(120_000);
+    await expect(bar).toContainText('Ready');
+    await expect(bar).toHaveClass(/wt_rest_bar--ready/);
+    await page.clock.fastForward(30_000);
+    await expect(bar).toContainText('Ready');
+
+    // Leaving the logger clears it — no bar on the next screen.
+    await root(page).getByRole('button', { name: 'Cancel session' }).click();
+    await expect(bar).toHaveCount(0);
+  });
+
+  test('rest timer does not start for bike sets or when editing a saved session', async ({ page }) => {
+    await openFresh(page);
+    const bar = root(page).locator('[data-wt-rest]');
+
+    // Bike logger: marking a block done starts nothing.
+    await root(page).getByRole('button', { name: 'Start Bike 1 workout', exact: true }).click();
+    await expect(root(page).getByText('Rode it on the Wahoo?')).toBeVisible();
+    await root(page).locator('.wt_done_btn').first().click();
+    await expect(root(page).locator('.wt_done_btn').first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(bar).toHaveCount(0);
+    await root(page).getByRole('button', { name: 'Cancel session' }).click();
+
+    // Save a strength session, reopen it for editing, and mark a set done:
+    // editing history is not a live workout, so no timer.
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await root(page).getByLabel('Load in pounds, set 1 of Barbell back squat').fill('100');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await expect(bar).toBeVisible();
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    await expect(bar).toHaveCount(0);
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+    await expect(root(page).getByRole('button', { name: 'Save changes' })).toBeVisible();
+    await root(page).getByRole('button', { name: 'Mark set 2 of Barbell back squat done' }).click();
+    await expect(bar).toHaveCount(0);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
