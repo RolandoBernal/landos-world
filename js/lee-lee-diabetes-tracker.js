@@ -4482,19 +4482,27 @@
   // The pre-rounding total needs enough precision to stay on the saved
   // value's side of a rounding threshold: at the usual 2 decimals a saved
   // 1.249 would read as 1.25, which rounds the other way under
-  // nearest-half rounding. Show up to 4 decimals when that is what the
-  // saved value takes; anything still inexact keeps the ≈ marker.
+  // nearest-half rounding. Add decimals until the display is exact, or
+  // until it at least lands in the saved value's eighth-unit segment —
+  // every rounding threshold for the configured modes and increments
+  // (nearest/up/down at 1, 0.5, or 0.25 units) falls on a multiple of
+  // 0.125, so sharing a segment means sharing the rounding decision.
+  // Anything inexact keeps the ≈ marker.
   function renderTotalBeforeRounding(value) {
     const number = Number(value);
     if (Number(formatDoseNumber(number)) === number) return renderInsulin(number);
-    for (const decimals of [3, 4]) {
+    const segment = (x) => Math.floor(x * 8);
+    for (let decimals = 2; decimals <= 10; decimals += 1) {
       const text = number.toFixed(decimals).replace(/\.?0+$/, '');
-      if (Number(text) === number) {
-        return `${renderNumeric(text)} ${Number(text) === 1 ? 'unit' : 'units'}`;
+      const parsed = Number(text);
+      if (parsed === number) {
+        return `${renderNumeric(text)} ${parsed === 1 ? 'unit' : 'units'}`;
+      }
+      if (segment(parsed) === segment(number)) {
+        return `≈ ${renderNumeric(text)} ${parsed === 1 ? 'unit' : 'units'}`;
       }
     }
-    const text = number.toFixed(4).replace(/\.?0+$/, '');
-    return `≈ ${renderNumeric(text)} ${Number(text) === 1 ? 'unit' : 'units'}`;
+    return `≈ ${renderNumeric(String(number))} ${number === 1 ? 'unit' : 'units'}`;
   }
 
   function renderTodayDoseMathLines(record) {

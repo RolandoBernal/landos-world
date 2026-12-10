@@ -2894,15 +2894,29 @@ test('Today cards preserve the saved base dose, pre-rounding precision, and adju
   assert.doesNotMatch(threshold, /Total before rounding: 1\.25 units/);
   assert.ok(threshold.includes('Rounded: 1 unit'));
 
-  // A repeating total keeps the approximation marker at enough precision
-  // to stay on the saved value's side of the threshold.
+  // A repeating total keeps the approximation marker, at a display that
+  // stays on the saved value's side of the threshold.
   const repeating = stripHtml(reports.renderTimelineItem(record({
     eventType: 'check-insulin', type: 'Dinner', bloodSugar: 168, mealCarbs: 58,
     rawCarbDose: 4.833333333333333, suggestedCorrectionUnits: 1, rawAggregateDose: 5.833333333333333,
     roundedBaseDose: 6, suggestedTotalUnits: 6, administeredInsulinUnits: 6,
     doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T23:44:00.000Z',
   })));
-  assert.ok(repeating.includes('Total before rounding: ≈ 5.8333 units'));
+  assert.ok(repeating.includes('Total before rounding: ≈ 5.83 units'));
+
+  // A saved total just below the 1.25 threshold must not display as
+  // ≈ 1.25: that reads as the other side of the threshold and would
+  // imply 1.5 after rounding, while the saved value rounded to 1.
+  // The display gains digits until it sits below the threshold again.
+  const belowThreshold = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
+    rawCarbDose: 1.24995004995005, suggestedCorrectionUnits: 0, rawAggregateDose: 1.24995004995005,
+    roundedBaseDose: 1, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
+  })));
+  assert.ok(belowThreshold.includes('Total before rounding: ≈ 1.24995 units'));
+  assert.doesNotMatch(belowThreshold, /Total before rounding: ≈ 1\.25 units/);
+  assert.ok(belowThreshold.includes('Rounded: 1 unit'));
 
   // The temporary eating adjustment is added after rounding in the saved
   // calculation, so it lists below the rounded subtotal: 1.5 + 0.5 = 2.
