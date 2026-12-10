@@ -619,7 +619,7 @@ test('Issue 13 Today and History carb coverage use saved raw component', () => {
   for (const rawCarbDose of [null, undefined, NaN, -1]) {
     assert.match(reports.renderTimelineItem({ ...base, rawCarbDose, suggestedCarbDoseUnits: null }), /Carb coverage: unavailable/);
   }
-  assert.match(reports.renderTimelineItem({ ...base, mealCarbs: 20, rawCarbDose: 20 / 12 }), /Carb coverage: ≈ <span[^>]*>1.67<\/span> units/);
+  assert.match(reports.renderTimelineItem({ ...base, mealCarbs: 20, rawCarbDose: 20 / 12 }), /Carb coverage: ≈<span[^>]*>1.67<\/span> units/);
   assert.match(reports.renderTimelineItem({ ...base, rawCarbDose: 0 }), /Carb coverage: <span[^>]*>0<\/span> units/);
 });
 
@@ -684,7 +684,7 @@ test('Issue 13 Today labels saved actual insulin as given, including zero and de
       administeredInsulinUnits: value, insulinUnits: 99, suggestedTotalUnits: 12 });
     const html = reports.renderTimelineItem(record);
     assert.match(html, new RegExp(`<span class="lee_lee_diabetes_entry_given">Insulin given: <span class="lee_lee_diabetes_numeric">${String(value).replace('.', '\\.')}<\\/span> units<\\/span>`));
-    assert.match(html, /Carb coverage: ≈ <span[^>]*>11.83<\/span> units/);
+    assert.match(html, /Carb coverage: ≈<span[^>]*>11.83<\/span> units/);
     assert.doesNotMatch(reports.renderHistoryRecord(record), /Insulin given:/);
   }
   const fallback = reports.renderTimelineItem(sampleRecord({ eventType: 'check-insulin', bloodSugar: null, mealCarbs: null, administeredInsulinUnits: 1 }));
