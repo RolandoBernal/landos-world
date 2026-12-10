@@ -246,6 +246,33 @@
 .wt_save_btn:disabled { opacity: 0.6; }
 .wt_save_note { text-align: center; font-size: 0.75rem; color: var(--wt-dim); margin: 0.25rem 0 0; }
 
+/* Rest timer: a slim floating bar clear above the fixed save bar (never
+   blocking logging — tap it to dismiss). Frosted in
+   the ecosystem floating-chrome style. Extra logger bottom padding
+   while it is up keeps the last content scrollable clear of it. */
+.wt_logger--resting { padding-bottom: 11.5rem; }
+.wt_rest_bar {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(8rem + env(safe-area-inset-bottom)); z-index: 11;
+  display: flex; align-items: center; gap: 0.75rem;
+  min-height: 2.75rem; padding: 0.5rem 1.125rem;
+  border: 1px solid var(--wt-border); border-radius: 999px;
+  background: color-mix(in srgb, var(--wt-surface) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.25);
+  color: var(--wt-text); cursor: pointer;
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-size: 1.375rem; font-weight: 600; letter-spacing: 0.03em;
+  text-transform: uppercase; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wt_rest_bar--ready { background: var(--wt-good); border-color: var(--wt-good); color: #14211e; }
+:root[data-theme="light"] .wt_rest_bar--ready { color: #fffef9; }
+.wt_rest_x { font-size: 1rem; opacity: 0.65; }
+/* Screen-reader-only live region announcing the Ready transition once. */
+.wt_rest_live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
 /* History */
 .wt_history_item { display: flex; flex-direction: column; }
 .wt_history_toggle { position: relative; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; color: inherit; }
