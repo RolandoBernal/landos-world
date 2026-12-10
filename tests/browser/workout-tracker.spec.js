@@ -529,12 +529,22 @@ test.describe('Workout Tracker (LWWT)', () => {
         veilBlur: veil.backdropFilter,
         veilMask: veil.maskImage,
         veilPointerEvents: veil.pointerEvents,
+        veilWidth: parseFloat(veil.width),
+        veilTop: veil.top,
+        viewportWidth: window.innerWidth,
       };
     });
     expect(chrome.pillBlur).toBe('blur(18px) saturate(1.5)');
     expect(chrome.veilBlur).toBe('blur(14px) saturate(1.4)');
     expect(chrome.veilMask).toContain('linear-gradient');
+    // The mask is near-opaque at the top, not transparent: the blur
+    // reads from the pill's top border, not only lower down.
+    expect(chrome.veilMask).not.toContain('transparent');
     expect(chrome.veilPointerEvents).toBe('none');
+    // The veil covers 100% of the viewport width, edge to edge, and
+    // starts at the pill's top border.
+    expect(chrome.veilWidth).toBe(chrome.viewportWidth);
+    expect(chrome.veilTop).toBe('0px');
     // Screen readers get the remaining time from the bar's accessible name,
     // not just a fixed "Dismiss rest timer".
     await expect(root(page).getByRole('button', { name: /Rest 2:00.*dismiss/i })).toBeVisible();

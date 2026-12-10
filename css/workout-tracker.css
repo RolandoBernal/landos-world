@@ -274,10 +274,13 @@
 /* Blur veil, the house pattern LLT's nav shell / iMT's floating
    controls / TPC's pill use: from the pill's top border down to the
    top of the save-button container, gradient into the app background
-   with a backdrop blur and a fade mask at the top. The pill is
-   content-width (like TPC's), so the veil is sized to the viewport
-   (LLT's shell max 398px + its 32px overhang = 430px) and centred on
-   the pill to avoid hard vertical edges. Bottom offset: the pill
+   with a backdrop blur. The veil spans 100% of the viewport width,
+   edge to edge at any viewport size, and the blur is present from
+   the pill's top border across that full width — the mask starts
+   near-opaque at the top (not transparent) and reaches full
+   strength a third of the way down, so heading text beside the
+   pill is blurred/faded from the top edge, not only lower down.
+   Bottom offset: the pill
    sits 8rem + safe-area above the viewport bottom and the save bar
    is ~7.5rem tall plus its safe-area padding, leaving an 8px gap
    that grows with the safe-area inset up to 20px — the calc below
@@ -291,17 +294,17 @@
   transform: translateX(-50%);
   top: 0;
   bottom: calc(-8px - min(env(safe-area-inset-bottom), 12px));
-  width: min(100vw, 430px);
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--wt-bg) 90%, transparent) 100%);
+  width: 100vw;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--wt-bg) 55%, transparent), color-mix(in srgb, var(--wt-bg) 90%, transparent) 100%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black 55%);
-  mask-image: linear-gradient(to bottom, transparent, black 55%);
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
   pointer-events: none;
 }
 :root[data-theme="light"] .wt_rest_bar { box-shadow: 0 10px 28px rgb(0 0 0 / 16%); }
 :root[data-theme="light"] .wt_rest_bar::before {
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--wt-bg) 85%, transparent) 100%);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--wt-bg) 50%, transparent), color-mix(in srgb, var(--wt-bg) 85%, transparent) 100%);
 }
 .wt_rest_bar--ready { background: var(--wt-good); border-color: var(--wt-good); color: #14211e; }
 :root[data-theme="light"] .wt_rest_bar--ready { color: #fffef9; }

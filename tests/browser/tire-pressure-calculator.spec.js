@@ -367,6 +367,9 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(scrim.content).not.toBe('none');
     expect(scrim.backdrop).toContain('blur(14px)');
     expect(scrim.mask).toContain('linear-gradient');
+    // The mask is near-opaque at the top, not transparent: the blur
+    // reads from the pill's top border, not only lower down.
+    expect(scrim.mask).not.toContain('transparent');
     expect(scrim.pointer).toBe('none');
     // The big pressure panel stays dark in light mode (prototype by design).
     await expect(root(page).locator('.tpc_panel')).toHaveCSS('background-color', 'rgb(23, 26, 20)');
@@ -407,13 +410,15 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page).locator('.tpc_card_main').first()).toHaveCSS('font-family', /Montserrat/);
     // The gauge numbers keep their deliberate monospace (prototype design).
     await expect(root(page).locator('.tpc_gauge_num').first()).toHaveCSS('font-family', /monospace/);
-    // The scrim veil behind the pill must span (nearly) the full viewport
-    // width like LLT's nav shell veil — not just the pill's own width.
+    // The scrim veil behind the pill covers 100% of the viewport width,
+    // edge to edge — not just the pill's own width — and starts at the
+    // pill's top border.
     const veil = await root(page).locator('.tpc_pill_nav').evaluate((el) => {
       const p = getComputedStyle(el, '::before');
-      return { width: parseFloat(p.width), backdrop: p.backdropFilter, pointer: p.pointerEvents };
+      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, backdrop: p.backdropFilter, pointer: p.pointerEvents };
     });
-    expect(veil.width).toBeGreaterThanOrEqual(390 * 0.95);
+    expect(veil.width).toBe(veil.viewportWidth);
+    expect(veil.top).toBe('0px');
     expect(veil.backdrop).toContain('blur(14px)');
     expect(veil.pointer).toBe('none');
     // The pill itself keeps its size: two ~118px items + gap + padding.
@@ -427,7 +432,7 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page)).toContainText('Open-Meteo');
     await expect(root(page).locator('.tpc_clothing_item').first()).toHaveCSS('font-family', /Montserrat/);
     const darkVeil = await root(page).locator('.tpc_pill_nav').evaluate((el) => parseFloat(getComputedStyle(el, '::before').width));
-    expect(darkVeil).toBeGreaterThanOrEqual(390 * 0.95);
+    expect(darkVeil).toBe(390);
   });
 
   test('numeric form controls keep their deliberate monospace', async ({ page }) => {
