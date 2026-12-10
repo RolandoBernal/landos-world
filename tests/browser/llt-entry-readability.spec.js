@@ -38,6 +38,7 @@ for (const theme of ['dark', 'light']) {
    }
    const cards=page.locator(`.lee_lee_diabetes_timeline_item--${view}`);
    await expect(cards).toHaveCount(4);
+   if (view === 'history') {
    for (const type of ['Breakfast','Snacks']) {
     const card=cards.filter({has:page.locator('.lee_lee_diabetes_timeline_type',{hasText:type})});
     const coverage=card.locator('.lee_lee_diabetes_timeline_notes').filter({hasText:'Suggested carb coverage:'});
@@ -58,6 +59,30 @@ for (const theme of ['dark', 'light']) {
     expect(await breakdown.evaluate(n=>getComputedStyle(n).color)).toBe(theme === 'dark' ? 'rgb(160, 174, 192)' : 'rgb(94, 109, 126)');
     expect(await breakdown.evaluate(n=>Boolean(n.previousElementSibling.querySelector('.lee_lee_diabetes_insulin_given')))).toBe(true);
    }
+   } else {
+   // Today lays the same information out one item per line: labelled
+   // main fields, Insulin given with the strongest emphasis, then the
+   // dose math in slightly smaller text — coverage and correction on
+   // their own lines, with no combined breakdown anywhere.
+   for (const type of ['Breakfast','Snacks']) {
+    const card=cards.filter({has:page.locator('.lee_lee_diabetes_timeline_type',{hasText:type})});
+    const coverage=card.locator('.lee_lee_diabetes_timeline_notes').filter({hasText:'Carb coverage:'});
+    await expect(coverage).toHaveText('Carb coverage: ≈1.67 units');
+    expect(await coverage.evaluate(n=>n.previousElementSibling.textContent)).toContain('Insulin given:');
+    const carbs=card.locator('.lee_lee_diabetes_timeline_notes').filter({hasText:'Carbs:'});
+    await expect(carbs).toHaveText('Carbs: 20 g');
+    expect(await coverage.evaluate((n,carbsEl)=>carbsEl.getBoundingClientRect().bottom <= n.getBoundingClientRect().top, await carbs.elementHandle())).toBe(true);
+    const correction=card.locator('.lee_lee_diabetes_timeline_notes').filter({hasText:'Correction:'});
+    await expect(correction).toHaveText(`Correction: ${type === 'Breakfast' ? 2 : 0} units`);
+    await expect(card).not.toContainText('Dose breakdown:');
+   }
+   await expect(cards.locator('.lee_lee_diabetes_entry_given')).toHaveCount(4);
+   for(const given of await cards.locator('.lee_lee_diabetes_entry_given').all()) {
+    const style = await given.evaluate(n=>({weight:getComputedStyle(n).fontWeight,color:getComputedStyle(n).color}));
+    expect(style.weight).toBe('700');
+    expect(style.color).toBe(theme === 'dark' ? 'rgb(255, 255, 255)' : 'rgb(22, 26, 29)');
+   }
+   }
    for(const type of ['Correction','Bedtime']) await expect(cards.filter({has:page.locator('.lee_lee_diabetes_timeline_type',{hasText:type})})).not.toContainText('Dose breakdown:');
    expect(await cards.evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth))).toBe(true);
    await page.screenshot({path:info.outputPath(`${view}-${theme}.png`),fullPage:true});
@@ -72,7 +97,20 @@ test('saved rounding and temporary adjustment are displayed without recalculatio
  for(const view of ['today','history']) {
   if(view==='history'){await page.locator('[data-action="history"]').click();await page.locator('[data-action="history-date"]').first().click();}
   const card=page.locator(`.lee_lee_diabetes_timeline_item--${view}`);
+  if (view === 'history') {
   await expect(card).toContainText('Dose breakdown: 5.5 units carbs + 2 units correction · Before rounding: 7.92 units → 7.5 units rounded · Temporary eating adjustment: +0.5 units');
   await expect(card).toContainText('Given: 9 units · Suggested: 8 units');
+  } else {
+  // Today shows the same saved values as individual math lines, with
+  // the duplicate Given/Suggested summary removed.
+  await expect(card).toContainText('Insulin given: 9 units');
+  await expect(card).toContainText('Suggested dose: 8 units');
+  await expect(card).toContainText('Carb coverage: ≈5.92 units');
+  await expect(card).toContainText('Correction: 2 units');
+  await expect(card).toContainText('Rounded down: 7.92 units → 7.5 units');
+  await expect(card).toContainText('Temporary eating adjustment: +0.5 units');
+  await expect(card).not.toContainText('Dose breakdown:');
+  await expect(card).not.toContainText('Given: 9 units · Suggested:');
+  }
  }
 });

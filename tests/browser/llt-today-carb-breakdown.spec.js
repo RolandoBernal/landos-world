@@ -52,20 +52,27 @@ for (const width of [320, 393, 768, 1280, 852]) {
     const cards = page.locator('.lee_lee_diabetes_timeline_item--today');
     await expect(cards).toHaveCount(10);
     const card = (id) => cards.filter({ has: page.locator(`[data-action="edit-today-record"][data-id="${id}"]`) });
-    await expect(card('meal')).toContainText('Suggested carb coverage: 3 units');
-    await expect(card('tea')).toContainText('Suggested carb coverage: 1.5 units');
-    await expect(card('actual')).toContainText('Given: 7 units');
-    await expect(card('actual')).toContainText('7 units given');
-    await expect(card('actual')).not.toContainText('4 units given');
-    await expect(card('actual')).toContainText('Suggested carb coverage: 3 units');
-    await expect(card('old')).toContainText('Suggested carb coverage: 2.4 units');
-    await expect(card('decimal')).toContainText('Suggested carb coverage: ≈ 1.67 units');
-    await expect(card('missing')).toContainText('Suggested carb coverage unavailable');
-    for (const id of ['zero', 'correction', 'bedtime']) await expect(card(id)).not.toContainText('Suggested carb coverage');
+    await expect(card('meal')).toContainText('Carb coverage: 3 units');
+    await expect(card('tea')).toContainText('Carb coverage: 1.5 units');
+    await expect(card('tea')).toContainText('Temporary eating adjustment: +0.5 units');
+    await expect(card('actual')).toContainText('Insulin given: 7 units');
+    await expect(card('actual')).toContainText('Suggested dose: 4 units');
+    await expect(card('actual')).not.toContainText('Given: 7 units');
+    await expect(card('actual')).not.toContainText('Dose breakdown:');
+    await expect(card('actual')).toContainText('Carb coverage: 3 units');
+    await expect(card('old')).toContainText('Carb coverage: 36 ÷ 15 = 2.4 units');
+    await expect(card('old')).toContainText('Insulin-to-carb ratio: 1 unit per 15 g carbs');
+    await expect(card('meal')).not.toContainText('Insulin-to-carb ratio');
+    await expect(card('decimal')).toContainText('Carb coverage: ≈1.67 units');
+    await expect(card('missing')).toContainText('Carb coverage: unavailable');
+    for (const id of ['correction', 'bedtime']) await expect(card(id)).not.toContainText('Carb coverage');
+    await expect(card('correction')).not.toContainText('Insulin-to-carb ratio');
+    await expect(card('zero')).toContainText('Carb coverage: 0 units');
+    await expect(card('zero')).toContainText('Correction: 0 units');
     await expect(card('meal').locator('.lee_lee_diabetes_food_contribution')).toHaveText(['🥪 Saved sandwich · 18 g', '2× Saved chips · 12 g', 'Saved fruit · 6 g']);
     await expect(card('snack').locator('.lee_lee_diabetes_food_contribution')).toHaveText(['Single snack · 24 g']);
     await expect(card('zero')).toContainText('Lean Beef Jerky · 0 g');
-    await expect(card('zero')).toContainText('0 units given');
+    await expect(card('zero')).toContainText('Insulin given: 0 units');
     await expect(card('tea')).toContainText('Sports Drink · 18 g');
     await expect(card('decimal').locator('.lee_lee_diabetes_food_contribution')).toHaveText(['Fractional serving · 7.25 g', 'Remaining food · 12.75 g']);
     await expect(card('missing').locator('.lee_lee_diabetes_food_contribution')).toHaveCount(6);
@@ -82,6 +89,41 @@ for (const width of [320, 393, 768, 1280, 852]) {
     await expect(page.locator('.lee_lee_diabetes_timeline_item--history .lee_lee_diabetes_food_contributions')).toHaveCount(0);
   });
 }
+
+test('Today cards at iPhone width use labelled lines in order, with Insulin given emphasised', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.goto('/#/lee-lees-tracker');
+  await page.waitForFunction(() => Boolean(window.LeeLeeTrackerReports));
+  await page.evaluate((fixtures) => {
+    const timestamp = new Date().toISOString();
+    const records = fixtures.map((r) => ({ eventType: 'check-insulin', bloodSugar: 124,
+      doseCalculationStatus: 'calculated', administeredInsulinUnits: 3, suggestedTotalUnits: 3, suggestedCorrectionUnits: 0,
+      recordTimestamp: timestamp, createdAt: timestamp, updatedAt: timestamp, notes: '', ...r }));
+    const key = window.LeeLeeTrackerStorage.storageKey;
+    const doc = JSON.parse(localStorage.getItem(key));
+    doc.records = records;
+    localStorage.setItem(key, JSON.stringify(doc));
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify(doc) }));
+  }, fixtures);
+  const cards = page.locator('.lee_lee_diabetes_timeline_item--today');
+  const card = (id) => cards.filter({ has: page.locator(`[data-action="edit-today-record"][data-id="${id}"]`) });
+  const mealText = await card('meal').innerText();
+  const order = ['Glucose: 124 mg/dL', 'Carbs: 36 g', 'Suggested dose: 3 units', 'Insulin given: 3 units', 'Carb coverage: 3 units', 'Correction: 0 units'];
+  order.forEach((line, index) => {
+    expect(mealText).toContain(line);
+    if (index) expect(mealText.indexOf(line)).toBeGreaterThan(mealText.indexOf(order[index - 1]));
+  });
+  expect(mealText).not.toContain('Insulin-to-carb ratio');
+  expect(mealText).not.toContain('Given:');
+  const givenWeight = await card('meal').locator('.lee_lee_diabetes_entry_given').evaluate((n) => Number(getComputedStyle(n).fontWeight));
+  expect(givenWeight).toBeGreaterThanOrEqual(700);
+  const correctionText = await card('correction').innerText();
+  expect(correctionText).toContain('Glucose: 124 mg/dL');
+  expect(correctionText).not.toContain('Carbs:');
+  expect(correctionText).not.toContain('Insulin-to-carb ratio');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: '/tmp/llt-today-cards-iphone-393.png', fullPage: true });
+});
 
 for (const startTimer of [false, true]) {
   test(`Issue 13 Entry Saved copy and actual insulin in local-device save, start timer ${startTimer}`, async ({ page }) => {
@@ -110,8 +152,9 @@ for (const startTimer of [false, true]) {
       await page.getByRole('button', { name: 'OK', exact: true }).click();
     } else await modal.getByRole('button', { name: 'Done', exact: true }).click();
     const card = page.locator('.lee_lee_diabetes_timeline_item--today');
-    await expect(card).toContainText('11.5 units given');
-    await expect(card).toContainText('Suggested carb coverage: ≈ 11.83 units');
+    await expect(card).toContainText('Insulin given: 11.5 units');
+    await expect(card).toContainText('Carb coverage: 142 ÷ 12 = ≈11.83 units');
+    await expect(card).toContainText('Rounded down: ≈11.83 units → 11.5 units');
     expect(await page.evaluate(() => window.LeeLeeTrackerStorage.loadTrackerData().records[0].administeredInsulinUnits)).toBe(11.5);
   });
 }

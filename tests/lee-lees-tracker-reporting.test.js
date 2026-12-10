@@ -991,10 +991,15 @@ test('LLT entry cards semantically separate numeric values from labels and units
     recordTimestamp: '2026-09-02T18:34:00.000Z',
   })));
 
-  assert.match(html, /<span class="lee_lee_diabetes_numeric">108<\/span> mg\/dL/);
-  assert.match(html, /<span class="lee_lee_diabetes_numeric">70<\/span> g carbs/);
-  assert.match(html, /Given: <span class="lee_lee_diabetes_numeric">4\.5<\/span> units/);
-  assert.match(html, /<span class="lee_lee_diabetes_numeric">4\.67<\/span> units carbs \+ <span class="lee_lee_diabetes_numeric">0<\/span> units correction/);
+  assert.match(html, /Glucose: <span class="lee_lee_diabetes_numeric">108<\/span> mg\/dL/);
+  assert.match(html, /Carbs: <span class="lee_lee_diabetes_numeric">70<\/span> g/);
+  assert.match(html, /Suggested dose: <span class="lee_lee_diabetes_numeric">4\.5<\/span> units/);
+  assert.match(html, /Insulin given: <span class="lee_lee_diabetes_numeric">4\.5<\/span> units/);
+  // No raw carb component was saved on this record, so Today shows the
+  // coverage as unavailable rather than reusing a rounded alias.
+  assert.match(html, /Carb coverage: unavailable/);
+  assert.match(html, /Correction: <span class="lee_lee_diabetes_numeric">0<\/span> units/);
+  assert.doesNotMatch(html, /Given: .* · Suggested:/);
   assert.match(html, /<span class="lee_lee_diabetes_numeric">2<\/span>× 🍕 Thin-Crust Pizza/);
   assert.match(html, /<time[^>]*><span class="lee_lee_diabetes_numeric">/);
 });
@@ -2798,10 +2803,136 @@ test('canonical entry cards render check insulin dinner once in today and histor
   for (const html of [todayHtml, historyHtml]) {
     assert.equal(countOccurrences(stripHtml(html), '269 mg/dL'), 1);
     assert.equal(countOccurrences(html, 'Dinner'), 1);
-    assert.match(html, /<div class="lee_lee_diabetes_timeline_notes"><span class="lee_lee_diabetes_insulin_given"><span class="lee_lee_diabetes_numeric">8<\/span> units(?: given)?<\/span><\/div>/);
-    assert.equal(countOccurrences(stripHtml(html), 'Given: 8 units · Suggested: 8 units · 6 units base + 2 units correction'), 1);
     assert.doesNotMatch(html, /<strong>Value:<\/strong>|<strong>Blood sugar:<\/strong>|<strong>Insulin given:<\/strong>|<strong>Suggested:<\/strong>/);
   }
+  // History keeps the previous presentation, including its summary line.
+  assert.match(historyHtml, /<div class="lee_lee_diabetes_timeline_notes"><span class="lee_lee_diabetes_insulin_given"><span class="lee_lee_diabetes_numeric">8<\/span> units<\/span><\/div>/);
+  assert.equal(countOccurrences(stripHtml(historyHtml), 'Given: 8 units · Suggested: 8 units · 6 units base + 2 units correction'), 1);
+  // Today uses one labelled line per item, in order, with the duplicate
+  // summary removed and Insulin given carrying the strongest emphasis.
+  const todayText = stripHtml(todayHtml);
+  const order = ['Glucose: 269 mg/dL', 'Suggested dose: 8 units', 'Insulin given: 8 units', 'Base: 6 units', 'Correction: 2 units'];
+  order.forEach((line, index) => {
+    assert.ok(todayText.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(todayText.indexOf(line) > todayText.indexOf(order[index - 1]), `today line out of order: ${line}`);
+  });
+  assert.match(todayHtml, /<span class="lee_lee_diabetes_entry_given">Insulin given: <span class="lee_lee_diabetes_numeric">8<\/span> units<\/span>/);
+  assert.doesNotMatch(todayText, /Given: 8 units · Suggested:/);
+  assert.equal(countOccurrences(todayText, 'Suggested dose:'), 1);
+});
+
+test('Today cards show the saved ratio only where it applied, and keep recorded zeroes', () => {
+  const reports = createTrackerReports();
+  const withRatio = record({
+    eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
+    insulinCarbRatioGrams: 12, rawCarbDose: 1.25, rawAggregateDose: 1.25, roundedBaseDose: 1,
+    suggestedCorrectionUnits: 0, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
+  });
+  const html = stripHtml(reports.renderTimelineItem(withRatio));
+  const order = ['Glucose: 131 mg/dL', 'Carbs: 15 g', 'Insulin-to-carb ratio: 1 unit per 12 g carbs',
+    'Suggested dose: 1 unit', 'Insulin given: 1 unit', 'Carb coverage: 15 ÷ 12 = 1.25 units',
+    'Correction: 0 units', 'Rounded down: 1.25 units → 1 unit'];
+  order.forEach((line, index) => {
+    assert.ok(html.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(html.indexOf(line) > html.indexOf(order[index - 1]), `today line out of order: ${line}`);
+  });
+  assert.equal(countOccurrences(html, 'Carb coverage:'), 1);
+
+  // No saved ratio on the entry: the line is omitted entirely, with no
+  // fallback to any current ratio.
+  const withoutRatio = stripHtml(reports.renderTimelineItem({ ...withRatio, insulinCarbRatioGrams: null }));
+  assert.doesNotMatch(withoutRatio, /Insulin-to-carb ratio/);
+  assert.ok(withoutRatio.includes('Carb coverage: 1.25 units'));
+
+  // A non-meal entry shows no carbs and no ratio, even if a ratio value
+  // happens to be present on the record.
+  const correction = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Correction', bloodSugar: 220, mealCarbs: null,
+    insulinCarbRatioGrams: 12, rawCarbDose: null, rawAggregateDose: 2, roundedBaseDose: 2,
+    suggestedCorrectionUnits: 2, suggestedTotalUnits: 2, administeredInsulinUnits: 0,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T15:00:00.000Z',
+  })));
+  assert.doesNotMatch(correction, /Insulin-to-carb ratio|Carbs:/);
+  assert.ok(correction.includes('Glucose: 220 mg/dL'));
+  assert.ok(correction.includes('Suggested dose: 2 units'));
+  // A recorded zero given is shown, distinct from a missing value.
+  assert.ok(correction.includes('Insulin given: 0 units'));
+  assert.ok(correction.includes('Correction: 2 units'));
+});
+
+test('Today cards preserve the saved base dose, the rounding step, and adjustment order', () => {
+  const reports = createTrackerReports();
+  // Legacy fixed-dose workflow: carbs were saved alongside a base dose and
+  // a correction, with no raw carb dose. The base is a component of the
+  // suggestion and must be listed; carb coverage stays tied to the saved
+  // raw carb dose, so it still reads unavailable rather than borrowing
+  // the base.
+  const legacy = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Dinner', bloodSugar: 269, mealCarbs: 40,
+    rawCarbDose: null, suggestedCarbDoseUnits: null, insulinCarbRatioGrams: null,
+    suggestedBaseUnits: 6, suggestedCorrectionUnits: 2, suggestedTotalUnits: 8,
+    administeredInsulinUnits: 8, doseCalculationStatus: 'calculated',
+    recordTimestamp: '2026-09-04T23:34:00.000Z',
+  })));
+  const legacyOrder = ['Carb coverage: unavailable', 'Base: 6 units', 'Correction: 2 units'];
+  legacyOrder.forEach((line, index) => {
+    assert.ok(legacy.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(legacy.indexOf(line) > legacy.indexOf(legacyOrder[index - 1]), `today line out of order: ${line}`);
+  });
+  assert.doesNotMatch(legacy, /Carb coverage: 6/);
+
+  // Rounding lists only when it changed the result, on one line with
+  // both saved values. A saved total of 1.249 displays as ≈1.25 — the
+  // approximation mark keeps the display from implying the total sat
+  // on the other side of the rounding threshold.
+  const threshold = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
+    rawCarbDose: 1.249, suggestedCorrectionUnits: 0, rawAggregateDose: 1.249,
+    roundedBaseDose: 1, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
+  })));
+  const thresholdOrder = ['Carb coverage: ≈1.25 units', 'Correction: 0 units', 'Rounded down: ≈1.25 units → 1 unit'];
+  thresholdOrder.forEach((line, index) => {
+    assert.ok(threshold.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(threshold.indexOf(line) > threshold.indexOf(thresholdOrder[index - 1]), `today line out of order: ${line}`);
+  });
+  assert.doesNotMatch(threshold, /Total before rounding:|Dose breakdown:/);
+
+  const repeating = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Dinner', bloodSugar: 168, mealCarbs: 58,
+    rawCarbDose: 4.833333333333333, suggestedCorrectionUnits: 1, rawAggregateDose: 5.833333333333333,
+    roundedBaseDose: 6, suggestedTotalUnits: 6, administeredInsulinUnits: 6,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T23:44:00.000Z',
+  })));
+  assert.ok(repeating.includes('Rounded up: ≈5.83 units → 6 units'));
+
+  // The same holds at the extreme: a saved total a hair below the 1.25
+  // threshold displays as ≈1.25, with the saved outcome stated with it.
+  const belowThreshold = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Breakfast', bloodSugar: 131, mealCarbs: 15,
+    rawCarbDose: 1.24995004995005, suggestedCorrectionUnits: 0, rawAggregateDose: 1.24995004995005,
+    roundedBaseDose: 1, suggestedTotalUnits: 1, administeredInsulinUnits: 1,
+    doseCalculationStatus: 'calculated', recordTimestamp: '2026-09-04T12:39:00.000Z',
+  })));
+  assert.ok(belowThreshold.includes('Rounded down: ≈1.25 units → 1 unit'));
+
+  // The temporary eating adjustment is added after rounding in the saved
+  // calculation, so it lists last in the math group: 1.5 + 0.5 = 2.
+  // Here rounding changed nothing, so no Rounded line appears.
+  const adjusted = stripHtml(reports.renderTimelineItem(record({
+    eventType: 'check-insulin', type: 'Dinner', bloodSugar: 150, mealCarbs: 18,
+    rawCarbDose: 1.5, suggestedCorrectionUnits: 0, rawAggregateDose: 1.5,
+    roundedBaseDose: 1.5, temporaryEatingAdjustmentApplied: true,
+    temporaryEatingAdjustmentUnits: 0.5, suggestedTotalUnits: 2,
+    administeredInsulinUnits: 2, doseCalculationStatus: 'calculated',
+    recordTimestamp: '2026-09-04T23:50:00.000Z',
+  })));
+  const adjustedOrder = ['Carb coverage: 1.5 units', 'Correction: 0 units', 'Temporary eating adjustment: +0.5 units'];
+  adjustedOrder.forEach((line, index) => {
+    assert.ok(adjusted.includes(line), `missing today line: ${line}`);
+    if (index) assert.ok(adjusted.indexOf(line) > adjusted.indexOf(adjustedOrder[index - 1]), `today line out of order: ${line}`);
+  });
 });
 
 test('entry card dose breakdowns trim repeating decimal noise', () => {
