@@ -247,12 +247,13 @@
 .wt_save_note { text-align: center; font-size: 0.75rem; color: var(--wt-dim); margin: 0.25rem 0 0; }
 
 /* Rest timer: a slim floating pill clear above the fixed save bar
-   (never blocking logging — tap it to dismiss), styled exactly like
-   the LLT/LWVD floating pill navbar: frosted surface at 84% opacity,
-   backdrop blur(18px) saturate(150%), lift shadow (stronger in dark),
-   plus the house blur veil (::before) that makes the floating pill
-   read clearly over scrolling content. Extra logger bottom padding
-   while it is up keeps the last content scrollable clear of it. */
+   (never blocking logging — tap it to dismiss). The pill surface
+   values match LLT's floating pill navbar: frosted surface at 84%
+   opacity, backdrop blur(18px) saturate(150%), lift shadow (stronger
+   in dark). The blur veil (::before, below) is adapted from that
+   pattern, not identical to it — see the veil comment for what
+   deliberately differs and why. Extra logger bottom padding while it
+   is up keeps the last content scrollable clear of it. */
 .wt_logger--resting { padding-bottom: 11.5rem; }
 .wt_rest_bar {
   position: fixed; left: 50%; transform: translateX(-50%);
@@ -271,15 +272,22 @@
   white-space: nowrap;
   isolation: isolate;
 }
-/* Blur veil, the house pattern LLT's nav shell / iMT's floating
-   controls / TPC's pill use: from the pill's top border down to the
-   top of the save-button container, gradient into the app background
-   with a backdrop blur. The veil spans 100% of the viewport width,
-   edge to edge at any viewport size, and the blur is present from
-   the pill's top border across that full width — the mask starts
-   near-opaque at the top (not transparent) and reaches full
-   strength a third of the way down, so heading text beside the
-   pill is blurred/faded from the top edge, not only lower down.
+/* Blur veil, adapted from the house pattern LLT's nav shell uses:
+   from the pill's top border down to the top of the save-button
+   container, gradient into the app background with a backdrop blur
+   (blur(14px) saturate(140%), as in LLT). Geometry and mask
+   deliberately differ from LLT's: LLT's shell is nearly
+   viewport-wide, its veil extends 16px past each side to the screen
+   edges, and its mask runs transparent -> black 55%, which works
+   because the wide pill covers most of the band. This pill is
+   content-width, so copying that geometry (as the first version of
+   this veil did, via TPC's capped adaptation) left heading text
+   beside the pill sharp and competing with it. Instead, per Chief's
+   direction, the veil spans 100% of the viewport width, edge to
+   edge at any viewport size, and the mask starts near-opaque at
+   the top (88% -> black 35%), so the blur is present from the
+   pill's top border across the full width and heading text beside
+   the pill is blurred/faded from the top edge, not only lower down.
    Bottom offset: the pill
    sits 8rem + safe-area above the viewport bottom and the save bar
    is ~7.5rem tall plus its safe-area padding, leaving an 8px gap

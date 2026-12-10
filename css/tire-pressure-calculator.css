@@ -361,19 +361,25 @@
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
 }
-/* Bottom scrim (item 2): the same house pattern LLT's nav shell, iMT's
-   floating controls and LWVD's nav use — a ::before veil from the pill's
-   top border down past the bottom of the viewport, gradient into the app
-   background with a backdrop blur. TPC's pill sits 14px above the
-   safe-area bottom, so the veil ends 14px below it. The veil spans 100%
-   of the viewport width, edge to edge at any viewport size (centred on
-   the pill, which is itself viewport-centred), and the blur is present
-   from the pill's top border across that full width — the mask starts
-   near-opaque at the top (not transparent) and reaches full strength a
-   third of the way down, so content beside the pill is blurred/faded
-   from the top edge, not only lower down. Same treatment as LWWT's
-   rest-timer veil. The pill does not render in Settings, so the veil
-   hides with it. */
+/* Bottom scrim (item 2): a ::before veil adapted from the house
+   pattern LLT's nav shell uses — from the pill's top border down past
+   the bottom of the viewport, gradient into the app background with a
+   backdrop blur (blur(14px) saturate(140%), as in LLT). Geometry and
+   mask deliberately differ from LLT's: LLT's shell is nearly
+   viewport-wide, its veil extends 16px past each side to the screen
+   edges, and its mask runs transparent -> black 55%, which works
+   because the wide pill covers most of the band. TPC's pill is
+   content-width, so that geometry (this veil's earlier 430px-capped
+   adaptation of it) left content beside the pill sharp. Instead, per
+   Chief's direction, the veil spans 100% of the viewport width, edge
+   to edge at any viewport size (centred on the pill, which is itself
+   viewport-centred), and the mask starts near-opaque at the top
+   (88% -> black 35%), so the blur is present from the pill's top
+   border across the full width and content beside the pill is
+   blurred/faded from the top edge, not only lower down. Same
+   treatment as LWWT's rest-timer veil. TPC's pill sits 14px above
+   the safe-area bottom, so the veil ends 14px below it. The pill
+   does not render in Settings, so the veil hides with it. */
 .tpc_pill_nav::before {
   content: "";
   position: absolute;
