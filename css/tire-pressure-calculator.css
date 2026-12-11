@@ -150,6 +150,10 @@
   background: var(--tpc-surface); padding: 16px; margin-top: 16px;
 }
 .tpc_stack > .tpc_card { margin-top: 0; }
+/* A card directly after a section title stays tight to it (Settings), but
+   consecutive cards (Garage bike list, add-a-bike form) need the stack's
+   12px rhythm — without this they touch. */
+.tpc_stack > .tpc_card + .tpc_card { margin-top: 12px; }
 .tpc_card--accent { border-color: var(--tpc-accent); }
 .tpc_card_title { font-family: var(--tpc-heading-font); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: var(--tpc-dim); }
 .tpc_teal { color: var(--tpc-teal); margin-top: 16px; }
