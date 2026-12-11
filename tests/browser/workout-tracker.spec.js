@@ -528,12 +528,15 @@ test.describe('Workout Tracker (LWWT)', () => {
         color: pill.color,
         backdropFilter: pill.backdropFilter,
         veilContent: veil.content,
+        animationName: pill.animationName,
       };
     });
     expect(chrome.background).toBe('rgb(233, 162, 59)');
     expect(chrome.color).toBe('rgb(20, 33, 30)');
     expect(chrome.backdropFilter).toBe('none');
     expect(chrome.veilContent).toBe('none');
+    // No animation while resting — the pulse is Ready-only.
+    expect(chrome.animationName).toBe('none');
     // Screen readers get the remaining time from the bar's accessible name,
     // not just a fixed "Dismiss rest timer".
     await expect(root(page).getByRole('button', { name: /Rest 2:00.*dismiss/i })).toBeVisible();
@@ -572,6 +575,14 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.clock.fastForward(120_000);
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
+    // Ready grabs attention with a finite pulse (no sound/buzz at zero):
+    // three pulses, then static — never an infinite animation.
+    const pulse = await bar.evaluate((el) => {
+      const pill = getComputedStyle(el);
+      return { name: pill.animationName, count: pill.animationIterationCount };
+    });
+    expect(pulse.name).toBe('wt_rest_ready_pulse');
+    expect(pulse.count).toBe('3');
     // The Ready transition is announced once via a polite live region, and
     // the bar's accessible name carries the Ready state too.
     const live = page.locator('[data-wt-rest-live]');
@@ -615,13 +626,16 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.goto('/#/workout-tracker');
     await expect(bar).toContainText('Rest 1:05');
 
-    // Expire while away: Ready on return, announced once then.
+    // Expire while away: Ready on return, announced once then. Under
+    // reduced-motion the Ready pulse is disabled — static green only.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/#/maintenance-total');
     await page.clock.fastForward(70_000);
     await page.goto('/#/workout-tracker');
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
     await expect(page.locator('[data-wt-rest-live]')).toContainText(/Ready/);
+    expect(await bar.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
 
     // Dismiss still clears it for good.
     await bar.click();
