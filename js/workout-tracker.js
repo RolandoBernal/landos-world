@@ -1607,8 +1607,8 @@
     if (restInterval != null) { window.clearInterval(restInterval); restInterval = null; }
   }
 
-  // Clear the timer AND its bar from the DOM (view exit, dismiss, tick
-  // cleanup) — a stale bar must never resurrect on the next screen.
+  // Clear the timer AND its bar from the DOM (dismiss, cancel, save) —
+  // leaving the view does NOT clear it (see tickRestTimer).
   function dismissRestBar() {
     clearRestTimer();
     root?.querySelector('[data-wt-rest]')?.remove();
@@ -1620,10 +1620,21 @@
   // background/screen-lock drift self-corrects on the next tick.
   function tickRestTimer() {
     const shellView = document.getElementById('workout-tracker-view');
-    if (!draft || (shellView && shellView.hidden)) {
-      // Left the logger (or the whole app): no leaked interval, no bar
-      // resurrecting on the next screen.
+    if (!draft) {
       dismissRestBar();
+      return;
+    }
+    if (shellView && shellView.hidden) {
+      // In another LsW app: the timer keeps counting from endsAt
+      // (Chief, 2026-12-10 — like VFGT, whose startedAt timestamps
+      // derive elapsed from the clock, so time away counts). Don't
+      // repaint or announce into a hidden view; if it expired while
+      // away, stop the interval and let the return repaint announce
+      // Ready once (see the MutationObserver in init).
+      if (restRemainingMs() <= 0 && restInterval != null) {
+        window.clearInterval(restInterval);
+        restInterval = null;
+      }
       return;
     }
     const remaining = restRemainingMs();
@@ -2767,13 +2778,18 @@
   function init() {
     root = document.getElementById('workout-tracker-root');
     if (!root) return;
-    // Rest-timer a11y + view-exit cleanup, wired once for the app's life:
+    // Rest-timer a11y + app-switch resume, wired once for the app's life:
     // - a visually hidden polite live region OUTSIDE the re-rendered root,
     //   so the Ready announcement fires once and survives re-renders;
     // - a MutationObserver on the shell view's `hidden` attribute (how the
-    //   router shows/hides views), so leaving Workout Tracker clears the
-    //   timer in ANY state — including Ready, whose interval has already
-    //   stopped and so can no longer clean up on a tick.
+    //   router shows/hides views): leaving Workout Tracker keeps the
+    //   timer counting from endsAt (Chief, 2026-12-10, superseding the
+    //   earlier clear-on-exit), and returning repaints it immediately —
+    //   remaining time minus the time away, or Ready (announced once
+    //   then) if it expired in the other app. The draft itself is
+    //   in-memory only, so unlike VFGT's persisted active game there is
+    //   nothing to restore after a reload; within the session endsAt
+    //   survival is the whole mechanism.
     const shellView = document.getElementById('workout-tracker-view');
     if (shellView) {
       restLive = document.createElement('span');
@@ -2783,7 +2799,12 @@
       shellView.appendChild(restLive);
       if (window.MutationObserver) {
         new MutationObserver(() => {
-          if (shellView.hidden && restEndsAt != null) dismissRestBar();
+          if (!shellView.hidden && restEndsAt != null && draft) {
+            if (restInterval == null && restRemainingMs() > 0) {
+              restInterval = window.setInterval(tickRestTimer, 250);
+            }
+            tickRestTimer();
+          }
         }).observe(shellView, { attributes: true, attributeFilter: ['hidden'] });
       }
     }

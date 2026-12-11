@@ -367,9 +367,9 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(scrim.content).not.toBe('none');
     expect(scrim.backdrop).toContain('blur(14px)');
     expect(scrim.mask).toContain('linear-gradient');
-    // The mask is near-opaque at the top, not transparent: the blur
-    // reads from the pill's top border, not only lower down.
-    expect(scrim.mask).not.toContain('transparent');
+    // LWVD-style smooth top edge: the mask fades in from transparent,
+    // so there is no sharp horizontal line at the veil's top.
+    expect(scrim.mask).toContain('rgba(0, 0, 0, 0)'); // transparent, serialized
     expect(scrim.pointer).toBe('none');
     // The big pressure panel stays dark in light mode (prototype by design).
     await expect(root(page).locator('.tpc_panel')).toHaveCSS('background-color', 'rgb(23, 26, 20)');
@@ -410,15 +410,16 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page).locator('.tpc_card_main').first()).toHaveCSS('font-family', /Montserrat/);
     // The gauge numbers keep their deliberate monospace (prototype design).
     await expect(root(page).locator('.tpc_gauge_num').first()).toHaveCSS('font-family', /monospace/);
-    // The scrim veil behind the pill covers 100% of the viewport width,
-    // edge to edge — not just the pill's own width — and starts at the
-    // pill's top border.
+    // The scrim veil extends 16px past each side of the near-full-width
+    // pill (LWVD geometry), reaching the screen edges at phone width,
+    // and starts at the pill's top border.
     const veil = await root(page).locator('.tpc_pill_nav_shell').evaluate((el) => {
       const p = getComputedStyle(el, '::before');
-      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, backdrop: p.backdropFilter, pointer: p.pointerEvents };
+      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, backdrop: p.backdropFilter, mask: p.maskImage, pointer: p.pointerEvents };
     });
     expect(veil.width).toBe(veil.viewportWidth);
     expect(veil.top).toBe('0px');
+    expect(veil.mask).toContain('rgba(0, 0, 0, 0)'); // transparent, serialized
     expect(veil.backdrop).toContain('blur(14px)');
     expect(veil.pointer).toBe('none');
     // The veil sits on an unfiltered shell and the frosted blur on the
@@ -430,9 +431,16 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     }));
     expect(filters.shell).toBe('none');
     expect(filters.pill).toContain('blur(18px)');
-    // The pill itself keeps its size: two ~118px items + gap + padding.
-    const pillWidth = await root(page).locator('.tpc_pill_nav').evaluate((el) => el.getBoundingClientRect().width);
-    expect(pillWidth).toBeLessThan(390 * 0.95);
+    // The pill spans near viewport width like LWVD's navbar:
+    // min(calc(100vw - 32px), 398px) = 358px at 390px, with the two
+    // buttons sharing the width equally.
+    const pillGeo = await root(page).locator('.tpc_pill_nav').evaluate((el) => ({
+      pill: el.getBoundingClientRect().width,
+      items: [...el.querySelectorAll('.tpc_pill_item')].map((b) => b.getBoundingClientRect().width),
+    }));
+    expect(pillGeo.pill).toBe(358);
+    expect(pillGeo.items[0]).toBeCloseTo(pillGeo.items[1], 0);
+    expect(pillGeo.items[0]).toBeGreaterThan(150);
 
     // Dark theme: same root font and full-width veil.
     await page.addInitScript(() => localStorage.setItem('landos_world_appearance_preference_v1', 'dark'));
@@ -444,21 +452,22 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(darkVeil).toBe(390);
   });
 
-  test('pill veil spans the full viewport width above the old 430px cap', async ({ page }) => {
-    // Desktop width: at 390px a 430px cap is invisible, so pin the veil
-    // at 834px where a return to min(100vw, 430px) would fail.
+  test('pill and veil cap at LWVD widths above phone size', async ({ page }) => {
+    // Desktop width: LWVD's navbar caps at 398px (veil 398+32=430px),
+    // so at 834px the pill must NOT stretch across the viewport.
     await page.setViewportSize({ width: 834, height: 1000 });
     await mockWeather(page);
     await openSeeded(page);
     await expect(root(page)).toContainText('Open-Meteo');
     const veil = await root(page).locator('.tpc_pill_nav_shell').evaluate((el) => {
       const p = getComputedStyle(el, '::before');
-      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, mask: p.maskImage, pointer: p.pointerEvents };
+      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, mask: p.maskImage, pointer: p.pointerEvents, pillWidth: el.querySelector('.tpc_pill_nav').getBoundingClientRect().width };
     });
     expect(veil.viewportWidth).toBe(834);
-    expect(veil.width).toBe(veil.viewportWidth);
+    expect(veil.width).toBe(430);
+    expect(veil.pillWidth).toBe(398);
     expect(veil.top).toBe('0px');
-    expect(veil.mask).not.toContain('transparent');
+    expect(veil.mask).toContain('rgba(0, 0, 0, 0)'); // transparent, serialized
     expect(veil.pointer).toBe('none');
   });
 

@@ -581,16 +581,53 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.clock.fastForward(30_000);
     await expect(bar).toContainText('Ready');
 
-    // Leaving Workout Tracker clears even a Ready bar (its interval has
-    // already stopped, so cleanup cannot ride on a tick): navigate to the
-    // launcher and back — no stale Ready bar resurrects, logger intact.
+    // Leaving Workout Tracker does NOT clear the timer (Chief,
+    // 2026-12-10, superseding the clear-on-exit P2): a Ready bar is
+    // still there on return, logger intact, until dismissed.
     await page.goto('/#/');
     await page.goto('/#/workout-tracker');
     await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
+    await expect(bar).toContainText('Ready');
+    await bar.click();
     await expect(bar).toHaveCount(0);
 
     // Leaving the logger clears it — no bar on the next screen.
     await root(page).getByRole('button', { name: 'Cancel session' }).click();
+    await expect(bar).toHaveCount(0);
+  });
+
+  test('rest timer keeps counting while in another LsW app', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-10T10:00:00') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await page.clock.pauseAt(new Date('2026-12-10T10:05:00'));
+    const bar = root(page).locator('[data-wt-rest]');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await expect(bar).toContainText('Rest 2:00');
+    await page.clock.fastForward(25_000);
+    await expect(bar).toContainText('Rest 1:35');
+
+    // Switch to another LsW app for 30s: on return the remaining time
+    // reflects the time away (endsAt-derived, like VFGT's startedAt).
+    await page.goto('/#/maintenance-total');
+    await page.clock.fastForward(30_000);
+    await page.goto('/#/workout-tracker');
+    await expect(bar).toContainText('Rest 1:05');
+
+    // Expire while away: Ready on return, announced once then.
+    await page.goto('/#/maintenance-total');
+    await page.clock.fastForward(70_000);
+    await page.goto('/#/workout-tracker');
+    await expect(bar).toContainText('Ready');
+    await expect(bar).toHaveClass(/wt_rest_bar--ready/);
+    await expect(page.locator('[data-wt-rest-live]')).toContainText(/Ready/);
+
+    // Dismiss still clears it for good.
+    await bar.click();
+    await expect(bar).toHaveCount(0);
+    await page.goto('/#/');
+    await page.goto('/#/workout-tracker');
     await expect(bar).toHaveCount(0);
   });
 

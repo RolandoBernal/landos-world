@@ -583,25 +583,23 @@ test('polish: back link, bottom scrim, sticky bar, headings and gear are TPC-sco
   assert.match(css, /--tpc-text: #1c1f18;/);
   assert.match(css, /:root\[data-theme="dark"\] \.tire_pressure_view \{[^}]*--tpc-text: #edeae2;/s);
 
-  // Item 2: bottom scrim on the pill nav shell, in the LLT/iMT house
-  // pattern: ::before veil from the pill's top border to below the
-  // viewport bottom, gradient into the app bg, backdrop blur, mask
-  // near-opaque at the top so the blur reads from the top border.
+  // Item 2: bottom scrim on the pill nav shell, LWVD navbar style
+  // (Chief, 2026-12-10): near-full-width pill
+  // (min(calc(100vw - 32px), 398px), LWVD's width rule), veil gradient
+  // fading in from transparent at the top (no sharp line), mask
+  // transparent -> black 55% so the backdrop blur fades in too. The
+  // veil extends 16px past each side of the shell (LWVD: -17px /
+  // +34px against its bordered nav's padding box; TPC's shell is
+  // borderless, so -16px / +32px is the same visual geometry).
   const scrim = css.match(/\.tpc_pill_nav_shell::before \{([^}]*)\}/s);
   assert.ok(scrim, 'pill nav shell must have a ::before scrim');
   assert.match(scrim[1], /top: 0;/);
-  assert.match(scrim[1], /bottom: calc\(-14px - env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(scrim[1], /bottom: calc\(-12px - env\(safe-area-inset-bottom, 0px\)\)/);
   assert.match(scrim[1], /backdrop-filter: blur\(14px\) saturate\(140%\)/);
-  assert.match(scrim[1], /mask-image: linear-gradient\(to bottom, rgb\(0 0 0 \/ 88%\), black 35%\)/);
-  assert.match(scrim[1], /color-mix\(in srgb, var\(--tpc-bg\) 90%, transparent\)/);
-  // The veil spans 100% of the viewport width, edge to edge at any
-  // viewport size: LLT's shell is already nearly full width so its
-  // -16px offsets suffice, but TPC's pill is content-width, so the
-  // veil is centred on the pill at full viewport width (no 430px cap —
-  // the cap left content beside the pill sharp on wider screens).
-  assert.match(scrim[1], /left: 50%;/);
-  assert.match(scrim[1], /transform: translateX\(-50%\);/);
-  assert.match(scrim[1], /width: 100vw;/);
+  assert.match(scrim[1], /mask-image: linear-gradient\(to bottom, transparent, black 55%\)/);
+  assert.match(scrim[1], /background: linear-gradient\(to bottom, transparent, color-mix\(in srgb, var\(--tpc-bg\) 90%, transparent\) 100%\)/);
+  assert.match(scrim[1], /left: -16px;/);
+  assert.match(scrim[1], /width: calc\(100% \+ 32px\);/);
   assert.match(scrim[1], /pointer-events: none;/);
   // The veil hangs off an UNFILTERED shell, with the frosted blur on
   // the inner pill (LLT's structure): a backdrop-filter on the veil's
@@ -610,10 +608,14 @@ test('polish: back link, bottom scrim, sticky bar, headings and gear are TPC-sco
   const shell = css.match(/\.tpc_pill_nav_shell \{([^}]*)\}/s);
   assert.ok(shell, 'pill nav must have an unfiltered shell wrapper');
   assert.ok(!/backdrop-filter/.test(shell[1]), 'shell must not carry a backdrop-filter');
+  assert.match(shell[1], /width: min\(calc\(100vw - 32px\), 398px\);/);
+  assert.match(shell[1], /bottom: calc\(12px \+ env\(safe-area-inset-bottom, 0px\)\);/);
   assert.match(shell[1], /pointer-events: none;/);
   const pill = css.match(/\.tpc_pill_nav \{([^}]*)\}/s);
   assert.match(pill[1], /backdrop-filter: blur\(18px\) saturate\(150%\)/);
   assert.match(pill[1], /pointer-events: auto;/);
+  const item = css.match(/\.tpc_pill_item \{([^}]*)\}/s);
+  assert.match(item[1], /flex: 1;/, 'pill buttons share the near-full width equally');
   assert.ok(js.includes('tpc_pill_nav_shell'), 'JS must render the pill inside the shell wrapper');
 
   // Item 3: the sticky bar follows the theme surface — light surface in
