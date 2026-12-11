@@ -361,24 +361,17 @@
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
 }
-/* Bottom scrim (item 2): a ::before veil adapted from the house
-   pattern LLT's nav shell uses — from the pill's top border down past
-   the bottom of the viewport, gradient into the app background with a
-   backdrop blur (blur(14px) saturate(140%), as in LLT). Geometry and
-   mask deliberately differ from LLT's: LLT's shell is nearly
-   viewport-wide, its veil extends 16px past each side to the screen
-   edges, and its mask runs transparent -> black 55%, which works
-   because the wide pill covers most of the band. TPC's pill is
-   content-width, so that geometry (this veil's earlier 430px-capped
-   adaptation of it) left content beside the pill sharp. Instead, per
-   Chief's direction, the veil spans 100% of the viewport width, edge
-   to edge at any viewport size (centred on the pill, which is itself
-   viewport-centred), and the mask starts near-opaque at the top
-   (88% -> black 35%), so the blur is present from the pill's top
-   border across the full width and content beside the pill is
-   blurred/faded from the top edge, not only lower down. Same
-   treatment as LWWT's rest-timer veil. TPC's pill sits 14px above
-   the safe-area bottom, so the veil ends 14px below it. The pill
+/* Bottom scrim (item 2): the same house pattern LLT's nav shell, iMT's
+   floating controls and LWVD's nav use — a ::before veil from the pill's
+   top border down past the bottom of the viewport, gradient into the app
+   background with a backdrop blur and a fade mask at the top. TPC's pill
+   sits 14px above the safe-area bottom, so the veil ends 14px below it.
+   Width: LLT's veil only needs -16px offsets because its shell is
+   already nearly viewport-wide (min(100% - 32px, 398px), so shell + 32px
+   spans the screen). TPC's pill is content-width, so the same offsets
+   left hard vertical edges at the pill's sides — size the veil to the
+   viewport instead (LLT's shell max 398px + its 32px overhang = 430px)
+   and centre it on the pill, which is itself viewport-centred. The pill
    does not render in Settings, so the veil hides with it. */
 .tpc_pill_nav::before {
   content: "";
@@ -388,16 +381,16 @@
   transform: translateX(-50%);
   top: 0;
   bottom: calc(-14px - env(safe-area-inset-bottom, 0px));
-  width: 100vw;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--tpc-bg) 55%, transparent), color-mix(in srgb, var(--tpc-bg) 90%, transparent) 100%);
+  width: min(100vw, 430px);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 90%, transparent) 100%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
-  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 55%);
+  mask-image: linear-gradient(to bottom, transparent, black 55%);
   pointer-events: none;
 }
 :root[data-theme="light"] .tpc_pill_nav::before {
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--tpc-bg) 50%, transparent), color-mix(in srgb, var(--tpc-bg) 85%, transparent) 100%);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 85%, transparent) 100%);
 }
 .tpc_pill_item {
   display: flex; min-height: 48px; min-width: 118px; align-items: center; justify-content: center;
