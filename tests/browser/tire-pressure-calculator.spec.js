@@ -163,6 +163,28 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(stored.bikes).toHaveLength(5);
   });
 
+  test('Garage bike cards are separated, and the fineprint clears the floating pill', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockWeather(page);
+    await openSeeded(page);
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    const cards = root(page).locator('section[aria-label="Garage"] > .tpc_card');
+    await expect(cards).toHaveCount(5);
+    const boxes = [];
+    for (let i = 0; i < 5; i += 1) boxes.push(await cards.nth(i).boundingBox());
+    for (let i = 1; i < boxes.length; i += 1) {
+      expect(boxes[i].y - (boxes[i - 1].y + boxes[i - 1].height)).toBeGreaterThanOrEqual(12);
+    }
+    const addBox = await root(page).locator('[data-tpc-action="show-add-bike"]').boundingBox();
+    const last = boxes[boxes.length - 1];
+    expect(addBox.y - (last.y + last.height)).toBeGreaterThanOrEqual(12);
+    // Scrolled to the end, the fineprint sits fully above the floating pill.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const fineprint = await root(page).locator('section[aria-label="Garage"] > .tpc_fineprint').boundingBox();
+    const pill = await root(page).locator('.tpc_pill_nav').boundingBox();
+    expect(fineprint.y + fineprint.height).toBeLessThanOrEqual(pill.y);
+  });
+
   test('after a successful bike save the editor form is gone immediately, so Save cannot be clicked again', async ({ page }) => {
     await mockWeather(page);
     await openSeeded(page);
