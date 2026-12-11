@@ -592,6 +592,21 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.clock.fastForward(30_000);
     await expect(bar).toContainText('Ready');
 
+    // Editing the next set while Ready must NOT replay the pulse
+    // (Chief P2, PR #291): the edit rebuilds the pill, but the pulse
+    // is triggered separately on Ready entry / return only — the
+    // rebuilt pill keeps Ready styling with no animation.
+    await root(page).getByRole('button', { name: 'Increase reps for set 3 of Barbell back squat' }).click();
+    await expect(bar).toContainText('Ready');
+    await expect(bar).toHaveClass(/wt_rest_bar--ready/);
+    await expect(bar).not.toHaveClass(/wt_rest_bar--pulse/);
+    const afterEdit = await bar.evaluate((el) => {
+      const pill = getComputedStyle(el);
+      return { name: pill.animationName, background: pill.backgroundColor };
+    });
+    expect(afterEdit.name).toBe('none');
+    expect(afterEdit.background).toBe('rgb(46, 125, 79)');
+
     // Leaving Workout Tracker does NOT clear the timer (Chief,
     // 2026-12-10, superseding the clear-on-exit P2): a Ready bar is
     // still there on return, logger intact, until dismissed.
@@ -599,6 +614,10 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.goto('/#/workout-tracker');
     await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
     await expect(bar).toContainText('Ready');
+    // Returning to an already-Ready timer pulses once more to grab
+    // attention — that, and Ready entry, are the only triggers.
+    await expect(bar).toHaveClass(/wt_rest_bar--pulse/);
+    expect(await bar.evaluate((el) => getComputedStyle(el).animationName)).toBe('wt_rest_ready_pulse');
     await bar.click();
     await expect(bar).toHaveCount(0);
 

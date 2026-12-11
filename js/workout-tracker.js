@@ -1577,6 +1577,11 @@
   // while Ready persists never re-announce it.
   let restLive = null;
   let restReadyAnnounced = false;
+  // Pulse trigger, separate from Ready styling: set only when the user
+  // returns to an already-Ready timer (Ready entry pulses directly in
+  // the tick). Ordinary re-renders never set it, so editing the next
+  // set while Ready does not replay the pulse.
+  let restPulseRequested = false;
 
   const restRemainingMs = () => (restEndsAt == null ? null : restEndsAt - Date.now());
 
@@ -1597,12 +1602,28 @@
     const remaining = restRemainingMs();
     if (remaining == null) return '';
     const ready = remaining <= 0;
-    return `<button type="button" class="wt_rest_bar${ready ? ' wt_rest_bar--ready' : ''}" data-wt-rest data-wt-action="rest-dismiss" aria-label="${restBarLabel(remaining)}"><span data-wt-rest-text>${restBarText(remaining)}</span><span class="wt_rest_x" aria-hidden="true">✕</span></button>`;
+    // A rebuilt pill carries Ready styling but not the pulse, unless a
+    // pulse was explicitly requested and no tick consumed it first
+    // (bar absent when the return repaint ran).
+    const pulse = ready && restPulseRequested;
+    if (pulse) restPulseRequested = false;
+    return `<button type="button" class="wt_rest_bar${ready ? ' wt_rest_bar--ready' : ''}${pulse ? ' wt_rest_bar--pulse' : ''}" data-wt-rest data-wt-action="rest-dismiss" aria-label="${restBarLabel(remaining)}"><span data-wt-rest-text>${restBarText(remaining)}</span><span class="wt_rest_x" aria-hidden="true">✕</span></button>`;
+  }
+
+  // (Re)start the attention pulse on the live bar: remove + reflow +
+  // add so returning to an already-Ready bar pulses again even though
+  // the class may still be sitting on it from Ready entry.
+  function pulseRestBar(bar) {
+    bar.classList.remove('wt_rest_bar--pulse');
+    void bar.offsetWidth;
+    bar.classList.add('wt_rest_bar--pulse');
+    bar.addEventListener('animationend', () => bar.classList.remove('wt_rest_bar--pulse'), { once: true });
   }
 
   function clearRestTimer() {
     restEndsAt = null;
     restReadyAnnounced = false;
+    restPulseRequested = false;
     if (restLive && restLive.textContent) restLive.textContent = '';
     if (restInterval != null) { window.clearInterval(restInterval); restInterval = null; }
   }
@@ -1640,12 +1661,20 @@
     const remaining = restRemainingMs();
     if (remaining == null) { clearRestTimer(); return; }
     const bar = root?.querySelector('[data-wt-rest]');
+    // Pulse only on entering Ready, or when a return to an
+    // already-Ready timer requested one — never on ordinary ticks
+    // or re-renders while Ready persists.
+    const pulseDue = remaining <= 0 && (!restReadyAnnounced || restPulseRequested);
     if (bar) {
       const text = bar.querySelector('[data-wt-rest-text]');
       if (text) text.textContent = restBarText(remaining);
       const label = restBarLabel(remaining);
       if (bar.getAttribute('aria-label') !== label) bar.setAttribute('aria-label', label);
       bar.classList.toggle('wt_rest_bar--ready', remaining <= 0);
+      if (pulseDue) { pulseRestBar(bar); restPulseRequested = false; }
+    } else if (pulseDue) {
+      // No bar in the DOM yet: leave the request for renderRestBar.
+      restPulseRequested = true;
     }
     if (remaining <= 0 && !restReadyAnnounced) {
       // Announce the Ready transition once — never per second, and the
@@ -1666,6 +1695,7 @@
     // no role (older saved data) safely gets the accessory duration.
     restEndsAt = Date.now() + (role === 'main' ? 120_000 : 90_000);
     restReadyAnnounced = false;
+    restPulseRequested = false;
     if (restLive && restLive.textContent) restLive.textContent = '';
     if (restInterval == null) restInterval = window.setInterval(tickRestTimer, 250);
   }
@@ -2800,6 +2830,9 @@
       if (window.MutationObserver) {
         new MutationObserver(() => {
           if (!shellView.hidden && restEndsAt != null && draft) {
+            // Returning to an already-Ready timer pulses once more;
+            // expiring while away pulses via the Ready-entry path.
+            if (restRemainingMs() <= 0 && restReadyAnnounced) restPulseRequested = true;
             if (restInterval == null && restRemainingMs() > 0) {
               restInterval = window.setInterval(tickRestTimer, 250);
             }

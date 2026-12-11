@@ -269,21 +269,23 @@
   text-transform: uppercase; font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.wt_rest_bar--ready { background: var(--wt-good); border-color: var(--wt-good); color: #14211e; animation: wt_rest_ready_pulse 0.55s ease-in-out 3; }
+.wt_rest_bar--ready { background: var(--wt-good); border-color: var(--wt-good); color: #14211e; }
 :root[data-theme="light"] .wt_rest_bar--ready { color: #fffef9; }
 /* Ready attention pulse (Chief, 2026-12-10): no sound/buzz at zero, so
    the pill gently pulses three times with a green glow, then sits
    static. Every keyframe keeps translateX(-50%) — the pill is centred
-   with it, and dropping it would jump the pill sideways. The Ready
-   class is added once at zero and removed on restart/dismiss, so the
-   pulse runs once per Ready entry (and once on returning to an
-   already-Ready timer, whose bar is re-rendered). */
+   with it, and dropping it would jump the pill sideways. The pulse
+   lives on its own class, separate from Ready styling: JS adds it
+   only when the timer enters Ready or the user returns to an
+   already-Ready timer, so ordinary re-renders (editing the next set)
+   never replay it. */
+.wt_rest_bar--pulse { animation: wt_rest_ready_pulse 0.55s ease-in-out 3; }
 @keyframes wt_rest_ready_pulse {
   0%, 100% { transform: translateX(-50%) scale(1); box-shadow: 0 12px 32px rgb(0 0 0 / 35%), 0 2px 8px rgb(0 0 0 / 25%), 0 0 0 0 color-mix(in srgb, var(--wt-good) 0%, transparent); }
   50% { transform: translateX(-50%) scale(1.07); box-shadow: 0 12px 32px rgb(0 0 0 / 35%), 0 2px 8px rgb(0 0 0 / 25%), 0 0 28px 6px color-mix(in srgb, var(--wt-good) 55%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wt_rest_bar--ready { animation: none; }
+  .wt_rest_bar--pulse { animation: none; }
 }
 .wt_rest_x { font-size: 1rem; opacity: 0.65; }
 /* Screen-reader-only live region announcing the Ready transition once. */
