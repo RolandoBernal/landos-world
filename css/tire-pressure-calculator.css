@@ -352,7 +352,11 @@
 .tpc_city_panel .tpc_choice--selected { background: var(--tpc-surface-2); }
 
 /* Pill nav + flash (prototype chrome, standalone theme) */
-/* Unfiltered shell, mirroring LLT's nav shell structure: the shell
+/* LWVD floating-navbar style (Chief, 2026-12-10): near-full-width
+   pill — LWVD nav width min(calc(100% - 32px), 398px), bottom
+   calc(12px + safe-area), padding 6px, gap 4px, radius 36px, frosted
+   blur(18px) saturate(150%) — with Home/Garage sharing the width.
+   Unfiltered shell, mirroring LLT's nav shell structure: the shell
    positions the pill and carries the bottom veil (::before below),
    while the pill inside carries the frosted backdrop blur. The shell
    must NOT get a backdrop-filter (or isolation/opacity/mask): that
@@ -360,61 +364,56 @@
    the page behind it — content beside the pill stayed sharp, only
    tinted, when the veil hung off the filtered pill itself. */
 .tpc_pill_nav_shell {
-  position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); left: 50%;
+  position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 50%;
   transform: translateX(-50%); z-index: 30;
+  width: min(calc(100vw - 32px), 398px);
   pointer-events: none;
 }
 .tpc_pill_nav {
   display: flex; gap: 4px;
-  border-radius: 999px; padding: 6px;
+  border-radius: 36px; padding: 6px;
   background: var(--tpc-pill-bg); border: 1px solid var(--tpc-pill-border);
   box-shadow: var(--tpc-pill-shadow);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
   pointer-events: auto;
 }
-/* Bottom scrim (item 2): a ::before veil on the unfiltered shell,
-   adapted from the house pattern LLT's nav shell uses — from the
-   pill's top border down past
-   the bottom of the viewport, gradient into the app background with a
-   backdrop blur (blur(14px) saturate(140%), as in LLT). Geometry and
-   mask deliberately differ from LLT's: LLT's shell is nearly
-   viewport-wide, its veil extends 16px past each side to the screen
-   edges, and its mask runs transparent -> black 55%, which works
-   because the wide pill covers most of the band. TPC's pill is
-   content-width, so that geometry (this veil's earlier 430px-capped
-   adaptation of it) left content beside the pill sharp. Instead, per
-   Chief's direction, the veil spans 100% of the viewport width, edge
-   to edge at any viewport size (centred on the pill, which is itself
-   viewport-centred), and the mask starts near-opaque at the top
-   (88% -> black 35%), so the blur is present from the pill's top
-   border across the full width and content beside the pill is
-   blurred/faded from the top edge, not only lower down (Chief's
-   direction, confirmed 2026-12-10). TPC's pill sits 14px above
-   the safe-area bottom, so the veil ends 14px below it. The shell
-   does not render in Settings, so pill and veil hide together. */
+/* Bottom veil, LWVD smooth top edge: LWVD's nav::before gradient runs
+   transparent -> bg 90% (dark) / 85% (light), extending past each side
+   of the navbar to the screen edges, so the fade has no sharp
+   horizontal line at the top. TPC keeps its backdrop blur on the veil
+   (blur(14px) saturate(140%), LLT's veil values) with the mask also
+   fading in from transparent (transparent -> black 55%, LLT's mask),
+   so blur and tint both ramp up smoothly instead of starting
+   near-opaque at the pill's top border (the sharp line Chief flagged
+   2026-12-10). Geometry adapted: LWVD's veil is left -17px /
+   width calc(100% + 34px) / bottom calc(-13px - safe-area) against
+   its bordered nav's padding box; TPC's shell is borderless, so
+   left -16px / width calc(100% + 32px) / bottom calc(-12px -
+   safe-area) is the same visual geometry — edge to edge at phone
+   width, capped with the 398px pill on wider screens. The shell does
+   not render in Settings, so pill and veil hide together. */
 .tpc_pill_nav_shell::before {
   content: "";
   position: absolute;
   z-index: -1;
-  left: 50%;
-  transform: translateX(-50%);
+  left: -16px;
   top: 0;
-  bottom: calc(-14px - env(safe-area-inset-bottom, 0px));
-  width: 100vw;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--tpc-bg) 55%, transparent), color-mix(in srgb, var(--tpc-bg) 90%, transparent) 100%);
+  bottom: calc(-12px - env(safe-area-inset-bottom, 0px));
+  width: calc(100% + 32px);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 90%, transparent) 100%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
-  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
-  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 55%);
+  mask-image: linear-gradient(to bottom, transparent, black 55%);
   pointer-events: none;
 }
 :root[data-theme="light"] .tpc_pill_nav_shell::before {
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--tpc-bg) 50%, transparent), color-mix(in srgb, var(--tpc-bg) 85%, transparent) 100%);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--tpc-bg) 85%, transparent) 100%);
 }
 .tpc_pill_item {
-  display: flex; min-height: 48px; min-width: 118px; align-items: center; justify-content: center;
-  gap: 8px; border-radius: 999px; border: none; background: transparent; padding: 0 20px;
+  display: flex; flex: 1; min-height: 48px; min-width: 0; align-items: center; justify-content: center;
+  gap: 8px; border-radius: 28px; border: none; background: transparent; padding: 0 20px;
   font-size: 15px; font-weight: 700; color: var(--tpc-dim); cursor: pointer;
 }
 .tpc_pill_item--active { background: var(--tpc-accent); color: var(--tpc-accent-ink); }
