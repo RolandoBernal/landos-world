@@ -352,17 +352,30 @@
 .tpc_city_panel .tpc_choice--selected { background: var(--tpc-surface-2); }
 
 /* Pill nav + flash (prototype chrome, standalone theme) */
-.tpc_pill_nav {
+/* Unfiltered shell, mirroring LLT's nav shell structure: the shell
+   positions the pill and carries the bottom veil (::before below),
+   while the pill inside carries the frosted backdrop blur. The shell
+   must NOT get a backdrop-filter (or isolation/opacity/mask): that
+   would make it a backdrop root, and the veil could no longer sample
+   the page behind it — content beside the pill stayed sharp, only
+   tinted, when the veil hung off the filtered pill itself. */
+.tpc_pill_nav_shell {
   position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); left: 50%;
-  transform: translateX(-50%); z-index: 30; display: flex; gap: 4px;
+  transform: translateX(-50%); z-index: 30;
+  pointer-events: none;
+}
+.tpc_pill_nav {
+  display: flex; gap: 4px;
   border-radius: 999px; padding: 6px;
   background: var(--tpc-pill-bg); border: 1px solid var(--tpc-pill-border);
   box-shadow: var(--tpc-pill-shadow);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   backdrop-filter: blur(18px) saturate(150%);
+  pointer-events: auto;
 }
-/* Bottom scrim (item 2): a ::before veil adapted from the house
-   pattern LLT's nav shell uses — from the pill's top border down past
+/* Bottom scrim (item 2): a ::before veil on the unfiltered shell,
+   adapted from the house pattern LLT's nav shell uses — from the
+   pill's top border down past
    the bottom of the viewport, gradient into the app background with a
    backdrop blur (blur(14px) saturate(140%), as in LLT). Geometry and
    mask deliberately differ from LLT's: LLT's shell is nearly
@@ -378,9 +391,9 @@
    border across the full width and content beside the pill is
    blurred/faded from the top edge, not only lower down (Chief's
    direction, confirmed 2026-12-10). TPC's pill sits 14px above
-   the safe-area bottom, so the veil ends 14px below it. The pill
-   does not render in Settings, so the veil hides with it. */
-.tpc_pill_nav::before {
+   the safe-area bottom, so the veil ends 14px below it. The shell
+   does not render in Settings, so pill and veil hide together. */
+.tpc_pill_nav_shell::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -396,7 +409,7 @@
   mask-image: linear-gradient(to bottom, rgb(0 0 0 / 88%), black 35%);
   pointer-events: none;
 }
-:root[data-theme="light"] .tpc_pill_nav::before {
+:root[data-theme="light"] .tpc_pill_nav_shell::before {
   background: linear-gradient(to bottom, color-mix(in srgb, var(--tpc-bg) 50%, transparent), color-mix(in srgb, var(--tpc-bg) 85%, transparent) 100%);
 }
 .tpc_pill_item {
