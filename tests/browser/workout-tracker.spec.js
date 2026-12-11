@@ -517,6 +517,23 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
     await expect(bar).toBeVisible();
     await expect(bar).toContainText('Rest 2:00');
+    // The resting pill is solid amber (Chief's choice 2026-12-10 after
+    // rejecting a blur-veil look) with no veil pseudo-element, so it
+    // reads at a glance over the dark cards. Pin the computed styles.
+    const chrome = await bar.evaluate((el) => {
+      const pill = getComputedStyle(el);
+      const veil = getComputedStyle(el, '::before');
+      return {
+        background: pill.backgroundColor,
+        color: pill.color,
+        backdropFilter: pill.backdropFilter,
+        veilContent: veil.content,
+      };
+    });
+    expect(chrome.background).toBe('rgb(233, 162, 59)');
+    expect(chrome.color).toBe('rgb(20, 33, 30)');
+    expect(chrome.backdropFilter).toBe('none');
+    expect(chrome.veilContent).toBe('none');
     // Screen readers get the remaining time from the bar's accessible name,
     // not just a fixed "Dismiss rest timer".
     await expect(root(page).getByRole('button', { name: /Rest 2:00.*dismiss/i })).toBeVisible();

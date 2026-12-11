@@ -1074,7 +1074,11 @@
     const item = (view, label, icon) => `<button type="button" class="tpc_pill_item${currentView === view ? ' tpc_pill_item--active' : ''}" ${currentView === view ? 'aria-current="page"' : ''} data-tpc-action="nav" data-view="${view}">${icon}<span>${label}</span></button>`;
     const homeIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>';
     const garageIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12"/><path d="M7 21v-9h10v9"/><path d="M7 15.5h10"/><path d="M7 18.5h10"/></svg>';
-    return `<nav class="tpc_pill_nav" aria-label="Primary">${item('home', 'Home', homeIcon)}${item('garage', 'Garage', garageIcon)}</nav>`;
+    // The shell is the unfiltered wrapper carrying the bottom veil; the
+    // pill inside it carries the frosted backdrop blur. They must stay
+    // separate elements: a backdrop-filter on the veil's parent creates
+    // a backdrop root the veil cannot sample the page through.
+    return `<div class="tpc_pill_nav_shell"><nav class="tpc_pill_nav" aria-label="Primary">${item('home', 'Home', homeIcon)}${item('garage', 'Garage', garageIcon)}</nav></div>`;
   }
 
   function renderFlash() {

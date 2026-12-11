@@ -246,22 +246,24 @@
 .wt_save_btn:disabled { opacity: 0.6; }
 .wt_save_note { text-align: center; font-size: 0.75rem; color: var(--wt-dim); margin: 0.25rem 0 0; }
 
-/* Rest timer: a slim floating bar clear above the fixed save bar (never
-   blocking logging — tap it to dismiss). Frosted in
-   the ecosystem floating-chrome style. Extra logger bottom padding
-   while it is up keeps the last content scrollable clear of it. */
+/* Rest timer: a slim floating pill clear above the fixed save bar
+   (never blocking logging — tap it to dismiss). Solid amber while
+   resting (same accent as Guide/Finish), green when Ready. Amber
+   chosen by Chief 2026-12-10 after rejecting a blur-veil look
+   (seam line where the veil ended, pill still dark-on-dark) and
+   comparing amber vs sticky-bar variants. Extra logger bottom
+   padding while it is up keeps the last content scrollable clear
+   of it. */
 .wt_logger--resting { padding-bottom: 11.5rem; }
 .wt_rest_bar {
   position: fixed; left: 50%; transform: translateX(-50%);
   bottom: calc(8rem + env(safe-area-inset-bottom)); z-index: 11;
   display: flex; align-items: center; gap: 0.75rem;
   min-height: 2.75rem; padding: 0.5rem 1.125rem;
-  border: 1px solid var(--wt-border); border-radius: 999px;
-  background: color-mix(in srgb, var(--wt-surface) 84%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  backdrop-filter: blur(18px) saturate(150%);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.25);
-  color: var(--wt-text); cursor: pointer;
+  border: 1px solid var(--wt-accent); border-radius: 999px;
+  background: var(--wt-accent);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 35%), 0 2px 8px rgb(0 0 0 / 25%);
+  color: var(--wt-accent-ink); cursor: pointer;
   font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
   font-size: 1.375rem; font-weight: 600; letter-spacing: 0.03em;
   text-transform: uppercase; font-variant-numeric: tabular-nums;

@@ -359,14 +359,17 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page).locator('.tpc_sticky_pressures')).toHaveCSS('color', 'rgb(28, 31, 24)');
     // Headings render Montserrat (LLT's stack), not the browser default.
     await expect(root(page).locator('.tpc_title')).toHaveCSS('font-family', /Montserrat/);
-    // The pill nav carries the bottom scrim veil (house pattern).
-    const scrim = await root(page).locator('.tpc_pill_nav').evaluate((el) => {
+    // The pill nav shell carries the bottom scrim veil (house pattern).
+    const scrim = await root(page).locator('.tpc_pill_nav_shell').evaluate((el) => {
       const p = getComputedStyle(el, '::before');
       return { content: p.content, backdrop: p.backdropFilter, mask: p.maskImage, pointer: p.pointerEvents };
     });
     expect(scrim.content).not.toBe('none');
     expect(scrim.backdrop).toContain('blur(14px)');
     expect(scrim.mask).toContain('linear-gradient');
+    // The mask is near-opaque at the top, not transparent: the blur
+    // reads from the pill's top border, not only lower down.
+    expect(scrim.mask).not.toContain('transparent');
     expect(scrim.pointer).toBe('none');
     // The big pressure panel stays dark in light mode (prototype by design).
     await expect(root(page).locator('.tpc_panel')).toHaveCSS('background-color', 'rgb(23, 26, 20)');
@@ -407,15 +410,26 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page).locator('.tpc_card_main').first()).toHaveCSS('font-family', /Montserrat/);
     // The gauge numbers keep their deliberate monospace (prototype design).
     await expect(root(page).locator('.tpc_gauge_num').first()).toHaveCSS('font-family', /monospace/);
-    // The scrim veil behind the pill must span (nearly) the full viewport
-    // width like LLT's nav shell veil — not just the pill's own width.
-    const veil = await root(page).locator('.tpc_pill_nav').evaluate((el) => {
+    // The scrim veil behind the pill covers 100% of the viewport width,
+    // edge to edge — not just the pill's own width — and starts at the
+    // pill's top border.
+    const veil = await root(page).locator('.tpc_pill_nav_shell').evaluate((el) => {
       const p = getComputedStyle(el, '::before');
-      return { width: parseFloat(p.width), backdrop: p.backdropFilter, pointer: p.pointerEvents };
+      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, backdrop: p.backdropFilter, pointer: p.pointerEvents };
     });
-    expect(veil.width).toBeGreaterThanOrEqual(390 * 0.95);
+    expect(veil.width).toBe(veil.viewportWidth);
+    expect(veil.top).toBe('0px');
     expect(veil.backdrop).toContain('blur(14px)');
     expect(veil.pointer).toBe('none');
+    // The veil sits on an unfiltered shell and the frosted blur on the
+    // inner pill: a backdrop-filter on the veil's parent would create
+    // a backdrop root and the veil could not blur the page behind it.
+    const filters = await root(page).locator('.tpc_pill_nav_shell').evaluate((shell) => ({
+      shell: getComputedStyle(shell).backdropFilter,
+      pill: getComputedStyle(shell.querySelector('.tpc_pill_nav')).backdropFilter,
+    }));
+    expect(filters.shell).toBe('none');
+    expect(filters.pill).toContain('blur(18px)');
     // The pill itself keeps its size: two ~118px items + gap + padding.
     const pillWidth = await root(page).locator('.tpc_pill_nav').evaluate((el) => el.getBoundingClientRect().width);
     expect(pillWidth).toBeLessThan(390 * 0.95);
@@ -426,8 +440,26 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(root(page)).toContainText('Open-Meteo');
     await expect(root(page).locator('.tpc_clothing_item').first()).toHaveCSS('font-family', /Montserrat/);
-    const darkVeil = await root(page).locator('.tpc_pill_nav').evaluate((el) => parseFloat(getComputedStyle(el, '::before').width));
-    expect(darkVeil).toBeGreaterThanOrEqual(390 * 0.95);
+    const darkVeil = await root(page).locator('.tpc_pill_nav_shell').evaluate((el) => parseFloat(getComputedStyle(el, '::before').width));
+    expect(darkVeil).toBe(390);
+  });
+
+  test('pill veil spans the full viewport width above the old 430px cap', async ({ page }) => {
+    // Desktop width: at 390px a 430px cap is invisible, so pin the veil
+    // at 834px where a return to min(100vw, 430px) would fail.
+    await page.setViewportSize({ width: 834, height: 1000 });
+    await mockWeather(page);
+    await openSeeded(page);
+    await expect(root(page)).toContainText('Open-Meteo');
+    const veil = await root(page).locator('.tpc_pill_nav_shell').evaluate((el) => {
+      const p = getComputedStyle(el, '::before');
+      return { width: parseFloat(p.width), top: p.top, viewportWidth: window.innerWidth, mask: p.maskImage, pointer: p.pointerEvents };
+    });
+    expect(veil.viewportWidth).toBe(834);
+    expect(veil.width).toBe(veil.viewportWidth);
+    expect(veil.top).toBe('0px');
+    expect(veil.mask).not.toContain('transparent');
+    expect(veil.pointer).toBe('none');
   });
 
   test('numeric form controls keep their deliberate monospace', async ({ page }) => {
