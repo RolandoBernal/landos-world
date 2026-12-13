@@ -408,6 +408,7 @@ test('ride formatting helpers match the prototype strings', () => {
   assert.equal(app.fmtDurationBoth(192), '192 min · 3 h 12 min');
   assert.equal(app.fmtDurationBoth(120), '120 min · 2 h');
   assert.equal(app.fmtDistance(77.50505), '77.5 km · 48.2 mi');
+  assert.equal(app.fmtMiles(73.7), '45.8 mi');
   assert.equal(app.fmtSpeed(24.1236), '24.1 km/h · 15.0 mph');
   const ride = {
     timerSeconds: 11566, distanceKm: 77.50505, avgPower: 157, normalizedPower: 202,

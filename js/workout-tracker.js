@@ -1377,6 +1377,12 @@
     return `${km.toFixed(1)} km · ${(km * 0.621371).toFixed(1)} mi`;
   }
 
+  // Miles only, for the session detail meta line where space is tight:
+  // "45.8 mi". The Ride Metrics line below keeps both units.
+  function fmtMiles(km) {
+    return `${(km * 0.621371).toFixed(1)} mi`;
+  }
+
   // Imported ride speed in both units: kilometers per hour as stored
   // (1 decimal) plus miles per hour = km/h × 0.621371 (1 decimal), e.g.
   // "24.1 km/h · 15.0 mph". Display only — stored values stay km/h.
@@ -2144,11 +2150,18 @@
     const s = summarizeSession(full);
     const ride = isRideTemplate(full.template);
     const placeLabel = full.place === 'gym' ? 'Gym' : full.place === 'trainer' ? 'Trainer' : full.place === 'outdoors' ? 'Outdoors' : 'Home';
+    // Meta line carries one ride fact right after the place, where the
+    // line's ellipsis truncation can't hide it: distance (miles only) for
+    // an outdoor ride that has one, otherwise total time in plain minutes.
+    // The set lines and Duration line below carry the rest.
+    const metaFact = !ride ? ''
+      : (full.place === 'outdoors' && full.distanceKm != null) ? ` · ${fmtMiles(full.distanceKm)}`
+      : (s.totalMinutes > 0 ? ` · ${Math.round(s.totalMinutes)} mins` : '');
     return `
     <div class="wt_history_page">
       <button type="button" class="wt_back_btn" data-wt-action="close-session">← All Sessions</button>
       <h3 class="wt_page_title">${esc(templateShortName(full.template))} · ${esc(prettyDate(full.date))}</h3>
-      <p class="wt_row_meta">${placeLabel} · Week ${full.week} · ${esc(full.phase)}${full.feeling ? ` · ${esc(full.feeling)}` : ''} · ${s.doneSets}/${s.totalSets} sets${ride && s.totalMinutes > 0 ? ` · ${fmtDurationBoth(s.totalMinutes)} total` : ''}</p>
+      <p class="wt_row_meta">${placeLabel}${metaFact} · Week ${full.week} · ${esc(full.phase)}${full.feeling ? ` · ${esc(full.feeling)}` : ''} · ${s.doneSets}/${s.totalSets} sets</p>
       <div class="wt_history_detail">
         ${full.exercises.map((e) => `
         <div class="wt_detail_ex">
@@ -2161,7 +2174,7 @@
             : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ' lb' : ''} × ${x.reps ?? '—'}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
         ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
-        ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDurationBoth(full.durationMin)}</p>` : ''}
+        ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDuration(full.durationMin)}</p>` : ''}
         ${rideMetricsLine(full) ? `
         <div class="wt_ride_metrics">
           <p class="wt_ride_metrics_title">Ride Metrics</p>
@@ -2890,6 +2903,7 @@
     fmtDuration,
     fmtDurationBoth,
     fmtDistance,
+    fmtMiles,
     fmtSpeed,
     fitSummaryText,
     rideMetricsLine,
