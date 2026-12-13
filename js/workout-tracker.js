@@ -197,10 +197,6 @@
   // Total seconds a Bike 1 variant runs on the Wahoo clock, warm-up through
   // cool-down. A FIT import whose timer time covers at least 95% of this
   // total means Wahoo ran the whole workout, so its sets can be pre-ticked.
-  // MAP Progression 2 has no planned total: its two MAP blocks total
-  // 8 + 8.25 minutes of block time depending on how the 30/15s are counted,
-  // which never reconciles with a single Wahoo-clock figure — it stays
-  // manual-tick only.
   function bike1PlannedWahooSeconds(tag) {
     switch (tag) {
       case 'FTP1':
@@ -212,6 +208,11 @@
       case 'MAP1':
         // 8 warm-up + 6 set + 4 spin + 6 set + 6 cool-down = 30 min
         return 1800;
+      case 'MAP2':
+        // 8 warm-up + 8.25 set + 4 spin + 8.25 set + 6 cool-down = 34.5 min.
+        // Each set is 11 × 30/15 = 8 min 15 s on the Wahoo clock, even
+        // though the template records the block as 8 minutes for logging.
+        return 2070;
       case 'HM':
         // 10 warm-up + 15 ramp + 10 cool-down = 35 min
         return 2100;
@@ -2022,8 +2023,7 @@
    *   the variant's planned Wahoo-clock total (see bike1PlannedWahooSeconds)
    *   — then Wahoo ran the workout start to finish, so every set is
    *   pre-ticked done (prescribed minutes untouched) and the note says
-   *   'full'. Below the threshold the note is 'partial'. MAP Progression 2
-   *   has no planned total and never auto-ticks (note null). Either way the
+   *   'full'. Below the threshold the note is 'partial'. Either way the
    *   progression tag and FTP/MAP alternation never see the import.
    */
   function applyFitRideToDraft(d, ride) {
