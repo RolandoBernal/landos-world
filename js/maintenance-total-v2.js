@@ -17,16 +17,13 @@
   }
   function save(value=state){if(storageBlocked)throw new Error('Stored maintenance data is protected.');localStorage.setItem(KEY,JSON.stringify(value))}
   let state=load(),root;
-  function exportData(){
+  async function exportData(){
     const message=root.querySelector('[data-export-status]');
     try{
       const raw=localStorage.getItem(KEY);
       if(raw===null){message.textContent='No saved maintenance data to export.';return;}
-      const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
-      const link=document.createElement('a');
-      link.href=url;link.download=`maintenance-total-${today()}.json`;
-      try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-      message.textContent='Export download requested.';
+      const result=await window.LandosWorldExport.exportTextFile({filename:`maintenance-total-${today()}.json`,text:raw});
+      message.textContent=!result.completed?'Export cancelled.':result.method==='download'?'Export download requested.':'Export complete.';
     }catch{message.textContent='Unable to export maintenance data. Please try again.';}
   }
   function validBackup(value){

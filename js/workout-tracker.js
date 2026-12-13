@@ -2444,15 +2444,17 @@
 
   /* ---------------- export / import ---------------- */
 
-  function downloadJson(filename, text, statusSelector) {
+  async function downloadJson(filename, text, statusSelector) {
     const status = root.querySelector(statusSelector);
     try {
-      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      try { document.body.append(link); link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
-      if (status) status.textContent = 'Export download requested.';
+      const result = await window.LandosWorldExport.exportTextFile({ filename, text });
+      if (status) {
+        status.textContent = !result.completed
+          ? 'Export cancelled.'
+          : result.method === 'download'
+            ? 'Export download requested.'
+            : 'Export complete.';
+      }
     } catch {
       if (status) status.textContent = 'Unable to export workout data. Please try again.';
     }

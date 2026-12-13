@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source=readFileSync(new URL('../js/maintenance-total-v2.js',import.meta.url),'utf8');
+const exportSource=readFileSync(new URL('../js/landos-world-export.js',import.meta.url),'utf8');
 const KEY='lando-world:maintenance-total:v1';
 function app(raw,{readError=false}={}){
   const nodes=new Map();
@@ -17,6 +18,7 @@ function app(raw,{readError=false}={}){
     localStorage:{getItem(key){assert.equal(key,KEY);if(readError)throw Error('denied');return stored;},setItem(key,value){assert.equal(key,KEY);writes.push(value);stored=value;}},
     document:{readyState:'complete',getElementById(id){return id==='maintenance-total-root'?root:null;},body:{append(){}},createElement(tag){assert.equal(tag,'a');return {click(){Object.assign(downloads.at(-1),{filename:this.download,href:this.href});},remove(){}};}},
     setTimeout(fn){timers.push(fn);},FormData:class{constructor(form){this.values=form.values;}get(key){return this.values[key]??'';}}};
+  vm.runInNewContext(exportSource,context);
   vm.runInNewContext(source,context);
   return {root,nodes,writes,downloads,revoked,timers,api:context.window.MaintenanceTotal,stored:()=>stored,replace(value){stored=value;},
     export(){root.querySelector('[data-action="export"]').onclick();},

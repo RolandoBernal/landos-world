@@ -1097,16 +1097,16 @@
     return key ? String(game[key]) : fallback;
   }
 
-  function downloadRecoveryJson(filename, payload) {
-    if (!window.Blob || !window.URL?.createObjectURL) return false;
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    window.setTimeout(() => window.URL.revokeObjectURL(url), 0);
-    return true;
+  async function downloadRecoveryJson(filename, payload) {
+    try {
+      const result = await window.LandosWorldExport.exportTextFile({
+        filename,
+        text: JSON.stringify(payload, null, 2),
+      });
+      return result.completed;
+    } catch {
+      return false;
+    }
   }
 
   function restoreRecoveryCandidates(indices) {

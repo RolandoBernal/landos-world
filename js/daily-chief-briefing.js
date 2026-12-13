@@ -1099,14 +1099,15 @@
     renderBriefing();
   }
 
-  function exportDocuments() {
-    const blob = new Blob([JSON.stringify(store, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `daily-chief-briefing-documents-${getLocalDateKey()}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  async function exportDocuments() {
+    try {
+      await window.LandosWorldExport.exportTextFile({
+        filename: `daily-chief-briefing-documents-${getLocalDateKey()}.json`,
+        text: JSON.stringify(store, null, 2),
+      });
+    } catch {
+      // No status surface for documents export.
+    }
   }
 
   function resetDocuments() {

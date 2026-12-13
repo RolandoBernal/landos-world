@@ -923,14 +923,16 @@
 
   /* ---------------- export / import / reset ---------------- */
 
-  function downloadJson(filename, text, statusEl) {
+  async function downloadJson(filename, text, statusEl) {
     try {
-      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      try { document.body.append(link); link.click(); } finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
-      if (statusEl) statusEl.textContent = 'Export download requested.';
+      const result = await window.LandosWorldExport.exportTextFile({ filename, text });
+      if (statusEl) {
+        statusEl.textContent = !result.completed
+          ? 'Export cancelled.'
+          : result.method === 'download'
+            ? 'Export download requested.'
+            : 'Export complete.';
+      }
     } catch {
       if (statusEl) statusEl.textContent = 'Unable to export right now. Please try again.';
     }
