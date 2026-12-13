@@ -1362,6 +1362,14 @@
     return rem === 0 ? `${h} h` : `${h} h ${rem} min`;
   }
 
+  // Session-total duration in both units once it reaches an hour:
+  // "192 min · 3 h 12 min". Under an hour the two forms are identical,
+  // so it collapses to "45 min". Display only.
+  function fmtDurationBoth(minutes) {
+    const total = Math.round(minutes);
+    return total < 60 ? `${total} min` : `${total} min · ${fmtDuration(total)}`;
+  }
+
   // Imported ride distance in both units: kilometers as stored (1 decimal)
   // plus miles = km × 0.621371 (1 decimal), e.g. "77.5 km · 48.2 mi".
   // Display only — stored values stay kilometers.
@@ -1842,7 +1850,7 @@
       <div class="wt_row_stats">
         <p class="wt_row_sets">${s.doneSets}/${s.totalSets} sets</p>
         ${bike
-          ? (s.totalMinutes > 0 ? `<p class="wt_row_vol">${Math.round(s.totalMinutes)} min total</p>` : '')
+          ? (s.totalMinutes > 0 ? `<p class="wt_row_vol">${fmtDurationBoth(s.totalMinutes)} total</p>` : '')
           : (s.totalVolume > 0 ? `<p class="wt_row_vol">${Math.round(s.totalVolume).toLocaleString()} lb moved</p>` : '')}
       </div>
     </div>`;
@@ -2140,7 +2148,7 @@
     <div class="wt_history_page">
       <button type="button" class="wt_back_btn" data-wt-action="close-session">← All Sessions</button>
       <h3 class="wt_page_title">${esc(templateShortName(full.template))} · ${esc(prettyDate(full.date))}</h3>
-      <p class="wt_row_meta">${placeLabel} · Week ${full.week} · ${esc(full.phase)}${full.feeling ? ` · ${esc(full.feeling)}` : ''} · ${s.doneSets}/${s.totalSets} sets${ride && s.totalMinutes > 0 ? ` · ${Math.round(s.totalMinutes)} min total` : ''}</p>
+      <p class="wt_row_meta">${placeLabel} · Week ${full.week} · ${esc(full.phase)}${full.feeling ? ` · ${esc(full.feeling)}` : ''} · ${s.doneSets}/${s.totalSets} sets${ride && s.totalMinutes > 0 ? ` · ${fmtDurationBoth(s.totalMinutes)} total` : ''}</p>
       <div class="wt_history_detail">
         ${full.exercises.map((e) => `
         <div class="wt_detail_ex">
@@ -2153,7 +2161,7 @@
             : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ' lb' : ''} × ${x.reps ?? '—'}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
         ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
-        ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${full.durationMin} min</p>` : ''}
+        ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDurationBoth(full.durationMin)}</p>` : ''}
         ${rideMetricsLine(full) ? `
         <div class="wt_ride_metrics">
           <p class="wt_ride_metrics_title">Ride Metrics</p>
@@ -2246,7 +2254,7 @@
         <div class="wt_bike_section">
           <div class="wt_bike_head">
             <h4 class="wt_card_title">${heading}</h4>
-            ${lastP ? `<p class="wt_dim_text">Latest <strong>${Math.round(lastP.totalMinutes)} min</strong> · ${esc(prettyDate(lastP.date))}</p>` : ''}
+            ${lastP ? `<p class="wt_dim_text">Latest <strong>${fmtDurationBoth(lastP.totalMinutes)}</strong> · ${esc(prettyDate(lastP.date))}</p>` : ''}
           </div>
           ${s.points.length >= 2
             ? `<div class="wt_chart_box" aria-label="Total minutes chart for ${heading}">${lineChartSvg(s.points, (p) => p.totalMinutes, 0, Math.max(1, maxMin * 1.1))}</div>`
@@ -2255,7 +2263,7 @@
             ${[...s.points].reverse().map((p) => `
             <div class="wt_row wt_row--flat">
               <span class="wt_row_date">${esc(prettyDate(p.date))}</span>
-              <span class="wt_row_point"><strong>${Math.round(p.totalMinutes)} min</strong> total</span>
+              <span class="wt_row_point"><strong>${fmtDurationBoth(p.totalMinutes)}</strong> total</span>
             </div>`).join('')}
           </div>
         </div>`;
@@ -2880,6 +2888,7 @@
     rideMetricsToStore,
     rideMetricsOf,
     fmtDuration,
+    fmtDurationBoth,
     fmtDistance,
     fmtSpeed,
     fitSummaryText,
