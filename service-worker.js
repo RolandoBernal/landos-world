@@ -44,6 +44,7 @@ const PRECACHE_URLS = [
   './violet-dineros/styles.css',
   './js/theme-manager.js',
   './js/launcher-preferences.js',
+  './js/landos-world-export.js',
   './js/landos-world-build-metadata.js',
   './js/pwa-manager.js',
   './js/weather-service.js',
