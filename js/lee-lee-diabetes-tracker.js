@@ -3071,18 +3071,22 @@
     };
   }
 
-  function exportDataBackup() {
+  async function exportDataBackup() {
     const backup = createBackupDocument();
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const link = document.createElement('a');
     const now = new Date();
     const stamp = `${getLocalDateKey(now)}-${getLocalTimeKey(now).replace(':', '')}`;
-    link.href = URL.createObjectURL(blob);
-    link.download = `lee-lee-tracker-backup-${stamp}.json`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(link.href);
+    let result;
+    try {
+      result = await window.LandosWorldExport.exportTextFile({
+        filename: `lee-lee-tracker-backup-${stamp}.json`,
+        text: JSON.stringify(backup, null, 2),
+      });
+    } catch (error) {
+      // The backup was not delivered; leave the reminder state untouched
+      // so it keeps prompting instead of claiming a backup happened.
+      return;
+    }
+    if (!result.completed) return;
     try {
       localStorage.setItem(`${TRACKER_STORAGE_KEY}:last-full-backup-at`, new Date().toISOString());
     } catch (error) {
@@ -9604,20 +9608,22 @@
     `;
   }
 
-  function exportCsvData() {
+  async function exportCsvData() {
     const csv = syncRepository?.exportCsv
       ? syncRepository.exportCsv(activeRecords())
       : '';
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const link = document.createElement('a');
     const now = new Date();
     const stamp = `${getLocalDateKey(now)}-${getLocalTimeKey(now).replace(':', '')}`;
-    link.href = URL.createObjectURL(blob);
-    link.download = `lee-lee-tracker-records-${stamp}.csv`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(link.href);
+    try {
+      await window.LandosWorldExport.exportTextFile({
+        filename: `lee-lee-tracker-records-${stamp}.csv`,
+        text: csv,
+        mimeType: 'text/csv',
+      });
+    } catch (error) {
+      // No status surface for CSV export; the share sheet or download
+      // either happened or it did not, and nothing else depends on it.
+    }
   }
 
   function wait(ms) {
