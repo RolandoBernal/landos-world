@@ -394,8 +394,9 @@ test('bike1PlannedWahooSeconds matches the prototype table', () => {
   assert.equal(app.bike1PlannedWahooSeconds('FTP2'), 4020);
   assert.equal(app.bike1PlannedWahooSeconds('MAP1'), 1800);
   assert.equal(app.bike1PlannedWahooSeconds('HM'), 2100);
-  // MAP 2 has no planned total and never auto-ticks.
-  assert.equal(app.bike1PlannedWahooSeconds('MAP2'), null);
+  // MAP2 sets are 11 × 30/15 = 8 min 15 s each on the Wahoo clock:
+  // 8 + 8.25 + 4 + 8.25 + 6 = 34.5 min.
+  assert.equal(app.bike1PlannedWahooSeconds('MAP2'), 2070);
   assert.equal(app.bike1PlannedWahooSeconds(null), null);
 });
 
@@ -479,13 +480,18 @@ test('applyFitRideToDraft fills each bike template like the prototype', () => {
   assert.equal(app.applyFitRideToDraft(hm, ride({ timerSeconds: 2104 })), 'full');
   assert.deepEqual(hm.exercises[0].sets.map((s) => s.done), [true, true]);
 
-  // MAP2 has no planned total: no note, no auto-tick, however long the file.
-  const map2 = {
+  // MAP2 planned total is 2070 s (34.5 min); 95% = 1966.5 s. A file at
+  // the threshold auto-ticks 'full'; one second under stays 'partial'.
+  const map2Draft = () => ({
     template: 'Bike1', bikeTag: 'MAP2', date: '2026-01-01', place: 'trainer', ride: null,
     exercises: [{ name: 'Set 1', slot: 'Main set', sets: [set('8')] }],
-  };
-  assert.equal(app.applyFitRideToDraft(map2, ride({ timerSeconds: 7200 })), null);
-  assert.equal(map2.exercises[0].sets[0].done, false);
+  });
+  const map2Full = map2Draft();
+  assert.equal(app.applyFitRideToDraft(map2Full, ride({ timerSeconds: 1967 })), 'full');
+  assert.equal(map2Full.exercises[0].sets[0].done, true);
+  const map2Partial = map2Draft();
+  assert.equal(app.applyFitRideToDraft(map2Partial, ride({ timerSeconds: 1966 })), 'partial');
+  assert.equal(map2Partial.exercises[0].sets[0].done, false);
 });
 
 test('metrics validation enforces the prototype limits', () => {
