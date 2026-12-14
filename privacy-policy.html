@@ -2,17 +2,39 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Privacy Policy — Lando's World</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root {
+    color-scheme: light dark;
+    --surface: #ffffff;
+    --status-inset: env(safe-area-inset-top, 0px);
+  }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     line-height: 1.6;
     margin: 0;
-    padding: 2rem 1.25rem 4rem;
-    background: #ffffff;
+    /* Clearance contract: the scrim below fades out at inset + 12px, and
+       content starts at inset + 2rem (plus the back-link paragraph's own
+       margin), so the back link never touches the fading part. */
+    padding: calc(2rem + var(--status-inset)) 1.25rem 4rem;
+    background: var(--surface);
     color: #1a1a1a;
+  }
+  /* Same frosted status-bar treatment as the apps (css/status-scrim.css,
+     native rule), with this page's own surface color. */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: calc(var(--status-inset) + 12px);
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 12px), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - 12px), transparent);
+    z-index: 2147483647;
+    pointer-events: none;
   }
   main { max-width: 42rem; margin: 0 auto; }
   h1 { font-size: 1.75rem; margin-bottom: 0.25rem; }
@@ -36,7 +58,8 @@
     border-radius: 4px;
   }
   @media (prefers-color-scheme: dark) {
-    body { background: #101418; color: #e8eaed; }
+    :root { --surface: #101418; }
+    body { color: #e8eaed; }
     .effective { color: #9aa0a6; }
     .back-link { color: #7abe59; }
   }
@@ -44,7 +67,7 @@
 </head>
 <body>
 <main>
-  <p><a class="back-link" href="./">← Back to Lando's World</a></p>
+  <p><a class="back-link" href="./#/settings">← Back to Settings</a></p>
 
   <h1>Privacy Policy — Lando's World</h1>
   <p class="effective">Effective date: December 7, 2026</p>
