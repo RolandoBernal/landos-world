@@ -18,15 +18,33 @@
   h1 { font-size: 1.75rem; margin-bottom: 0.25rem; }
   h2 { font-size: 1.15rem; margin-top: 2rem; }
   .effective { color: #666; margin-top: 0; }
+  .back-link {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.35rem 0.25rem;
+    margin-left: -0.25rem;
+    color: #137d00;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .back-link:hover { text-decoration: underline; }
+  .back-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
   @media (prefers-color-scheme: dark) {
     body { background: #101418; color: #e8eaed; }
     .effective { color: #9aa0a6; }
+    .back-link { color: #7abe59; }
   }
 </style>
 </head>
 <body>
 <main>
-  <p><a href="./">← Back to Lando's World</a></p>
+  <p><a class="back-link" href="./">← Back to Lando's World</a></p>
 
   <h1>Privacy Policy — Lando's World</h1>
   <p class="effective">Effective date: December 7, 2026</p>

@@ -403,7 +403,7 @@ test('ecosystem settings links to the privacy policy', () => {
 
   assert.match(settingsView, /<a class="lando_privacy_policy_link" href="privacy-policy\.html">/);
   assert.match(settingsView, /<span class="lando_privacy_policy_title">Privacy Policy<\/span>/);
-  assert.match(privacyPolicy, /<a href="\.\/">← Back to Lando's World<\/a>/);
+  assert.match(privacyPolicy, /<a class="back-link" href="\.\/">← Back to Lando's World<\/a>/);
 });
 
 test('PWA settings panel renders directly on the settings screen', async () => {
