@@ -403,7 +403,13 @@ test('ecosystem settings links to the privacy policy', () => {
 
   assert.match(settingsView, /<a class="lando_privacy_policy_link" href="privacy-policy\.html">/);
   assert.match(settingsView, /<span class="lando_privacy_policy_title">Privacy Policy<\/span>/);
-  assert.match(privacyPolicy, /<a class="back-link" href="\.\/">← Back to Lando's World<\/a>/);
+  assert.match(privacyPolicy, /<a class="back-link" href="\.\/#\/settings">← Back to Settings<\/a>/);
+  // Status-bar clearance: scrim fades out at inset + 12px; content starts
+  // at inset + 2rem, so the back link never touches the fading part.
+  assert.match(privacyPolicy, /viewport-fit=cover/);
+  assert.match(privacyPolicy, /--status-inset: env\(safe-area-inset-top, 0px\)/);
+  assert.match(privacyPolicy, /padding: calc\(2rem \+ var\(--status-inset\)\)/);
+  assert.match(privacyPolicy, /height: calc\(var\(--status-inset\) \+ 12px\)/);
 });
 
 test('PWA settings panel renders directly on the settings screen', async () => {
