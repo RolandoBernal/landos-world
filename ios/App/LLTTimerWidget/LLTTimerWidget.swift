@@ -6,6 +6,12 @@ import WidgetKit
 /// title and a live countdown — nothing else. The countdown is rendered
 /// by the system from a closed date interval, so it stays correct while
 /// the app is suspended and stops at zero instead of counting past it.
+///
+/// Styled after Apple's Timer Live Activity for lock-screen visibility:
+/// solid black pill, small label, large right-aligned countdown. Colors
+/// are LLT's theme greens from css/lee-lee-diabetes.css — the lighter
+/// --lee-lee-green (#7ABE59, ~9.3:1 on black) for the countdown, the
+/// --lee-lee-accent (#0DB02B, ~7.3:1 on black) for the label.
 @main
 struct LLTTimerWidgetBundle: WidgetBundle {
     var body: some Widget {
@@ -14,39 +20,61 @@ struct LLTTimerWidgetBundle: WidgetBundle {
 }
 
 struct LLTTimerLiveActivityWidget: Widget {
+    /// --lee-lee-green (#7ABE59): the more legible green on black.
+    private static let countdownColor = Color(red: 122 / 255, green: 190 / 255, blue: 89 / 255)
+    /// --lee-lee-accent (#0DB02B).
+    private static let labelColor = Color(red: 13 / 255, green: 176 / 255, blue: 43 / 255)
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LLTTimerActivityAttributes.self) { context in
             // Lock screen / banner presentation.
-            HStack(spacing: 8) {
-                Text(context.attributes.title)
-                    .font(.headline)
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
                 Spacer()
+                Text(context.attributes.title)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Self.labelColor)
+                    .lineLimit(1)
                 Text(timerInterval: Self.range(for: context), countsDown: true)
-                    .font(.title3.monospacedDigit())
+                    .font(.system(size: 44, weight: .regular, design: .rounded).monospacedDigit())
+                    .foregroundStyle(Self.countdownColor)
                     .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-            .padding()
-            .activityBackgroundTint(Color.black.opacity(0.35))
-            .activitySystemActionForegroundColor(Color.white)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .activityBackgroundTint(Color.black)
+            .activitySystemActionForegroundColor(Self.countdownColor)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Text(context.attributes.title)
-                        .font(.headline)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Self.labelColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(timerInterval: Self.range(for: context), countsDown: true)
-                        .font(.title3.monospacedDigit())
+                        .font(.system(size: 34, weight: .regular, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Self.countdownColor)
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
             } compactLeading: {
                 Image(systemName: "timer")
+                    .foregroundStyle(Self.labelColor)
             } compactTrailing: {
                 Text(timerInterval: Self.range(for: context), countsDown: true)
                     .font(.caption.monospacedDigit())
+                    .foregroundStyle(Self.countdownColor)
                     .frame(width: 48)
             } minimal: {
                 Image(systemName: "timer")
+                    .foregroundStyle(Self.labelColor)
             }
+            .keylineTint(Self.labelColor)
         }
     }
 
