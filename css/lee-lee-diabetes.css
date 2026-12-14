@@ -4276,3 +4276,29 @@ dialog.lee_lee_diabetes_carb_calc_layer::backdrop { background: transparent; }
    own container-query stacking.) */
 .llt_sensor_page .llt_sensor_actions { flex-direction: column; }
 .llt_sensor_page .llt_sensor_actions > button { width: 100%; }
+
+/* Sign-in and device-identity gate actions mirror the limited-mode mockup:
+   normal-height 12px-radius buttons instead of the fat pill treatment the
+   shared button class gives every other LLT action row. Scoped to the two
+   gate forms only; no other LLT buttons change. */
+:root [data-auth-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button,
+:root [data-device-identity-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button {
+  box-sizing: border-box;
+  min-height: 48px;
+  border-radius: 12px;
+  padding: 0.7rem 0.8rem;
+}
+
+:root [data-auth-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button--ghost,
+:root [data-device-identity-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button--ghost {
+  border-color: var(--lee-lee-border);
+  background: transparent;
+  color: var(--lee-lee-text);
+}
+
+:root [data-auth-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button--primary,
+:root [data-device-identity-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button--primary {
+  border-color: var(--lee-lee-accent);
+  background: var(--lee-lee-accent);
+  color: #ffffff;
+}
