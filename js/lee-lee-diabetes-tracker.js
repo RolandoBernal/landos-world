@@ -73,6 +73,32 @@
     ['reports', 'Reports'],
     ['foods', 'Foods'],
   ]);
+  // Limited mode (offline-calculator): Carb Calculator + Foods only.
+  const LIMITED_NAV_ITEMS = Object.freeze([
+    ['open-standalone-carb-calculator', 'Carb Calc'],
+    ['foods', 'Foods'],
+    ['limited-sign-in', 'Sign in'],
+  ]);
+  // The complete set of click actions reachable without a usable session.
+  // Everything else — records, history, reports, settings, plans, sensor,
+  // entry editor, dose math, Log Entry, Use-total — stays locked.
+  const LIMITED_ACTIONS = new Set([
+    'toggle-add-menu',
+    'open-standalone-carb-calculator', 'clear-standalone-carb-calculator', 'close-carb-calculator',
+    'increase-carb-calculator-quantity', 'decrease-carb-calculator-quantity', 'remove-carb-calculator-row',
+    'open-carb-calculator-item-editor', 'edit-carb-calculator-row',
+    'cancel-carb-calculator-item-editor', 'save-carb-calculator-item-editor',
+    'carb-search-shortcut', 'add-food-to-carb-calculator', 'add-saved-meal-to-carb-calculator',
+    'open-carb-food-editor', 'cancel-carb-food-editor', 'save-carb-food-editor',
+    'open-carb-meal-editor', 'cancel-carb-meal-editor', 'save-carb-meal-editor',
+    'foods', 'food-library-collection', 'food-library-show-more', 'food-library-top',
+    'open-food-library-editor', 'cancel-food-library-editor', 'edit-food-library-item',
+    'save-food-library-item', 'delete-food-library-item', 'toggle-food-favorite',
+    'open-saved-meal-builder', 'edit-saved-meal', 'cancel-saved-meal-builder', 'save-saved-meal-builder',
+    'open-meal-builder-food-picker', 'return-to-saved-meal-builder', 'select-meal-builder-food',
+    'remove-meal-builder-component', 'toggle-saved-meal-favorite', 'delete-saved-meal',
+    'retry-save',
+  ]);
   const FOOD_LIBRARY_TABS = Object.freeze([
     ['favorites', 'Favorites'],
     ['recent', 'Recent'],
@@ -382,6 +408,7 @@
   let manualSyncPromise = null;
   let authMessage = '';
   let authError = '';
+  let limitedSignInReturn = false;
   let patientSettingsMessage = '';
   let patientSettingsError = '';
   let conflictSelection = new Set();
@@ -517,6 +544,36 @@
     return document.getElementById('lee-lee-diabetes-root');
   }
 
+  function isLimitedMode() {
+    return resolveAccess() === 'offline-calculator';
+  }
+
+  // The ONLY root the standalone calculator, Foods, and their helpers may
+  // use. getRoot() above stays protected-only and untouched: every other
+  // renderer still gets null without a usable session.
+  function getLibraryRoot() {
+    return getRoot() || (isLimitedMode() ? getGateRoot() : null);
+  }
+
+  function isLimitedScreenRendered() {
+    return Boolean(getGateRoot()?.querySelector('[data-limited-mode]'));
+  }
+
+  function renderLimitedBanner() {
+    if (!isLimitedMode()) return '';
+    const pending = syncStatus.foodLibraryPendingCount || 0;
+    return `<div class="lee_lee_diabetes_limited_banner" data-limited-mode role="status"><strong>Limited Mode</strong><span>Carb Calculator and Foods are available. Sign in for full access.</span>${pending ? `<span data-limited-pending>${pending} food change${pending === 1 ? '' : 's'} saved on this device. Waiting to sync.</span>` : ''}</div>`;
+  }
+
+  function updateLimitedBanner() {
+    const banner = getGateRoot()?.querySelector('[data-limited-mode]');
+    if (banner) banner.outerHTML = renderLimitedBanner();
+  }
+
+  function refreshLimitedAuth() {
+    if (isLimitedMode()) syncRepository?.refreshAuthSession?.().catch(() => {});
+  }
+
   function resolveAccess() {
     const status = syncRepository?.getSyncStatus?.() || syncStatus;
     return window.LeeLeeTrackerSync?.resolveAccessState?.({
@@ -545,6 +602,7 @@
   }
 
   function updateAccessBoundary(nextStatus = syncStatus) {
+    const previousState = accessState;
     const wasAuthorized = ['production-authorized', 'local-development-authorized'].includes(accessState);
     syncStatus = nextStatus;
     accessState = resolveAccess();
@@ -552,11 +610,52 @@
     const headerToggle = document.getElementById('lee_lee_settings_toggle');
     if (headerToggle) headerToggle.hidden = !authorized || !shouldShowProtectedApp();
     if (wasAuthorized && !authorized) {
+      // Adjustment 2: collect standalone rows/amounts from the form BEFORE
+      // clearing private presentation, then restore them in limited mode.
+      // Entry-editor rows never carry over.
+      const wasStandalone = currentEditor?.calculatorSession?.context === 'standalone';
+      if (wasStandalone) rememberStandaloneCarbCalculatorState();
+      const preservedSession = wasStandalone ? standaloneCarbCalculatorSession : null;
       clearPrivatePresentation();
+      limitedSignInReturn = false;
+      if (accessState === 'offline-calculator') {
+        standaloneCarbCalculatorSession = preservedSession;
+        renderStandaloneCarbCalculator({ resumeSession: true });
+        return;
+      }
       renderInitialRoute();
       if (window.location.hash.replace(/^#\/?/, '') === 'lee-lees-tracker') {
         window.LandosWorld?.navigateHome?.({ replace: true });
       }
+      return;
+    }
+    if (previousState === 'offline-calculator' && authorized) {
+      const fromSignIn = limitedSignInReturn;
+      limitedSignInReturn = false;
+      if (fromSignIn || (accessState === 'production-authorized' && !syncStatus.deviceIdentity)) {
+        renderInitialRoute();
+        return;
+      }
+      // Stay on the current screen; full nav returns in place.
+      if (currentEditor?.mode === 'standalone-calculator') {
+        rememberStandaloneCarbCalculatorState();
+        renderStandaloneCarbCalculator({ resumeSession: true });
+      } else if (currentEditor?.mode === 'foods') {
+        const panel = getGateRoot()?.querySelector('[data-food-library-editor]');
+        renderFoodLibrary({
+          foodLibraryEditorOpen: currentEditor.foodLibraryEditorOpen === true,
+          foodLibraryEditorId: currentEditor.foodLibraryEditorId || '',
+          foodLibraryEditorDraft: panel ? collectFoodLibraryEditorDraft(panel) : (currentEditor.foodLibraryEditorDraft || null),
+        });
+      } else {
+        renderInitialRoute();
+      }
+      return;
+    }
+    if (previousState === 'offline-calculator' && accessState === 'denied') {
+      clearPrivatePresentation();
+      limitedSignInReturn = false;
+      renderSignIn();
     }
   }
 
@@ -1295,7 +1394,7 @@
 
   function rememberStandaloneCarbCalculatorState() {
     if (currentEditor?.calculatorSession?.context !== 'standalone') return;
-    const form = getRoot()?.querySelector('[data-standalone-calculator]');
+    const form = getLibraryRoot()?.querySelector('[data-standalone-calculator]');
     currentEditor.carbCalculatorRows = collectCarbCalculatorRowsFromForm(form);
     if (currentEditor.carbCalculatorItemEditorMode && form) {
       currentEditor.carbCalculatorItemDraft = normalizeCarbCalculatorRow({
@@ -1324,7 +1423,7 @@
   }
 
   function renderStandaloneCarbCalculator(options = {}) {
-    const root = getRoot();
+    const root = getLibraryRoot();
     if (!root) return;
     standaloneCarbCalculatorSession ||= createCarbCalculatorSession('standalone');
     const state = standaloneCarbCalculatorSession.state;
@@ -2687,10 +2786,20 @@
     return saved;
   }
 
+  // Returns false only when the queue write itself failed (e.g. storage
+  // full). No repository (local-device dev) is not a failure.
   function queueLibrarySync(entityType, item, existingItem = null) {
     const queueMethod = entityType === 'saved-meal' ? 'queueSavedMealUpsert' : 'queueFoodUpsert';
-    syncRepository?.[queueMethod]?.(item, existingItem);
+    try {
+      syncRepository?.[queueMethod]?.(item, existingItem);
+      return true;
+    } catch (error) {
+      return false;
+    }
   }
+
+  const LIBRARY_SAVE_ERROR = 'Could not save on this device. Your changes are still here — free up space or try again.';
+  const LIBRARY_QUEUE_ERROR = 'Saved on this device, but could not queue for sync. Save again to retry.';
 
   function saveFoodLibraryItem(food, { addToCalculator = false } = {}) {
     const existing = food.id ? foodLibrary.find((item) => item.id === food.id) : null;
@@ -2712,11 +2821,12 @@
       lastEditedBy: existing ? identity : null,
     });
     if (!normalized) return { error: 'Food name and carb grams are required.' };
-    updateTrackerData((current) => ({
+    const saved = updateTrackerData((current) => ({
       ...current,
       foodLibrary: dedupeLibraryItems([...(current.foodLibrary || []).filter((item) => item.id !== normalized.id), normalized]),
     }));
-    queueLibrarySync('food', normalized, existing);
+    if (!saved.ok) return { error: LIBRARY_SAVE_ERROR };
+    if (!queueLibrarySync('food', normalized, existing)) return { error: LIBRARY_QUEUE_ERROR };
     if (addToCalculator && currentEditor?.carbCalculatorOpen) {
       const row = carbRowFromFood(normalized);
       currentEditor.carbCalculatorRows = mergeCarbCalculatorRows(currentEditor.carbCalculatorRows || [], row ? [row] : []);
@@ -2738,11 +2848,12 @@
       lastEditedBy: existing ? identity : null,
     });
     if (!normalized || (!normalized.components.length && normalizeNumber(meal.totalCarbs) == null)) return { error: 'Enter meal carbs or add at least one food item.' };
-    updateTrackerData((current) => ({
+    const saved = updateTrackerData((current) => ({
       ...current,
       savedMeals: dedupeLibraryItems([...(current.savedMeals || []).filter((item) => item.id !== normalized.id), normalized]),
     }));
-    queueLibrarySync('saved-meal', normalized, existing);
+    if (!saved.ok) return { error: LIBRARY_SAVE_ERROR };
+    if (!queueLibrarySync('saved-meal', normalized, existing)) return { error: LIBRARY_QUEUE_ERROR };
     return { meal: normalized };
   }
 
@@ -2759,13 +2870,13 @@
       lastEditedBy: identity,
       updatedAt: now,
     };
-    updateTrackerData((current) => ({
+    const saved = updateTrackerData((current) => ({
       ...current,
       [entityType === 'saved-meal' ? 'savedMeals' : 'foodLibrary']: (current[entityType === 'saved-meal' ? 'savedMeals' : 'foodLibrary'] || [])
         .map((item) => (item.id === id ? deleted : item)),
     }));
-    queueLibrarySync(entityType, deleted, existing);
-    return true;
+    if (!saved.ok) return false;
+    return queueLibrarySync(entityType, deleted, existing);
   }
 
   function updateRecentFoodsFromComponents(components = []) {
@@ -2887,7 +2998,9 @@
           <input class="lee_lee_diabetes_input" name="password" type="password" autocomplete="current-password" required>
         </label>
         <div class="lee_lee_diabetes_actions">
-          <a class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" href="#/">Back to Lando’s World</a>
+          ${limitedSignInReturn && isLimitedMode()
+            ? '<button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="back-to-limited-calculator">Back to Carb Calculator</button>'
+            : '<a class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" href="#/">Back to Lando’s World</a>'}
           <button type="submit" class="lee_lee_diabetes_button lee_lee_diabetes_button--primary">Sign In</button>
         </div>
       </form>
@@ -3223,6 +3336,13 @@
       foodLibrary = trackerData.foodLibrary;
       savedMeals = trackerData.savedMeals;
       setPersistenceStatus('reloaded');
+      if (isLimitedMode()) {
+        if (currentEditor?.mode === 'foods') refreshFoodLibraryDiscovery();
+        if (currentEditor?.carbCalculatorOpen) {
+          refreshCarbCalculatorLibrarySearch(getLibraryRoot()?.querySelector('[data-lee-lee-editor]'));
+        }
+        return;
+      }
       if (!currentEditor || ['history', 'history-day', 'reports', 'settings'].includes(currentEditor.mode)) {
         if (currentEditor?.mode === 'settings') {
           renderSettings();
@@ -4641,6 +4761,7 @@
       foods: '<path d="M4 11h16v1a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7z"></path><path d="M8 8c0-2 1-3 2-4"></path><path d="M12 8c0-2 1-3 2-4"></path><path d="M16 8c0-2 1-3 2-4"></path>',
       'open-standalone-carb-calculator': '<rect x="5" y="2" width="14" height="20" rx="3"></rect><path d="M8 6h8M8 10h1m6 0h1M8 14h1m6 0h1M8 18h1m6 0h1"></path>',
       log: '<path d="M12 5v14"></path><path d="M5 12h14"></path>',
+      'limited-sign-in': '<circle cx="12" cy="8" r="3.5"></circle><path d="M5 20c1.2-3.2 3.8-4.8 7-4.8s5.8 1.6 7 4.8"></path>',
       apple: '<path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z"></path><path d="M10 2c1 .5 2 2 2 5"></path>',
       'utensils-crossed': '<path d="m16 2-2.3 2.3a3 3 0 0 0 0 4.2l1.8 1.8a3 3 0 0 0 4.2 0L22 8"></path><path d="M15 15 3.3 3.3a4.2 4.2 0 0 0 0 6l7.3 7.3c.7.7 2 .7 2.8 0L15 15Zm0 0 7 7"></path><path d="m2.1 21.8 6.4-6.3"></path><path d="m19 5-7 7"></path>',
     };
@@ -4671,7 +4792,7 @@
   }
 
   function updateFloatingNavOnScroll() {
-    const nav = getRoot()?.querySelector('.lee_lee_diabetes_nav_shell');
+    const nav = getLibraryRoot()?.querySelector('.lee_lee_diabetes_nav_shell');
     if (currentEditor && !['history', 'history-day', 'reports', 'foods'].includes(currentEditor.mode)) return;
     if (!nav || currentEditor?.carbCalculatorOpen || currentEditor?.foodLibraryEditorOpen || mealBuilderState) return;
     const y = Math.max(0, Math.min(window.scrollY, document.documentElement.scrollHeight - window.innerHeight));
@@ -4698,20 +4819,21 @@
     const standaloneCalculator = active === 'open-standalone-carb-calculator' && currentEditor?.mode === 'standalone-calculator'
       && !currentEditor?.carbCalculatorItemEditorMode && !currentEditor?.carbCalculatorFoodEditorOpen && !currentEditor?.carbCalculatorMealEditorOpen;
     if (active === 'settings' || (currentEditor?.carbCalculatorOpen && !standaloneCalculator) || currentEditor?.foodLibraryEditorOpen || mealBuilderState) return '';
+    const limited = isLimitedMode();
     const showLogAction = active !== 'settings' && active !== 'reports' && !standaloneCalculator && !currentEditor?.carbCalculatorItemEditorMode
-      && !currentEditor?.foodLibraryEditorOpen && !mealBuilderState;
+      && !currentEditor?.foodLibraryEditorOpen && !mealBuilderState && (!limited || active === 'foods');
     const logAction = !showLogAction ? '' : active === 'foods' ? `
         <button type="button" class="lee_lee_diabetes_floating_log" data-action="toggle-add-menu" aria-label="Add" title="Add" aria-expanded="false" aria-controls="lee-lee-add-menu"><span class="lee_lee_diabetes_bottom_nav_icon">${renderTrackerNavIcon('log')}</span></button>
         <div class="lee_lee_diabetes_floating_menu" id="lee-lee-add-menu" inert aria-label="Add">
-          <button type="button" data-action="log-entry"><span class="lee_lee_diabetes_floating_menu_icon">${renderTrackerNavIcon('log')}</span>Log Entry</button>
+          ${limited ? '' : `<button type="button" data-action="log-entry"><span class="lee_lee_diabetes_floating_menu_icon">${renderTrackerNavIcon('log')}</span>Log Entry</button>`}
           <button type="button" data-action="open-food-library-editor"><span class="lee_lee_diabetes_floating_menu_icon">${renderTrackerNavIcon('apple')}</span>Add New Food</button>
           <button type="button" data-action="open-saved-meal-builder"><span class="lee_lee_diabetes_floating_menu_icon">${renderTrackerNavIcon('utensils-crossed')}</span>Add New Meal</button>
         </div>`
       : `<button type="button" class="lee_lee_diabetes_floating_log" data-action="log-entry" aria-label="Log Entry" title="Log Entry"><span class="lee_lee_diabetes_bottom_nav_icon">${renderTrackerNavIcon('log')}</span></button>`;
     return `
       <div class="lee_lee_diabetes_nav_shell" data-scroll-anchor="${Math.max(0, window.scrollY)}">
-        <nav class="lee_lee_diabetes_bottom_nav" aria-label="Lee-Lee’s Tracker mobile navigation">
-          ${TRACKER_NAV_ITEMS.map(([action, label]) => `
+        <nav class="lee_lee_diabetes_bottom_nav${limited ? ' lee_lee_diabetes_bottom_nav--limited' : ''}" aria-label="Lee-Lee’s Tracker mobile navigation">
+          ${(limited ? LIMITED_NAV_ITEMS : TRACKER_NAV_ITEMS).map(([action, label]) => `
             <button
               type="button"
               class="lee_lee_diabetes_bottom_nav_button ${active === action ? 'is-active' : ''}"
@@ -4763,6 +4885,7 @@
           </button>
         </div>
         ${calculatorCancel ? `<p class="lee_lee_diabetes_page_support">${escapeHtml(supportingText)}</p>` : ''}
+        ${isLimitedMode() && ['foods', 'open-standalone-carb-calculator'].includes(active) ? renderLimitedBanner() : ''}
       </section>
     `;
   }
@@ -5021,7 +5144,7 @@
   }
 
   function renderFoodLibrary(options = {}) {
-    const root = getRoot();
+    const root = getLibraryRoot();
     if (!root) return;
     if (!['foods', 'standalone-calculator'].includes(currentEditor?.mode) && !mealBuilderState) {
       foodLibraryCollection = searchCalculatorItems(foodLibrary, savedMeals, '', 'favorites').length ? 'favorites'
@@ -5083,7 +5206,7 @@
   }
 
   function refreshFoodLibraryDiscovery() {
-    const discovery = getRoot()?.querySelector('[data-food-library-discovery]');
+    const discovery = getLibraryRoot()?.querySelector('[data-food-library-discovery]');
     if (discovery) {
       renderedFoodLibraryDiscovery = renderFoodLibraryDiscovery();
       discovery.innerHTML = renderedFoodLibraryDiscovery;
@@ -5094,7 +5217,7 @@
   // where they are in it: a full render rebuilds the whole screen, and
   // WebKit drops the scroll position back to the top of the list.
   function refreshFoodLibraryDiscoveryKeepingPlace(action, id, scrollY) {
-    const root = getRoot();
+    const root = getLibraryRoot();
     if (!root?.querySelector('[data-food-library-discovery]')) {
       renderFoodLibrary();
       return;
@@ -5110,7 +5233,7 @@
     const restore = () => {
       if (document.getElementById('lee-lees-tracker-view')?.hidden !== false) return;
       window.scrollTo(0, scrollY);
-      getRoot()?.querySelector(`[data-action="${action}"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      getLibraryRoot()?.querySelector(`[data-action="${action}"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     };
     if (window.requestAnimationFrame) window.requestAnimationFrame(restore);
     else window.setTimeout(restore, 0);
@@ -5310,9 +5433,9 @@
     };
     renderFoodLibrary();
     requestAnimationFrame(() => {
-      const input = getRoot()?.querySelector('[data-meal-builder] [name="mealBuilderName"]');
+      const input = getLibraryRoot()?.querySelector('[data-meal-builder] [name="mealBuilderName"]');
       input?.focus({ preventScroll: true });
-      if (input) window.LandosWorldModalUtils?.ensureFocusedElementVisible?.(input, 16, getRoot()?.querySelector('[data-meal-builder-body]'));
+      if (input) window.LandosWorldModalUtils?.ensureFocusedElementVisible?.(input, 16, getLibraryRoot()?.querySelector('[data-meal-builder-body]'));
     });
   }
 
@@ -5323,7 +5446,7 @@
   function showMealBuilderError(message) {
     if (!mealBuilderState) return;
     mealBuilderState.error = message;
-    const error = getRoot()?.querySelector('[data-meal-builder-error]');
+    const error = getLibraryRoot()?.querySelector('[data-meal-builder-error]');
     if (error) {
       error.textContent = message;
       error.hidden = !message;
@@ -5332,7 +5455,7 @@
 
   function refreshMealBuilderTotals() {
     if (!mealBuilderState) return;
-    const root = getRoot();
+    const root = getLibraryRoot();
     const total = getMealBuilderTotal(mealBuilderState);
     const totalNode = root?.querySelector('[data-meal-builder-total]');
     if (totalNode) totalNode.innerHTML = renderCarbs(total);
@@ -5348,7 +5471,7 @@
     mealBuilderState.view = 'builder';
     renderFoodLibrary();
     requestAnimationFrame(() => {
-      const addFoodButton = getRoot()?.querySelector('[data-action="open-meal-builder-food-picker"]');
+      const addFoodButton = getLibraryRoot()?.querySelector('[data-action="open-meal-builder-food-picker"]');
       addFoodButton?.focus({ preventScroll: true });
     });
   }
@@ -5358,15 +5481,15 @@
     mealBuilderState.view = 'picker';
     renderFoodLibrary();
     requestAnimationFrame(() => {
-      const search = getRoot()?.querySelector('[data-meal-builder] [name="mealBuilderFoodSearch"]');
+      const search = getLibraryRoot()?.querySelector('[data-meal-builder] [name="mealBuilderFoodSearch"]');
       search?.focus({ preventScroll: true });
-      if (search) window.LandosWorldModalUtils?.ensureFocusedElementVisible?.(search, 16, getRoot()?.querySelector('[data-meal-builder-body]'));
+      if (search) window.LandosWorldModalUtils?.ensureFocusedElementVisible?.(search, 16, getLibraryRoot()?.querySelector('[data-meal-builder-body]'));
     });
   }
 
   function saveSavedMealBuilder() {
     if (!mealBuilderState) return;
-    const root = getRoot();
+    const root = getLibraryRoot();
     const name = root?.querySelector('[name="mealBuilderName"]')?.value || '';
     const emoji = root?.querySelector('[name="mealBuilderEmoji"]')?.value || '';
     const invalidComponentCarbs = mealBuilderState.components.some((component) => component.carbTotalDraft != null
@@ -6190,7 +6313,7 @@
                   </div>
                 ` : ''}
                 ${currentEditor?.carbCalculatorMealEditorOpen ? renderSavedMealEditorPanel(normalizedRows) : ''}
-                ${standalone ? '<div class="lee_lee_diabetes_actions"><button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="clear-standalone-carb-calculator">Clear</button><button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--primary" data-action="close-carb-calculator">Done</button></div>' : `<div class="lee_lee_diabetes_actions">
+                ${standalone ? `<div class="lee_lee_diabetes_actions"><button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="clear-standalone-carb-calculator">Clear</button>${isLimitedMode() ? '' : '<button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--primary" data-action="close-carb-calculator">Done</button>'}</div>` : `<div class="lee_lee_diabetes_actions">
                   <button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="close-carb-calculator" aria-label="Cancel Carb Calculator">Cancel</button>
                   <button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--primary" data-action="use-carb-calculator-total" ${canUseTotal ? '' : 'disabled'} aria-label="Use ${escapeHtml(formatCarbAmount(mealTotal))} grams">Use ${escapeHtml(formatCarbAmount(mealTotal))} g</button>
                 </div>`}
@@ -7157,7 +7280,7 @@
       || !['favorites', 'recent', 'meals'].includes(currentEditor.carbCalculatorPicker)
       || target?.closest?.('[data-carb-library-list], [data-carb-search-shortcuts]')) return;
     currentEditor.carbCalculatorPicker = '';
-    refreshCarbCalculatorLibrarySearch(getRoot()?.querySelector('[data-lee-lee-editor]'));
+    refreshCarbCalculatorLibrarySearch(getLibraryRoot()?.querySelector('[data-lee-lee-editor]'));
   }
 
   function trackCarbDiscoveryMovement(event) {
@@ -7477,9 +7600,13 @@
       rememberStandaloneCarbCalculatorState();
       currentEditor.carbCalculatorRows = rows;
       disableCarbCalculatorModalViewport();
+      if (isLimitedMode()) {
+        renderFoodLibrary();
+        return true;
+      }
       currentEditor = { ...standaloneCalculatorReturnTo };
       renderCurrentTopLevelSection();
-      getRoot()?.querySelector('[data-action="open-standalone-carb-calculator"]')?.focus({ preventScroll: true });
+      getLibraryRoot()?.querySelector('[data-action="open-standalone-carb-calculator"]')?.focus({ preventScroll: true });
       return true;
     }
     if (currentEditor?.calculatorSession?.context !== 'entry') return false;
@@ -10540,7 +10667,11 @@
         foodLibrary = trackerData.foodLibrary;
         savedMeals = trackerData.savedMeals;
         if (currentEditor?.carbCalculatorOpen && currentEditor.carbCalculatorPicker === 'meals') {
-          refreshCarbCalculatorLibrarySearch(getRoot()?.querySelector('[data-lee-lee-editor]'));
+          refreshCarbCalculatorLibrarySearch(getLibraryRoot()?.querySelector('[data-lee-lee-editor]'));
+        }
+        if (isLimitedMode()) {
+          if (currentEditor?.mode === 'foods' && renderedFoodLibraryDiscovery !== renderFoodLibraryDiscovery()) renderFoodLibrary();
+          return;
         }
         if (!currentEditor || ['history', 'history-day', 'reports', 'export', 'foods', 'settings'].includes(currentEditor.mode)) {
           if (currentEditor?.mode === 'history') renderKeepingScroll(renderHistory);
@@ -10559,6 +10690,7 @@
         invalidateOpenDoseGuidance();
         patientSettingsMessage = '';
         patientSettingsError = '';
+        if (isLimitedMode()) return;
         if (!currentEditor || ['history', 'history-day', 'reports', 'export', 'settings'].includes(currentEditor.mode)) {
           if (currentEditor?.mode === 'history') renderKeepingScroll(renderHistory);
           else if (currentEditor?.mode === 'history-day') renderKeepingScroll(() => renderHistoryDay(currentEditor.dateKey));
@@ -10592,6 +10724,13 @@
     }
     if (!syncStatus.configured) {
       renderConfigurationNeeded();
+      return;
+    }
+    if (resolveAccess() === 'offline-calculator') {
+      // Idempotent: sync emits/rechecks must not reset the limited screen.
+      if (isLimitedScreenRendered()) return;
+      if (limitedSignInReturn && getGateRoot()?.querySelector('[data-auth-form]')) return;
+      renderStandaloneCarbCalculator({ resumeSession: true });
       return;
     }
     if (resolveAccess() !== 'production-authorized') {
@@ -10663,6 +10802,17 @@
   }
 
   function refreshCurrentViewForSync() {
+    if (isLimitedMode()) {
+      updateLimitedBanner();
+      if (currentEditor?.carbCalculatorOpen && currentEditor.carbCalculatorPicker === 'meals') {
+        refreshCarbCalculatorLibrarySearch(getLibraryRoot()?.querySelector('[data-lee-lee-editor]'));
+      }
+      if (currentEditor?.mode === 'foods') {
+        const status = getLibraryRoot()?.querySelector('.lee_lee_diabetes_top .lee_lee_diabetes_save_status');
+        if (status) status.outerHTML = renderPersistenceStatus({ surface: 'foods' });
+      }
+      return;
+    }
     if (!shouldShowProtectedApp()) {
       renderInitialRoute();
       return;
@@ -10758,6 +10908,7 @@
     window.addEventListener('resize', fitHistorySheetViewport);
     const headerToggle = document.getElementById('lee_lee_settings_toggle');
     headerToggle?.addEventListener('click', () => {
+      if (!shouldShowProtectedApp()) return;
       if (currentEditor?.mode === 'settings') handleCancel();
       else renderSettings();
     });
@@ -10775,6 +10926,8 @@
     updateAccessBoundary(syncStatus);
     const recheckAccess = (event) => {
       updateAccessBoundary(syncRepository?.getSyncStatus?.() || syncStatus);
+      if (event?.type !== 'hashchange'
+        || window.location.hash.replace(/^#\/?/, '') === 'lee-lees-tracker') refreshLimitedAuth();
       if (!shouldShowProtectedApp()) renderInitialRoute();
       else if (event?.type === 'pageshow') resetTodayEntryScroll();
     };
@@ -10789,13 +10942,13 @@
         ? { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false } : null;
       focusCarbCalculatorInputOnPointer(event);
       const useTarget = eventTarget?.closest?.('[data-action="use-carb-calculator-total"]');
-      if (useTarget && currentEditor?.carbCalculatorOpen === true && !useTarget.disabled) {
+      if (useTarget && shouldShowProtectedApp() && currentEditor?.carbCalculatorOpen === true && !useTarget.disabled) {
         event.preventDefault();
         pendingCarbCalculatorUsePointerId = event.pointerId;
         return;
       }
       const target = eventTarget?.closest?.('[data-action="remove-carb-calculator-row"]');
-      if (!target) return;
+      if (!target || (!shouldShowProtectedApp() && !isLimitedMode())) return;
       dismissCarbDiscoveryOutside(target);
       event.preventDefault();
       removeCarbCalculatorRowFromTarget(target, root);
@@ -10803,7 +10956,7 @@
     root.addEventListener('pointermove', trackCarbDiscoveryMovement, { passive: true });
     root.addEventListener('focusin', (event) => {
       if (event.target.closest?.('[data-carb-item-editor]')) event.target.closest('[data-carb-item-editor]').querySelector('.lee_lee_diabetes_input--primed')?.classList.remove('lee_lee_diabetes_input--primed');
-      if (event.target.closest?.('.lee_lee_diabetes_nav_shell')) getRoot()?.querySelector('.lee_lee_diabetes_nav_shell')?.classList.remove('is-scroll-hidden');
+      if (event.target.closest?.('.lee_lee_diabetes_nav_shell')) getLibraryRoot()?.querySelector('.lee_lee_diabetes_nav_shell')?.classList.remove('is-scroll-hidden');
       if (event.target.closest?.('[data-carb-calculator]')) applyCarbCalculatorViewportFrame();
       if (event.target.matches?.('[name="carbFoodSearch"]')) dismissCarbDiscoveryOutside(event.target);
     });
@@ -10813,7 +10966,7 @@
       pendingCarbCalculatorUsePointerId = null;
       const eventTarget = event.target instanceof Element ? event.target : event.target?.parentElement;
       const useTarget = eventTarget?.closest?.('[data-action="use-carb-calculator-total"]');
-      if (!useTarget || currentEditor?.carbCalculatorOpen !== true || useTarget.disabled) return;
+      if (!useTarget || !shouldShowProtectedApp() || currentEditor?.carbCalculatorOpen !== true || useTarget.disabled) return;
       event.preventDefault();
       handleUseCarbCalculatorTotal(root, useTarget);
     }, true);
@@ -10862,6 +11015,32 @@
       }
       const target = eventTarget?.closest?.('[data-action]');
       if (!target) return;
+      const clickedAction = target.dataset.action;
+      if (clickedAction === 'limited-sign-in' && isLimitedMode()) {
+        if (currentEditor?.calculatorSession?.context === 'standalone') {
+          rememberStandaloneCarbCalculatorState();
+          disableCarbCalculatorModalViewport();
+        }
+        limitedSignInReturn = true;
+        authError = '';
+        authMessage = '';
+        renderSignIn();
+        return;
+      }
+      if (clickedAction === 'back-to-limited-calculator' && isLimitedMode()) {
+        limitedSignInReturn = false;
+        authError = '';
+        authMessage = '';
+        renderStandaloneCarbCalculator({ resumeSession: true });
+        return;
+      }
+      // Access gate: protected app gets everything; limited mode gets only
+      // the enumerated calculator/Foods actions; otherwise reset-password
+      // is the sole reachable action. This sits above the diagnostics and
+      // low-glucose handlers so they stay protected-only.
+      if (!shouldShowProtectedApp()
+        && !(isLimitedMode() && LIMITED_ACTIONS.has(clickedAction))
+        && clickedAction !== 'reset-password') return;
       // Diagnostic copying must bypass the normal persisted Settings UI bookkeeping.
       if (target.dataset.action === 'copy-pending-settings-metadata') {
         copyPendingSharedSettingsDiagnostics(target);
@@ -10907,7 +11086,6 @@
         });
         return;
       }
-      if (!shouldShowProtectedApp() && !['reset-password'].includes(action)) return;
       if (action === 'edit-primary') {
         openPrimaryEditor(target.dataset.type);
       }
@@ -11296,7 +11474,7 @@
       }
       if (action === 'retry-save') {
         retrySave();
-        runManualSyncNow();
+        if (!isLimitedMode()) runManualSyncNow();
       }
       if (action === 'export-backup') {
         exportDataBackup();
@@ -11383,11 +11561,13 @@
         const food = foodLibrary.find((item) => item.id === target.dataset.id);
         const scrollY = window.scrollY;
         const result = food ? saveFoodLibraryItem({ ...food, favorite: !food.favorite }) : null;
+        foodLibraryError = result?.error || '';
         if (currentEditor?.carbCalculatorOpen) {
           const form = target.closest('[data-lee-lee-editor]') || root.querySelector('[data-lee-lee-editor]');
           const results = form.querySelector('[data-carb-library-list]');
           const scrollTop = results?.scrollTop || 0;
           refreshCarbCalculatorLibrarySearch(form);
+          if (result?.error) showEditorError(form, result.error);
           if (results) {
             results.scrollTop = scrollTop;
             const star = [...results.querySelectorAll('[data-action="toggle-food-favorite"]')].find(button => button.dataset.id === target.dataset.id);
@@ -11402,16 +11582,26 @@
       if (action === 'delete-food-library-item') {
         const food = foodLibrary.find((item) => item.id === target.dataset.id);
         if (food && window.confirm(`Delete ${food.name}? History entries will keep their saved food snapshot.`)) {
-          softDeleteLibraryItem('food', food.id);
-          showFoodLibraryMessage('Food deleted.');
+          if (softDeleteLibraryItem('food', food.id)) {
+            foodLibraryError = '';
+            showFoodLibraryMessage('Food deleted.');
+          } else {
+            foodLibraryError = LIBRARY_SAVE_ERROR;
+            clearFoodLibraryMessage();
+          }
           renderFoodLibrary();
         }
       }
       if (action === 'delete-saved-meal') {
         const meal = savedMeals.find((item) => item.id === target.dataset.id);
         if (meal && window.confirm(`Delete ${meal.name}?`)) {
-          softDeleteLibraryItem('saved-meal', meal.id);
-          showFoodLibraryMessage('Saved meal deleted.');
+          if (softDeleteLibraryItem('saved-meal', meal.id)) {
+            foodLibraryError = '';
+            showFoodLibraryMessage('Saved meal deleted.');
+          } else {
+            foodLibraryError = LIBRARY_SAVE_ERROR;
+            clearFoodLibraryMessage();
+          }
           renderFoodLibrary();
         }
       }
@@ -11570,7 +11760,8 @@
             authMessage = '';
             authError = result?.error || '';
             syncStatus = syncRepository.getSyncStatus();
-            renderInitialRoute();
+            if (authError) renderSignIn();
+            else renderInitialRoute();
           })
           .catch((error) => {
             authMessage = '';
@@ -11581,6 +11772,7 @@
         return;
       }
       if (event.target.matches('[data-device-identity-form]')) {
+        if (isLimitedMode()) return;
         const value = event.target.elements.deviceIdentity.value;
         if (!value) {
           renderDeviceIdentitySetup('Choose who normally uses this device.');
@@ -11591,6 +11783,7 @@
         renderInitialRoute();
         return;
       }
+      if (isLimitedMode()) return;
       if (!shouldShowProtectedApp()) {
         renderInitialRoute();
         return;
@@ -11611,7 +11804,8 @@
       }
     }, true);
     root.addEventListener('input', (event) => {
-      if (!shouldShowProtectedApp()) return;
+      const limited = isLimitedMode();
+      if (!shouldShowProtectedApp() && !limited) return;
       if (mealBuilderState && event.target.name === 'mealBuilderName') {
         mealBuilderState.name = event.target.value;
         mealBuilderState.error = '';
@@ -11675,23 +11869,24 @@
       }
       const planForm = event.target.closest('[data-plan-editor]');
       if (planForm) {
-        rememberPlanDraftFromSettingsForm(planForm);
+        if (!limited) rememberPlanDraftFromSettingsForm(planForm);
         return;
       }
       const form = event.target.closest('[data-lee-lee-editor]');
       if (!form) return;
+      if (limited && currentEditor?.calculatorSession?.context !== 'standalone') return;
       if (event.target.closest('[data-carb-item-editor]')) { refreshCarbItemPreview(form); return; }
       if (event.target.name === 'carbFoodSearch') {
         refreshCarbCalculatorLibrarySearch(form);
         return;
       }
-      if (event.target.name === 'mealCarbs') {
+      if (!limited && event.target.name === 'mealCarbs') {
         currentEditor.mealComponents = [];
         // A manually replaced total becomes the starting amount next time.
         currentEditor.carbCalculatorRows = [];
         currentEditor.calculatorSession.initialized = false;
       }
-      if (event.target.name === 'insulinUnits') {
+      if (!limited && event.target.name === 'insulinUnits') {
         form.dataset.userEditedInsulin = 'true';
         delete form.dataset.autofilledInsulin;
         delete form.dataset.autofilledInsulinUnits;
@@ -11703,7 +11898,8 @@
       updateEditorState(form);
     });
     root.addEventListener('change', (event) => {
-      if (!shouldShowProtectedApp()) return;
+      const limited = isLimitedMode();
+      if (!shouldShowProtectedApp() && !limited) return;
       const foodLibraryPanel = event.target.closest('[data-food-library-editor]');
       if (foodLibraryPanel) {
         currentEditor.foodLibraryEditorDraft = collectFoodLibraryEditorDraft(foodLibraryPanel);
@@ -11711,20 +11907,21 @@
         return;
       }
       const confirmCheck = event.target.closest('[data-plan-confirm-check]');
-      if (confirmCheck) {
+      if (confirmCheck && !limited) {
         const confirmButton = root.querySelector('[data-action="confirm-plan"]');
         if (confirmButton) confirmButton.disabled = !confirmCheck.checked;
         return;
       }
       const planForm = event.target.closest('[data-plan-editor]');
       if (planForm) {
-        rememberPlanDraftFromSettingsForm(planForm);
+        if (!limited) rememberPlanDraftFromSettingsForm(planForm);
         return;
       }
       const form = event.target.closest('[data-lee-lee-editor]');
       if (!form) return;
+      if (limited && currentEditor?.calculatorSession?.context !== 'standalone') return;
       if (event.target.closest('[data-carb-item-editor]')) { refreshCarbItemPreview(form); return; }
-      if (event.target.name === 'eventType') {
+      if (!limited && event.target.name === 'eventType') {
         currentEditor.carbCalculatorRows = collectCarbCalculatorRowsFromForm(form);
         renderEditor({
           mode: currentEditor?.mode || 'log-entry',
@@ -11738,7 +11935,7 @@
         });
         return;
       }
-      if (event.target.name === 'type') {
+      if (!limited && event.target.name === 'type') {
         const previousType = currentEditor.type;
         const nextType = event.target.value;
         if (currentEditor.id && ((previousType === 'Low Glucose') !== (nextType === 'Low Glucose'))) {
@@ -11806,7 +12003,7 @@
     });
     root.addEventListener('keydown', (event) => {
       if (currentEditor?.carbCalculatorMealEditorOpen) return;
-      const lowDialog = root.querySelector('[data-low-dialog]');
+      const lowDialog = shouldShowProtectedApp() ? root.querySelector('[data-low-dialog]') : null;
       if (lowDialog && event.key === 'Escape') {
         event.preventDefault();
         lowDialog.querySelector('[data-action="low-back-initial"], [data-action="low-done"]')?.click();
@@ -11819,7 +12016,7 @@
         buttons[(index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
         return;
       }
-      if (!shouldShowProtectedApp()) return;
+      if (!shouldShowProtectedApp() && !isLimitedMode()) return;
       if (mealBuilderState && event.key === 'Escape') {
         event.preventDefault();
         if (mealBuilderState.view === 'picker') {
@@ -11848,7 +12045,7 @@
         }
         return;
       }
-      if (currentEditor?.mode === 'pre-meal-stop-confirm') {
+      if (shouldShowProtectedApp() && currentEditor?.mode === 'pre-meal-stop-confirm') {
         if (event.key === 'Escape') {
           event.preventDefault();
           root.querySelector('.lee_lee_diabetes_pre_meal_timer_modal')?.remove();
@@ -11868,7 +12065,7 @@
           return;
         }
       }
-      if (historyFilterSheetOpen && event.key === 'Escape') {
+      if (shouldShowProtectedApp() && historyFilterSheetOpen && event.key === 'Escape') {
         event.preventDefault();
         closeHistoryFilters();
         return;
@@ -11921,12 +12118,13 @@
         return;
       }
       if (event.defaultPrevented || handleCarbCalculatorCarbsTab(event)) return;
-      trapHistorySheetFocus(event);
+      if (shouldShowProtectedApp()) trapHistorySheetFocus(event);
     });
     window.addEventListener('storage', handleExternalStorageUpdate);
     window.addEventListener('online', () => {
       if (window.LandoWorldBuildMetadata?.environment === 'local-auth-preview') return;
-      if (shouldAutomaticallyContinueMigration()) scheduleMigrationContinuation(250);
+      refreshLimitedAuth();
+      if (shouldShowProtectedApp() && shouldAutomaticallyContinueMigration()) scheduleMigrationContinuation(250);
     });
     requestPersistentStorage();
     renderInitialRoute();
@@ -12030,6 +12228,7 @@
     resetTodayEntryScroll,
     enter() {
       updateAccessBoundary(syncRepository?.getSyncStatus?.() || syncStatus);
+      refreshLimitedAuth();
       if (!shouldShowProtectedApp() || getGateRoot()?.querySelector('[data-auth-form], [data-access-gate]')) renderInitialRoute();
     },
   };

@@ -2390,6 +2390,23 @@
   font-weight: 600;
 }
 
+.lee_lee_diabetes_limited_banner {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--lee-lee-border-strong);
+  border-radius: 8px;
+  background: rgb(var(--lee-lee-accent-rgb) / 10%);
+  color: var(--lee-lee-text);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.lee_lee_diabetes_limited_banner strong {
+  color: var(--lee-lee-green);
+}
+
 .lee_lee_diabetes_status_grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3097,6 +3114,10 @@
   background: rgb(28 28 30 / 94%);
   box-shadow: 0 -10px 30px rgb(0 0 0 / 18%);
   backdrop-filter: blur(16px);
+}
+
+.lee_lee_diabetes_bottom_nav.lee_lee_diabetes_bottom_nav--limited {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .lee_lee_diabetes_bottom_nav_button {

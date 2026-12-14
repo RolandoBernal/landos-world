@@ -30,6 +30,8 @@ Carbs are informational/training-only in this version. They are not used in dose
 
 The tracker is protected behind email/password Supabase sign-in. Family devices use the same shared app account.
 
+Limited mode: if a device signed in successfully before but its session has expired and cannot refresh (for example, offline at mealtime), only the standalone Carb Calculator and Foods open, under a "Limited Mode" banner with a reduced Carb Calc / Foods / Sign in nav. Records, history, reports, settings, insulin plans, the entry editor, and sensor stay locked until sign-in succeeds. Food and meal changes made in limited mode save on the device and queue; they upload only after usable authentication is restored. A device that has never signed in, or that signed out, gets the normal sign-in screen instead.
+
 Each device also stores a local label:
 
 - Rolando

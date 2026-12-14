@@ -7,10 +7,33 @@
       && session.expires_at * 1000 > now;
   }
 
-  function resolveAccessState({ environment, authResolved, configured, signedIn } = {}) {
+  function resolveAccessState({ environment, authResolved, configured, signedIn, hasStoredSession, productionDataDisabled } = {}) {
     if (environment === 'local-device') return 'local-development-authorized';
     if (!authResolved) return 'resolving';
-    return configured && signedIn ? 'production-authorized' : 'denied';
+    if (configured && signedIn) return 'production-authorized';
+    // Limited mode: this device signed in successfully before and Supabase's
+    // persisted session is still here, but no usable token right now.
+    if (configured && hasStoredSession && !productionDataDisabled) return 'offline-calculator';
+    return 'denied';
+  }
+
+  // Shape-only check of the session Supabase itself persists
+  // (sb-<project-ref>-auth-token). Returns a boolean; token values are
+  // never logged, copied, or returned. Any format change fails closed.
+  function hasStoredSession() {
+    try {
+      const config = getConfig();
+      if (!config.configured) return false;
+      const ref = new URL(config.url).hostname.split('.')[0];
+      if (!ref) return false;
+      const raw = localStorage.getItem(`sb-${ref}-auth-token`);
+      if (!raw) return false;
+      const stored = JSON.parse(raw);
+      return typeof stored?.refresh_token === 'string' && stored.refresh_token.length > 0
+        && Boolean(stored?.user?.id);
+    } catch (error) {
+      return false;
+    }
   }
 
   function describeSignInError(error) {
@@ -1315,6 +1338,7 @@
         productionDataDisabled: isAuthenticationPreview(),
         sensorPreviewEnabled: isSensorAuthenticationPreview(),
         signedIn: isUsableSession(session),
+        hasStoredSession: hasStoredSession(),
         authResolved,
         deviceIdentity: getDeviceIdentity(),
         pendingCount: totalPendingCount,
@@ -1569,6 +1593,33 @@
       return session;
     }
 
+    // Authenticated sync may only start from a usable (unexpired) session.
+    // An expired in-memory session still carries user.id, so user.id alone
+    // is never proof. Refresh first; process pending work only after
+    // usable authentication is restored.
+    async function ensureUsableSession(client) {
+      if (isUsableSession(session)) return true;
+      if (!client) return false;
+      try {
+        await refreshSession(client);
+      } catch (error) {
+        return false;
+      }
+      return isUsableSession(session);
+    }
+
+    async function refreshAuthSession() {
+      if (isLocalDeviceDevelopment() || isAuthenticationPreview()) return getSyncStatus();
+      try {
+        const client = await ensureClient();
+        if (client) await ensureUsableSession(client);
+      } catch (error) {
+        // Still limited/denied; status emit below carries the truth.
+      }
+      emit();
+      return getSyncStatus();
+    }
+
     async function initialize() {
       if (initialized) return getSyncStatus();
       initialized = true;
@@ -1584,7 +1635,7 @@
           client.auth.onAuthStateChange((_event, nextSession) => {
             acceptSession(nextSession);
             emit();
-            if (session && !isAuthenticationPreview()) {
+            if (isUsableSession(session) && !isAuthenticationPreview()) {
               reconcile().catch(() => {});
               reconcileSharedSettings().catch(() => {});
               reconcileFoodLibrary().catch(() => {});
@@ -1599,7 +1650,7 @@
           const { data, error } = await client.auth.getSession();
           if (error) throw error;
           if (revision === sessionRevision) acceptSession(data?.session);
-      if (session && !isAuthenticationPreview()) {
+      if (isUsableSession(session) && !isAuthenticationPreview()) {
         subscribeRealtime();
         subscribeSharedSettingsRealtime();
         await reconcile();
@@ -1797,7 +1848,7 @@
         const currentSession = await refreshSession(client);
         attempt.auth = {
           checked: true,
-          valid: Boolean(currentSession?.user?.id),
+          valid: isUsableSession(currentSession),
           userIdAvailable: Boolean(currentSession?.user?.id),
           expiresAt: currentSession?.expires_at || currentSession?.expiresAt || null,
           error: '',
@@ -1815,24 +1866,15 @@
           category: 'authentication',
           error: details,
         }));
-        setQueue([
-          ...skipped,
-          ...currentQueue.map((operation) => ({
-            ...operation,
-            retryCount: Number(operation.retryCount || 0) + 1,
-            lastErrorCategory: 'authentication',
-            lastErrorCode: details.code,
-            lastErrorMessage: details.message,
-            lastAttemptAt: nowIso(),
-            state: 'needs-attention',
-          })),
-        ]);
+        // No usable authentication: pending work stays exactly as queued
+        // until a later refresh/sign-in restores it. Never mark it
+        // needs-attention merely because the token could not refresh.
         setMetadata({ lastError: 'Sign in again to sync pending records.' });
         logSyncAttempt(attempt);
         emit();
         return getSyncStatus();
       }
-      if (!session?.user?.id) {
+      if (!isUsableSession(session)) {
         currentQueue.forEach((operation) => recordAttemptItem(attempt, operation, 'failed', {
           category: 'authentication',
           error: { code: '', status: null, message: 'No authenticated Supabase session.', details: '', hint: '' },
@@ -1975,7 +2017,7 @@
 
     async function fetchRemoteRecord(recordId) {
       const client = await ensureClient();
-      if (client && session?.user?.id) {
+      if (client && isUsableSession(session)) {
         const { data } = await client
           .from(REMOTE_RECORDS_TABLE)
           .select('*')
@@ -1989,7 +2031,7 @@
 
     async function inspectRemoteRecord(recordId) {
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return { state: 'unknown', error: 'No authenticated client.' };
+      if (!client || !isUsableSession(session)) return { state: 'unknown', error: 'No authenticated client.' };
       const { data, error } = await client
         .from(REMOTE_RECORDS_TABLE)
         .select('*')
@@ -2019,7 +2061,7 @@
     async function reconcile(options = {}) {
       if (isAuthenticationPreview()) return getSyncStatus();
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return getSyncStatus();
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return getSyncStatus();
       const { data, error } = await client
         .from(REMOTE_RECORDS_TABLE)
         .select('*')
@@ -2039,7 +2081,7 @@
     async function fetchSharedSettings() {
       if (isAuthenticationPreview()) return null;
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return null;
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return null;
       const { data, error } = await client
         .from(REMOTE_SHARED_SETTINGS_TABLE)
         .select('*')
@@ -2083,7 +2125,7 @@
     async function reconcileSharedSettings() {
       if (isAuthenticationPreview()) return getSyncStatus();
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return getSyncStatus();
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return getSyncStatus();
       try {
         const remoteSettings = await fetchSharedSettings();
         if (remoteSettings) {
@@ -2214,7 +2256,7 @@
     async function appendSettingsAuditEvent(event, status) {
       if (isAuthenticationPreview()) return;
       const client = await ensureClient();
-      if (!client || !session?.user?.id || !event?.eventId) return;
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client)) || !event?.eventId) return;
       await client.rpc('append_lee_lee_settings_audit_event', {
         p_audit_event: auditEventToRemote(event, session.user.id, status, null),
       });
@@ -2224,7 +2266,7 @@
     async function reconcileSettingsAudit() {
       if (isAuthenticationPreview()) return getSyncStatus();
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return getSettingsAuditHistory();
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return getSettingsAuditHistory();
       const { data, error } = await client
         .from(REMOTE_SETTINGS_AUDIT_TABLE)
         .select('*')
@@ -2308,7 +2350,7 @@
       const stop = (reason) => ({ ok: false, reason });
       if (!navigator.onLine || processingSharedSettings || processSharedSettingsQueuePromise) return stop('Wait until online and synchronization is idle.');
       const client = await ensureClient();
-      if (!client || !session?.user?.id || isAuthenticationPreview() || isLocalDeviceDevelopment()) return stop('Sign in to production before recovery.');
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client)) || isAuthenticationPreview() || isLocalDeviceDevelopment()) return stop('Sign in to production before recovery.');
       if (!DEVICE_USERS.filter(name => name !== 'Unknown').includes(getDeviceIdentity())) return stop('Select your device profile before recovery.');
       if (getConflicts().some(item => item.recordId === 'shared-settings')) return stop('A settings conflict requires explicit review.');
       const recoveryUserId = session.user.id;
@@ -2386,7 +2428,7 @@
       if (isAuthenticationPreview()) return getSyncStatus();
       if (processingSharedSettings || !navigator.onLine) return getSyncStatus();
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return getSyncStatus();
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return getSyncStatus();
       processingSharedSettings = true;
       emit();
       // Process the current head in order. A failed/blocked predecessor must never
@@ -2593,7 +2635,7 @@
     async function reconcileFoodLibrary() {
       if (isAuthenticationPreview()) return getSyncStatus();
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return getSyncStatus();
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return getSyncStatus();
       try {
         const [{ data: foodRows, error: foodError }, { data: mealRows, error: mealError }] = await Promise.all([
           client.from(REMOTE_FOODS_TABLE).select('*').eq('user_id', session.user.id).order('updated_at', { ascending: false }),
@@ -2623,7 +2665,7 @@
       if (isAuthenticationPreview()) return getSyncStatus();
       if (processingFoodLibrary || !navigator.onLine) return getSyncStatus();
       const client = await ensureClient();
-      if (!client || !session?.user?.id) return getSyncStatus();
+      if (!client || !(isUsableSession(session) || await ensureUsableSession(client))) return getSyncStatus();
       processingFoodLibrary = true;
       emit();
       const remaining = [];
@@ -2668,7 +2710,7 @@
 
     function subscribeRealtime() {
       if (isAuthenticationPreview()) return;
-      if (!supabaseClient || !session?.user?.id || realtimeChannel) return;
+      if (!supabaseClient || !isUsableSession(session) || realtimeChannel) return;
       setMetadata({ realtimeStatus: 'connecting' });
       realtimeChannel = supabaseClient
         .channel('lee-lee-records')
@@ -2694,7 +2736,7 @@
 
     function subscribeSharedSettingsRealtime() {
       if (isAuthenticationPreview()) return;
-      if (!supabaseClient || !session?.user?.id || sharedSettingsChannel) return;
+      if (!supabaseClient || !isUsableSession(session) || sharedSettingsChannel) return;
       sharedSettingsChannel = supabaseClient
         .channel('lee-lee-shared-settings')
         .on(
@@ -2996,24 +3038,30 @@
 
     if (!isAuthenticationPreview()) {
       globalThis.addEventListener?.('online', () => {
-        processQueue().catch(() => {});
-        processSharedSettingsQueue().catch(() => {});
-        processFoodLibraryQueue().catch(() => {});
+        refreshAuthSession().then(() => {
+          processQueue().catch(() => {});
+          processSharedSettingsQueue().catch(() => {});
+          processFoodLibraryQueue().catch(() => {});
+        }).catch(() => {});
       });
       globalThis.addEventListener?.('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
-          reconcile().catch(() => {});
-          reconcileSharedSettings().catch(() => {});
-          reconcileSettingsAudit().catch(() => {});
-          reconcileFoodLibrary().catch(() => {});
+          refreshAuthSession().then(() => {
+            reconcile().catch(() => {});
+            reconcileSharedSettings().catch(() => {});
+            reconcileSettingsAudit().catch(() => {});
+            reconcileFoodLibrary().catch(() => {});
+          }).catch(() => {});
         }
       });
       globalThis.setInterval?.(() => {
         if (session) {
-          reconcile().catch(() => {});
-          reconcileSharedSettings().catch(() => {});
-          reconcileSettingsAudit().catch(() => {});
-          reconcileFoodLibrary().catch(() => {});
+          refreshAuthSession().then(() => {
+            reconcile().catch(() => {});
+            reconcileSharedSettings().catch(() => {});
+            reconcileSettingsAudit().catch(() => {});
+            reconcileFoodLibrary().catch(() => {});
+          }).catch(() => {});
         }
       }, 5 * 60 * 1000);
     }
@@ -3024,6 +3072,7 @@
         return { uid: session.user.id, client: supabaseClient };
       },
       initialize,
+      refreshAuthSession,
       signIn,
       signOut,
       sendPasswordReset,
@@ -3086,6 +3135,7 @@
     createAuthenticationPreviewTransport,
     restrictAuthenticationPreviewClient,
     isUsableSession,
+    hasStoredSession,
     resolveAccessState,
     describeSignInError,
     createRepository,

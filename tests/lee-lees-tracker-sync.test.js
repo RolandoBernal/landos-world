@@ -461,6 +461,86 @@ test('LLT access authority distinguishes resolving, usable production, denied, a
   assert.equal(isUsableSession(null), false);
 });
 
+test('limited mode access state requires a stored session and stays out of auth preview', () => {
+  const { resolveAccessState } = createSyncContext().LeeLeeTrackerSync;
+  const base = { environment: 'production', authResolved: true, configured: true, signedIn: false };
+  assert.equal(resolveAccessState({ ...base, hasStoredSession: true }), 'offline-calculator');
+  assert.equal(resolveAccessState({ ...base, hasStoredSession: false }), 'denied');
+  assert.equal(resolveAccessState({ ...base, hasStoredSession: true, productionDataDisabled: true }), 'denied');
+  assert.equal(resolveAccessState({ ...base, signedIn: true, hasStoredSession: true }), 'production-authorized');
+  assert.equal(resolveAccessState({ ...base, authResolved: false, hasStoredSession: true }), 'resolving');
+  assert.equal(resolveAccessState({ ...base, configured: false, hasStoredSession: true }), 'denied');
+});
+
+test('stored-session signal is shape-only and derives the Supabase storage key from the configured URL', () => {
+  const config = { url: 'https://example.supabase.co', publishableKey: 'a'.repeat(32) };
+  const check = (seed) => createSyncContext({ config, localStorage: createLocalStorage(seed) })
+    .LeeLeeTrackerSync.hasStoredSession();
+  assert.equal(check({}), false);
+  assert.equal(check({ 'sb-example-auth-token': JSON.stringify({ refresh_token: 'synthetic', user: { id: 'user-1' } }) }), true);
+  assert.equal(check({ 'sb-example-auth-token': JSON.stringify({ user: { id: 'user-1' } }) }), false);
+  assert.equal(check({ 'sb-example-auth-token': JSON.stringify({ refresh_token: '', user: { id: 'user-1' } }) }), false);
+  assert.equal(check({ 'sb-example-auth-token': JSON.stringify({ refresh_token: 'synthetic', user: {} }) }), false);
+  assert.equal(check({ 'sb-example-auth-token': 'not-json' }), false);
+  assert.equal(check({ 'sb-other-auth-token': JSON.stringify({ refresh_token: 'synthetic', user: { id: 'user-1' } }) }), false);
+});
+
+test('expired session with a stored session resolves to limited mode and initiates no authenticated sync', async () => {
+  const supabase = createMockSupabase([], { userId: 'user-1' });
+  let dataCalls = 0;
+  const originalFrom = supabase.client.from.bind(supabase.client);
+  supabase.client.from = (...args) => { dataCalls += 1; return originalFrom(...args); };
+  supabase.client.rpc = () => { dataCalls += 1; return Promise.resolve({ data: null, error: null }); };
+  supabase.client.channel = () => { dataCalls += 1; throw new Error('realtime must not start'); };
+  let usable = false;
+  supabase.client.auth.getSession = () => Promise.resolve({
+    data: { session: { user: { id: 'user-1' }, expires_at: Math.floor(Date.now() / 1000) + (usable ? 3600 : -60) } },
+    error: null,
+  });
+  const localStorage = createLocalStorage({
+    'sb-example-auth-token': JSON.stringify({ refresh_token: 'synthetic', user: { id: 'user-1' } }),
+  });
+  const context = createSyncContext({
+    supabase,
+    localStorage,
+    config: { url: 'https://example.supabase.co', publishableKey: 'a'.repeat(32) },
+    buildMetadata: { environment: 'production' },
+  });
+  const store = createDocumentStore({ records: [] });
+  store.getDocument = () => ({ schemaVersion: 1, records: [], foodLibrary: [], savedMeals: [], settings: {}, insulinPlans: [], metadata: {} });
+  const repo = context.LeeLeeTrackerSync.createRepository({
+    ...store,
+    normalizeFood: (item) => (item?.name ? { ...item } : null),
+    normalizeSavedMeal: (item) => (item?.name ? { ...item } : null),
+  });
+  await repo.initialize();
+  const status = repo.getSyncStatus();
+  assert.equal(status.authResolved, true);
+  assert.equal(status.signedIn, false);
+  assert.equal(status.hasStoredSession, true);
+  assert.equal(context.LeeLeeTrackerSync.resolveAccessState({ environment: 'production', ...status }), 'offline-calculator');
+
+  // Queueing locally is allowed in limited mode; processing is not.
+  repo.queueFoodUpsert({ id: 'food-1', name: 'Synthetic Snack', carbs: 12, createdAt: '2026-12-14T12:00:00.000Z', updatedAt: '2026-12-14T12:00:00.000Z', version: 1 });
+  repo.queueUpsert(record());
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await repo.syncNow();
+  await repo.processQueue();
+  await repo.processFoodLibraryQueue();
+  await repo.processSharedSettingsQueue();
+  assert.equal(dataCalls, 0, 'expired session must not initiate authenticated requests');
+  assert.equal(repo.getSyncStatus().foodLibraryPendingCount, 1);
+  assert.equal(repo.getSyncStatus().recordPendingCount, 1);
+
+  // Once usable authentication is restored, pending work processes.
+  usable = true;
+  await repo.refreshAuthSession();
+  assert.equal(repo.getSyncStatus().signedIn, true);
+  await repo.processFoodLibraryQueue();
+  assert.equal(repo.getSyncStatus().foodLibraryPendingCount, 0);
+  assert.equal(supabase.client.foodRows.length, 1);
+});
+
 test('LLT sign-in failures use safe credential, network, rate-limit, and generic messages', () => {
   const { describeSignInError } = createSyncContext().LeeLeeTrackerSync;
   assert.match(describeSignInError({ code: 'invalid_credentials', status: 400 }), /wasn't accepted/);
