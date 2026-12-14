@@ -485,6 +485,51 @@ body {
   font-size: 0.9rem;
 }
 
+.lando_privacy_policy_link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--color-border-soft);
+  border-radius: 12px;
+  background: var(--color-surface-soft);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.lando_privacy_policy_link:hover {
+  background: var(--color-surface-elevated);
+}
+
+.lando_privacy_policy_link:focus-visible {
+  outline: 2px solid var(--color-text-strong);
+  outline-offset: 3px;
+}
+
+.lando_privacy_policy_title {
+  display: block;
+  color: var(--color-text-strong);
+  font-weight: 600;
+}
+
+.lando_privacy_policy_description {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.lando_privacy_policy_chevron {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
 .appearance_segmented_control {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1486,6 +1531,6 @@ body.is-child-app-active .pwa_network_status {
 .digit_clock_menu_toggle[aria-expanded="true"] svg { transform: none !important; animation: none !important; }
 
 .pwa_toast--update .pwa_update_actions button { min-height: 52px; border-radius: 9999px; }
-.pwa_cache_button { width: 100%; min-height: 52px; border-radius: 9999px; }
+.pwa_cache_button { width: 100%; min-height: 48px; border-radius: 12px; }
 
 .pwa_update_actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }

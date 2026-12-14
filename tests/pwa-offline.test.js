@@ -401,7 +401,8 @@ test('ecosystem settings links to the privacy policy', () => {
   const dailyBriefingStart = html.indexOf('id="daily-chief-briefing-view"');
   const settingsView = html.slice(settingsViewStart, dailyBriefingStart);
 
-  assert.match(settingsView, /<a href="privacy-policy\.html">Privacy Policy<\/a>/);
+  assert.match(settingsView, /<a class="lando_privacy_policy_link" href="privacy-policy\.html">/);
+  assert.match(settingsView, /<span class="lando_privacy_policy_title">Privacy Policy<\/span>/);
   assert.match(privacyPolicy, /<a href="\.\/">← Back to Lando's World<\/a>/);
 });
 

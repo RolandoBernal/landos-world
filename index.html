@@ -142,7 +142,13 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       <div id="pwa-offline-settings" aria-live="polite"></div>
       <section class="lando_settings_panel" aria-labelledby="lando-privacy-title">
         <div class="lando_settings_panel_header"><h2 id="lando-privacy-title">Privacy</h2></div>
-        <p><a href="privacy-policy.html">Privacy Policy</a></p>
+        <a class="lando_privacy_policy_link" href="privacy-policy.html">
+          <span class="lando_privacy_policy_text">
+            <span class="lando_privacy_policy_title">Privacy Policy</span>
+            <span class="lando_privacy_policy_description">How Lando's World handles your data.</span>
+          </span>
+          <span class="lando_privacy_policy_chevron" aria-hidden="true">›</span>
+        </a>
       </section>
     </main>
   </div>
