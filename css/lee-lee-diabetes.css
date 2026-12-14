@@ -4300,5 +4300,6 @@ dialog.lee_lee_diabetes_carb_calc_layer::backdrop { background: transparent; }
 :root [data-device-identity-form] .lee_lee_diabetes_actions .lee_lee_diabetes_button--primary {
   border-color: var(--lee-lee-accent);
   background: var(--lee-lee-accent);
-  color: #ffffff;
+  /* Text color stays the shared primary black: white on this green is
+     2.89:1 and fails WCAG AA. */
 }
