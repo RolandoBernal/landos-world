@@ -473,7 +473,14 @@
     root.scrollTop = 0;
     root.scrollLeft = 0;
     root.querySelectorAll('[data-modal-scroll-container], [data-carb-calculator-body], [data-food-library-fields], [data-history-filter-draft]').forEach(node => { node.scrollTop = 0; node.scrollLeft = 0; });
-    window.scrollTo?.(0, 0);
+    // Only scroll the document when the tracker is the shell's active
+    // view. The first render lands after async initialization (Supabase
+    // session + reconciliation), by which time the reader may already
+    // have scrolled the home grid; resetting then yanks the launcher
+    // back to the first card. Entering the tracker still starts at the
+    // top via the shell's route reset and resetTodayEntryScroll.
+    const trackerView = document.getElementById('lee-lees-tracker-view');
+    if (!trackerView || !trackerView.hidden) window.scrollTo?.(0, 0);
     const nav = root.querySelector('.lee_lee_diabetes_nav_shell');
     nav?.classList.remove('is-scroll-hidden');
     if (nav) nav.dataset.scrollAnchor = '0';
