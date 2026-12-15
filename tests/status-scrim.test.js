@@ -6,7 +6,7 @@ import test from 'node:test';
 const source = await readFile(new URL('../js/status-scrim.js', import.meta.url), 'utf8');
 function setup({ installed = true, media = false, pathname = '/', hash = '#/', viewport = null, capacitor = null } = {}) {
   const properties = new Map();
-  const root = { dataset: {}, style: { setProperty: (key, value) => properties.set(key, value), removeProperty: key => properties.delete(key) } };
+  const root = { dataset: {}, style: { setProperty: (key, value) => properties.set(key, value), getPropertyValue: key => properties.get(key) || '', removeProperty: key => properties.delete(key) } };
   const events = {};
   const display = { matches: media, addEventListener: (name, fn) => { events[name] = fn; } };
   const location = { pathname, hash };
@@ -69,11 +69,22 @@ test('native frost is gated behind the native flag and the PWA cover stays opaqu
   assert.match(css, /:root\[data-status-app\]\[data-native-app\] body::after \{[^}]*color-mix\(in srgb, var\(--status-surface\) 84%, transparent\)/);
 });
 
-test('status cover remains anchored without visual-viewport scroll offsets', async () => {
+test('LLT status cover follows keyboard viewport panning and clears on exit', async () => {
   const css = await readFile(new URL('../css/status-scrim.css', import.meta.url), 'utf8');
   assert.match(css, /position: fixed; inset: 0 0 auto/);
-  assert.doesNotMatch(css + source, /status-viewport-top|offsetTop/);
-  const state = setup({ hash: '#/lee-lees-tracker', viewport: { offsetTop: 120 } });
-  assert.equal(state.root.dataset.statusApp, 'llt');
-  assert.equal(state.properties.size, 0);
+  assert.match(css, /:root\[data-status-app="llt"\] body::after \{\n  top: var\(--status-viewport-top, 0px\);\n\}/);
+  const listeners = {};
+  const viewport = { offsetTop: 0, addEventListener: (name, fn) => { listeners[name] = fn; } };
+  const state = setup({ hash: '#/lee-lees-tracker', viewport });
+  for (const offset of [90, 150, 35, 0]) {
+    viewport.offsetTop = offset;
+    listeners.resize(); listeners.scroll();
+    assert.equal(state.properties.get('--status-viewport-top'), `${offset}px`);
+  }
+  viewport.offsetTop = 120;
+  state.location.hash = '#/weather'; state.events.hashchange();
+  listeners.scroll();
+  assert.equal(state.properties.has('--status-viewport-top'), false);
+  state.location.hash = '#/lee-lees-tracker'; state.events.hashchange();
+  assert.equal(state.properties.get('--status-viewport-top'), '120px');
 });

@@ -1546,7 +1546,7 @@ test('settings UI exposes bedtime long-acting dose control', () => {
 });
 
 test('settings UI exposes configurable dose rounding controls', () => {
-  assert.match(trackerSource, /<form class="lee_lee_diabetes_editor" data-plan-editor novalidate>/);
+  assert.match(trackerSource, /<form class="lee_lee_diabetes_editor" data-plan-editor data-preserve-document-scroll-on-viewport-pan novalidate>/);
   assert.match(trackerSource, /Dose Rounding/);
   assert.match(trackerSource, /name="doseRoundingMode"/);
   assert.match(trackerSource, /Dose Increment/);

@@ -1437,7 +1437,7 @@
     bindCarbCalculatorSession(currentEditor, standaloneCarbCalculatorSession);
     renderTrackerScreen(root, `${renderCarbCalculatorPageTop()}
       <section id="lee-lee-carb-calc-panel" aria-label="Carb Calculator">
-        <form data-lee-lee-editor data-standalone-calculator>
+        <form data-lee-lee-editor data-standalone-calculator data-preserve-document-scroll-on-viewport-pan>
           ${renderCarbCalculator(currentEditor.carbCalculatorRows)}
         </form>
       </section>
@@ -5172,7 +5172,7 @@
     renderTrackerScreen(root, `
       ${renderTrackerTop({ active: 'foods', kicker: 'Food Library', title: 'Foods' })}
       ${renderTrackerNav('foods')}
-      <section id="lee-lee-foods-panel" aria-label="Food and meal library">
+      <section id="lee-lee-foods-panel" data-preserve-document-scroll-on-viewport-pan aria-label="Food and meal library">
       ${currentEditor.foodLibraryEditorOpen || mealBuilderState ? '' : `<label class="lee_lee_diabetes_field lee_lee_diabetes_library_search">Search foods and meals<input class="lee_lee_diabetes_input" name="foodLibrarySearch" type="search" value="${escapeHtml(foodLibrarySearch)}" placeholder="Search your entire library" autocomplete="off"></label>`}
       ${foodLibraryError ? `<p class="lee_lee_diabetes_error">${escapeHtml(foodLibraryError)}</p>` : ''}
       ${currentEditor.foodLibraryEditorOpen || mealBuilderState ? '' : `<div data-food-library-discovery>${renderedFoodLibraryDiscovery}</div>`}
@@ -7513,7 +7513,8 @@
     requestAnimationFrame(() => {
       applyCarbCalculatorViewportFrame();
       const input = document.activeElement;
-      if (event?.type === 'resize' && input?.matches?.('input, textarea') && input.closest?.('[data-carb-calculator]')) {
+      if (event?.type === 'resize' && input?.matches?.('input, textarea') && input.closest?.('[data-carb-calculator]')
+        && !window.LandosWorldModalUtils?.hasUserScrollIntentFor?.(input)) {
         window.LandosWorldModalUtils?.ensureFocusedElementVisible?.(input, 14, input.closest('[data-modal-scroll-container]'));
       }
     });
@@ -9540,7 +9541,7 @@
     const temporaryEnds = splitDateTimeLocalValue(temporaryAdjustment.endsAt);
     const sharedSettingsStatus = getSharedSettingsStatus();
     const changedScreen = renderTrackerScreen(root, `
-      <form class="lee_lee_diabetes_editor" data-plan-editor novalidate>
+      <form class="lee_lee_diabetes_editor" data-plan-editor data-preserve-document-scroll-on-viewport-pan novalidate>
         ${renderTrackerTop({ active: 'settings', kicker: 'Lee-Lee’s Tracker', title: 'Settings' })}
         ${renderTrackerNav('settings')}
         ${renderAllSettingsDiagnosticsAction()}
