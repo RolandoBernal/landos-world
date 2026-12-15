@@ -7,7 +7,9 @@
 //    data-preserve-document-scroll-on-viewport-pan; the Foods page
 //    did not carry it, so the page fought every user scroll. The same
 //    audit found the standalone Carb Calculator and Settings editor
-//    missing it too (reproduced snapping back 353px and 310px).
+//    missing it too (reproduced snapping back 353px and 310px), and
+//    Reports snapped too. The watcher now honors deliberate user
+//    scroll intent on every surface, opt-out or not.
 // 2. iOS pans the visual viewport away from layout-viewport zero when
 //    the keyboard opens. The fixed status scrim stayed at layout top,
 //    leaving Foods content sharp and unblurred under the clock. LLT's
@@ -167,4 +169,65 @@ test('standalone Carb Calculator and Settings editors keep user scroll too', asy
   const settingsPosition = await scrollY();
   await fireViewportPan(page);
   expect(await scrollY()).toBe(settingsPosition);
+});
+
+test('every LLT screen keeps deliberate user scroll while a field is focused', async ({ page }) => {
+  await page.route('**/*', (route) => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.goto(`${baseURL}/#/lee-lees-tracker`);
+  await expect(page.locator('#lws-local-dev-badge')).toHaveText('LOCAL DEV');
+  const nav = page.getByLabel('Lee-Lee’s Tracker mobile navigation');
+  const scrollY = () => page.evaluate(() => window.scrollY);
+  const lengthen = () => page.addStyleTag({ content: '#lee-lee-diabetes-root::after { content: ""; display: block; height: 2200px; }' });
+  const expectDocumentScrollKept = async (selector, surface) => {
+    await page.evaluate((sel) => document.querySelector(sel).focus({ preventScroll: true }), selector);
+    await touchScroll(page, 600, surface);
+    await page.waitForTimeout(150);
+    const userPosition = await scrollY();
+    expect(userPosition).toBeGreaterThan(400);
+    await fireViewportPan(page);
+    expect(await scrollY()).toBe(userPosition);
+  };
+
+  // Today has no editable fields to fight over.
+  await expect(page.locator('#lee-lee-diabetes-root input:visible, #lee-lee-diabetes-root select:visible, #lee-lee-diabetes-root textarea:visible')).toHaveCount(0);
+
+  // Reports (no preserve opt-out; reproduced snapping 600 -> 546).
+  await nav.getByRole('button', { name: 'Reports', exact: true }).click();
+  await lengthen();
+  await expectDocumentScrollKept('[name="layout"]', '#lee-lee-diabetes-root');
+
+  // History filter sheet (its own scroll container).
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await nav.getByRole('button', { name: 'History', exact: true }).click();
+  await page.locator('[data-action="open-history-filters"]').click();
+  await page.addStyleTag({ content: '.lee_lee_diabetes_sheet { height: 400px; } .lee_lee_diabetes_sheet form { padding-bottom: 1200px; }' });
+  await page.evaluate(() => document.querySelector('[data-history-filter-sheet] [name="range"]').focus({ preventScroll: true }));
+  await page.evaluate(() => {
+    const sheet = document.querySelector('[data-history-filter-sheet]');
+    const fire = (type, y) => {
+      const event = new Event(type, { bubbles: true, composed: true });
+      Object.defineProperty(event, 'touches', { value: [{ clientX: 195, clientY: y }] });
+      sheet.dispatchEvent(event);
+    };
+    fire('touchstart', 420); fire('touchmove', 360);
+    sheet.scrollTop += 600;
+    fire('touchend', 420);
+  });
+  await page.waitForTimeout(150);
+  const sheetPosition = await page.evaluate(() => document.querySelector('[data-history-filter-sheet]').scrollTop);
+  expect(sheetPosition).toBeGreaterThan(400);
+  await fireViewportPan(page);
+  expect(await page.evaluate(() => document.querySelector('[data-history-filter-sheet]').scrollTop)).toBe(sheetPosition);
+  await page.locator('[data-action="cancel-history-filters"]').last().click();
+
+  // Log Entry and the Carb Calculator embedded in it.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator('[data-action="log-entry"]').first().click();
+  await lengthen();
+  await expectDocumentScrollKept('[name="bloodSugar"]', '[data-lee-lee-editor]');
+  await page.getByRole('button', { name: /Breakfast/ }).click();
+  await page.locator('[data-action="open-carb-calculator"]').click();
+  await expect(page.locator('[data-carb-calculator]')).toBeVisible();
+  await lengthen();
+  await expectDocumentScrollKept('[name="carbFoodSearch"]', '[data-carb-calculator]');
 });

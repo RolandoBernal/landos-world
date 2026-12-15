@@ -275,3 +275,48 @@ test('visual viewport panning still exposes focused controls inside an explicit 
   assert.equal(scrollOwner.scrollTop, 76);
   assert.equal(window.scrollY, 180);
 });
+
+test('user scroll intent wins on surfaces without the preserve opt-out', () => {
+  const { window, document, visualViewport } = createRuntime();
+  const input = {
+    parentElement: document.body,
+    matches(selector) { return selector.includes('input'); },
+    closest() { return null; },
+    getBoundingClientRect() { return { top: -240, bottom: -200 }; },
+  };
+  document.activeElement = input;
+  window.scrollY = 600;
+  document.dispatch('touchstart', { target: document.body, touches: [{ clientX: 120, clientY: 460 }] });
+  document.dispatch('touchmove', { target: document.body, touches: [{ clientX: 118, clientY: 410 }] });
+  assert.equal(window.LandosWorldModalUtils.hasUserScrollIntentFor(input), true);
+  window.dispatch('resize');
+  visualViewport.dispatch('resize');
+  visualViewport.dispatch('scroll');
+  assert.equal(window.scrollY, 600);
+});
+
+test('user scroll intent wins inside an explicit modal scroll owner', () => {
+  const { window, document, visualViewport } = createRuntime();
+  const scrollOwner = {
+    parentElement: document.body,
+    scrollTop: 240,
+    scrollHeight: 900,
+    clientHeight: 300,
+    matches(selector) { return selector === '[data-modal-scroll-container]'; },
+    getBoundingClientRect() { return { top: 0, bottom: 300 }; },
+  };
+  const input = {
+    parentElement: scrollOwner,
+    matches(selector) { return selector.includes('input'); },
+    closest() { return null; },
+    getBoundingClientRect() { return { top: -240, bottom: -200 }; },
+  };
+  document.activeElement = input;
+  document.dispatch('wheel', { target: scrollOwner, deltaY: 180 });
+  assert.equal(window.LandosWorldModalUtils.hasUserScrollIntentFor(input), true);
+  window.dispatch('resize');
+  visualViewport.dispatch('resize');
+  visualViewport.dispatch('scroll');
+  assert.equal(scrollOwner.scrollTop, 240);
+  assert.equal(window.scrollY, 180);
+});

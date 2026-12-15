@@ -148,21 +148,19 @@
   let userScrolledFocusedElement = null;
   let touchGestureStart = null;
 
-  function isDocumentScrollFocusTarget(element) {
-    return Boolean(element?.closest?.('[data-preserve-document-scroll-on-viewport-pan]'))
-      && !findExplicitModalScrollContainer(element);
+  function hasUserScrollIntentFor(element) {
+    return Boolean(element) && element === userScrolledFocusedElement;
   }
 
-  function elementFromEventTarget(target) {
-    if (target?.nodeType === 1) return target;
-    return target?.parentElement || null;
-  }
-
-  function markUserScrollIntent(eventTarget) {
+  function markUserScrollIntent() {
     const activeElement = document.activeElement;
-    if (!isDocumentScrollFocusTarget(activeElement)) return;
-    const target = elementFromEventTarget(eventTarget);
-    if (target?.closest?.('[data-modal-scroll-container], [data-modal-visual-viewport]')) return;
+    // A deliberate touch/wheel scroll wins on every surface — document
+    // pages, sheets, and modal scroll owners alike. Without this, the
+    // keyboard viewport-pan corrections below drag the user back to the
+    // focused field on any screen that forgot an opt-out attribute.
+    // Corrections still run before any user scroll (keyboard opening),
+    // and focus moving to another field clears the intent.
+    if (!isEditableControl(activeElement)) return;
     userScrolledFocusedElement = activeElement;
   }
 
@@ -183,6 +181,7 @@
 
   function scheduleFocusedElementVisibilityForViewportPan() {
     const activeElement = document.activeElement;
+    if (hasUserScrollIntentFor(activeElement)) return;
     const preservesDocumentScroll = activeElement?.closest?.('[data-preserve-document-scroll-on-viewport-pan]');
     if (preservesDocumentScroll && !findExplicitModalScrollContainer(activeElement)) return;
     scheduleFocusedElementVisibility();
@@ -197,7 +196,7 @@
     // continue to receive focused-control visibility corrections.
     window.visualViewport?.addEventListener?.('scroll', scheduleFocusedElementVisibilityForViewportPan, { passive: true });
     document.addEventListener?.('wheel', (event) => {
-      if (Math.abs(event.deltaY || 0) > 0) markUserScrollIntent(event.target);
+      if (Math.abs(event.deltaY || 0) > 0) markUserScrollIntent();
     }, { passive: true, capture: true });
     document.addEventListener?.('touchstart', (event) => {
       const touch = event.touches?.[0];
@@ -209,7 +208,7 @@
       const deltaX = touch.clientX - touchGestureStart.x;
       const deltaY = touch.clientY - touchGestureStart.y;
       if (Math.abs(deltaY) >= 8 && Math.abs(deltaY) > Math.abs(deltaX)) {
-        markUserScrollIntent(event.target);
+        markUserScrollIntent();
         touchGestureStart = { x: touch.clientX, y: touch.clientY };
       }
     }, { passive: true, capture: true });
@@ -224,5 +223,6 @@
     lockBackgroundScroll,
     unlockBackgroundScroll,
     ensureFocusedElementVisible,
+    hasUserScrollIntentFor,
   });
 })();

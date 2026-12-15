@@ -7513,7 +7513,8 @@
     requestAnimationFrame(() => {
       applyCarbCalculatorViewportFrame();
       const input = document.activeElement;
-      if (event?.type === 'resize' && input?.matches?.('input, textarea') && input.closest?.('[data-carb-calculator]')) {
+      if (event?.type === 'resize' && input?.matches?.('input, textarea') && input.closest?.('[data-carb-calculator]')
+        && !window.LandosWorldModalUtils?.hasUserScrollIntentFor?.(input)) {
         window.LandosWorldModalUtils?.ensureFocusedElementVisible?.(input, 14, input.closest('[data-modal-scroll-container]'));
       }
     });
