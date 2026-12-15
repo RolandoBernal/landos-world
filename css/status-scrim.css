@@ -23,6 +23,12 @@
   background: var(--status-surface);
   z-index: 2147483647; pointer-events: none;
 }
+/* LLT's keyboard can pan the visible viewport away from layout viewport
+   zero, carrying the fixed cover above the visible top. Follow that pan
+   so scrolled content stays frosted under the clock. */
+:root[data-status-app="llt"] body::after {
+  top: var(--status-viewport-top, 0px);
+}
 :root[data-status-app] .ecosystem_nav {
   padding-top: var(--status-content-inset);
 }
