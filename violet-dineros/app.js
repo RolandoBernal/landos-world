@@ -32,6 +32,9 @@ let sessionState = 'unknown'; // 'signed-in' | 'signed-out' | 'unavailable' | 'u
 let sessionUserId = null;
 let familyView = null; // { step, ... } while a Family Sharing screen is open
 let pendingFamilyRefresh = false;
+// Another tab rewrote the family doc: this instance's in-memory doc is
+// obsolete, so saves must reject until the pending refresh reloads it.
+let familyDocStale = false;
 let authListenerStarted = false;
 function saveFamilyUi() {
   try { localStorage.setItem(FAMILY_UI_KEY, JSON.stringify(familyUi)); } catch { /* non-fatal */ }
@@ -48,7 +51,14 @@ function deviceIdentity() {
   return 'Unknown';
 }
 function makeFamily() {
-  family = createFamilySync({ storage: localStorage, getConnection, deviceIdentity: deviceIdentity() });
+  const identity = deviceIdentity();
+  // Dispose the replaced instance so its realtime listeners die with it
+  // and it can never persist its obsolete doc over the new instance.
+  family?.dispose();
+  family = createFamilySync({ storage: localStorage, getConnection, deviceIdentity: identity });
+  // Re-arm realtime on the replacement (no-op while sharing is off, so
+  // local-only LWVD still makes no Supabase calls).
+  family.subscribeRealtime(refreshAfterSync).catch(() => {});
   return family;
 }
 // The one shared Supabase client/session (same as LLT). Only ever called
@@ -93,6 +103,18 @@ function refreshStateFromFamily() {
   const changed = JSON.stringify(copy) !== JSON.stringify(state);
   state = copy;
   return changed;
+}
+// Apply a deferred family refresh now: reload the instance from storage
+// (a cross-tab write may have replaced the doc) and re-base `state`.
+// Only call when no editor draft is open, or the draft is being closed
+// or discarded by the navigation that follows.
+function applyFamilyRefresh() {
+  if (!pendingFamilyRefresh) return false;
+  pendingFamilyRefresh = false;
+  familyDocStale = false;
+  makeFamily();
+  refreshStateFromFamily();
+  return true;
 }
 async function refreshSessionState() {
   if (!sharingConfigured()) { sessionState = 'unavailable'; sessionUserId = null; return null; }
@@ -214,6 +236,20 @@ function insufficientFundsMessage(next) {
 }
 function save(next) {
   if (usingFamily()) {
+    // Stale-editor guard: background sync may have advanced the family
+    // cache while this editor was open (refreshAfterSync defers the
+    // state/render refresh to protect typing). Saving the stale whole
+    // blob would diff against the newer cache and tombstone records
+    // pulled in the meantime. Reject without refreshing `state`, so a
+    // retry in this same editor — whose closures may still hold the
+    // old transaction/goal object — keeps rejecting instead of
+    // overwriting the remote change. Closing the editor applies the
+    // pending refresh (applyPendingSync); reopening shows fresh data.
+    if (familyDocStale || JSON.stringify(workingCopy()) !== JSON.stringify(state)) {
+      pendingFamilyRefresh = true;
+      showSaveError('This changed on another phone. Close this, reopen it, and make your change again so nothing is overwritten.');
+      return false;
+    }
     // Synced state: over-reservation after a merge is a warning state,
     // governed by the one shortfall rule for adds, edits, and deletes.
     if (!validSyncedState(next)) { showSaveError('This change could not be saved. Check the amounts and labels.'); return false; }
@@ -225,6 +261,7 @@ function save(next) {
       next = awardMoneyProgress(state, next);
       family.applyLocalChange(activeProfile(), next);
       state = family.getWorkingCopy(activeProfile());
+      pendingFamilyRefresh = false; // state is now the fresh base
       dismissNotice();
       queueFamilySync();
       return true;
@@ -290,12 +327,17 @@ function settings() {
   // Cancel leaves Settings exactly like the header Close control: edits
   // are discarded (nothing is written until Save) and Home is shown.
   content.querySelector('#settings-cancel').onclick = () => { tab = 'Home'; render(); focusPageStart(); };
-  content.querySelector('#edit-starting-balance').onclick = () => { tab = 'Balance'; render(); focusPageStart(); };
+  // Navigating to Balance discards the Settings form anyway, so apply
+  // any pending family refresh first: the Balance editor opens fresh.
+  content.querySelector('#edit-starting-balance').onclick = () => { applyFamilyRefresh(); tab = 'Balance'; render(); focusPageStart(); };
   bindFamilySettings();
 }
 function editStartingBalance() {
   content.innerHTML = `${launcherBack}<section class="settings-panel"><div class="settings-title"><h1>Edit Starting Balance</h1></div><form><p>How much money did you start with?</p><label for="starting-balance">Starting Balance ($)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="starting-balance" name="startingBalance" inputmode="decimal" value="${(state.balanceCents / 100).toFixed(2)}" aria-describedby="balance-error"></div><p class="error" id="balance-error" role="alert"></p><div class="sheet-actions"><button type="button" id="balance-cancel">Cancel</button><button class="primary">Save</button></div></form></section>`;
-  const back = () => { tab = 'Settings'; render(); focusPageStart(); };
+  // Closing Balance re-creates Settings from scratch, so apply any
+  // pending family refresh first: Settings reopens on fresh data
+  // instead of the stale base this editor was rejected on.
+  const back = () => { applyFamilyRefresh(); tab = 'Settings'; render(); focusPageStart(); };
   content.querySelector('#balance-cancel').onclick = back;
   content.querySelector('form').onsubmit = event => {
     event.preventDefault();
@@ -783,10 +825,7 @@ function restoreSheet() {
 function applyPendingSync() {
   if (sheetPage || transactionSheet.open || familyView
     || tab === 'Settings' || tab === 'Balance') return false;
-  if (pendingFamilyRefresh) {
-    pendingFamilyRefresh = false;
-    makeFamily();
-    refreshStateFromFamily();
+  if (applyFamilyRefresh()) {
     if (pendingRaw === null) return true;
   }
   if (pendingRaw === null) return false;
@@ -802,6 +841,7 @@ window.addEventListener('storage', event => {
   if (event.key === FAMILY_STORAGE_KEY) {
     if (!familyStatus().role) return;
     pendingFamilyRefresh = true;
+    familyDocStale = true;
     if (appActive && applyPendingSync()) render();
     return;
   }

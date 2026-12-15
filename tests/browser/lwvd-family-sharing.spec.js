@@ -296,3 +296,114 @@ test('sign-in is offered when there is no session; wrong password stays put', as
   await page.getByRole('heading', { name: 'Move Levi’s Money' }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+async function setupKid(page) {
+  const errors = await openLwvd(page, { legacy: legacyBlob() });
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('button', { name: /Levi Only Levi/ }).click();
+  await page.getByRole('button', { name: 'Move to Family Copy' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.locator('.family-status')).toContainText('Family Sync Active');
+  return errors;
+}
+
+// Another phone writes to the family copy, then a background sync pulls
+// it while an editor is open on this phone.
+async function pullRemoteChange(page, mutate) {
+  await page.evaluate(mutateSource => {
+    const db = JSON.parse(localStorage.getItem('fake-lwvd-db'));
+    // eslint-disable-next-line no-eval
+    eval(mutateSource)(db);
+    localStorage.setItem('fake-lwvd-db', JSON.stringify(db));
+    window.dispatchEvent(new Event('online'));
+  }, mutate.toString());
+}
+
+test('stale Settings save cannot delete a pulled allowance; close and reopen recovers', async ({ page }) => {
+  const errors = await setupKid(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('First name').fill('Levi Changed');
+  // A parent allowance lands and is pulled while Settings is open.
+  await pullRemoteChange(page, db => {
+    db.lwvd_transactions.push({
+      user_id: 'family-user', profile_key: 'levi', id: 'tx-parent', type: 'income',
+      amount_cents: 2000, label: 'Allowance', description: 'Allowance',
+      recorded_at: '2026-12-02T12:00:00.000Z', version: 1,
+      entered_by: 'Rolando', last_edited_by: 'Rolando', deleted_at: null, deleted_by: null,
+    });
+  });
+  await expect.poll(async () =>
+    page.evaluate(key => localStorage.getItem(key).includes('tx-parent'), FAMILY_KEY)).toBe(true);
+
+  await page.getByRole('button', { name: 'Save Settings' }).click();
+  await expect(page.locator('#notice')).toContainText('changed on another phone');
+  await expect(page.locator('#notice')).toContainText('Close this, reopen it');
+  // Retry in the same editor is still rejected; nothing was written.
+  await page.getByRole('button', { name: 'Save Settings' }).click();
+  await expect(page.locator('#notice')).toContainText('changed on another phone');
+  const db = await page.evaluate(() => window.__fakeDb());
+  const allowance = db.lwvd_transactions.find(row => row.id === 'tx-parent');
+  assert.ok(allowance && !allowance.deleted_at, 'pulled allowance survives');
+  const doc = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), FAMILY_KEY);
+  assert.equal(doc.accounts['family-user'].conflicts.length, 0);
+  assert.ok(!doc.accounts['family-user'].queue.some(op => op.entityId === 'tx-parent'),
+    'no tombstone queued for the pulled allowance');
+
+  // Close and reopen: fresh data, save works cleanly.
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.locator('.balance')).toContainText('$65.00'); // 50 + 10 - 5 + 20 - 10 reserved
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByLabel('First name')).toHaveValue('Levi');
+  await page.getByLabel('First name').fill('Levi Changed');
+  await page.getByRole('button', { name: 'Save Settings' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi Changed!' }).waitFor();
+  await expect.poll(async () => {
+    const rows = (await page.evaluate(() => window.__fakeDb())).lwvd_transactions;
+    return rows.some(row => row.id === 'tx-parent' && !row.deleted_at);
+  }).toBe(true);
+  assert.deepEqual(errors, []);
+});
+
+test('stale transaction editor cannot overwrite a remote change to the same item', async ({ page }) => {
+  const errors = await setupKid(page);
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.locator('[data-transaction-id="tx-food"]').click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('How much?')).toHaveValue('5.00');
+  // Another phone changes the same expense; background sync pulls it
+  // while this editor (holding the old object) is open.
+  await pullRemoteChange(page, db => {
+    const row = db.lwvd_transactions.find(item => item.id === 'tx-food');
+    row.amount_cents = 900;
+    row.version += 1;
+  });
+  await expect.poll(async () =>
+    page.evaluate(key => localStorage.getItem(key).includes('"amountCents":900'), FAMILY_KEY)).toBe(true);
+
+  await page.getByLabel('How much?').fill('7.00');
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(page.locator('#notice')).toContainText('changed on another phone');
+  // Retry in the same editor still cannot overwrite the remote $9.00.
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(page.locator('#notice')).toContainText('changed on another phone');
+  let db = await page.evaluate(() => window.__fakeDb());
+  assert.equal(db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 900);
+
+  // Close and reopen: the editor shows the remote value and saves cleanly.
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.locator('[data-transaction-id="tx-food"]').click();
+  await expect(page.locator('.detail-amount')).toContainText('$9.00');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('How much?')).toHaveValue('9.00');
+  await page.getByLabel('How much?').fill('8.00');
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await expect.poll(async () => {
+    db = await page.evaluate(() => window.__fakeDb());
+    return db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents;
+  }).toBe(800);
+  assert.deepEqual(errors, []);
+});

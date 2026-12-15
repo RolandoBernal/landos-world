@@ -966,3 +966,88 @@ test('delete after insert landed-but-response-lost still tombstones', async () =
   );
   assert.equal(queueOf(device).length, 0);
 });
+
+test('dispose unsubscribes realtime and bars every later persist', async () => {
+  const db = makeDb();
+  await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+  assert.equal(await kid.sync.subscribeRealtime(() => {}), true);
+  assert.equal(db.channels.length, 1);
+
+  assert.equal(kid.sync.dispose(), true);
+  assert.equal(db.channels.length, 0, 'removeChannel called for the open channel');
+  assert.equal(kid.sync.dispose(), false, 'dispose is idempotent');
+
+  const persisted = kid.storage.getItem(FAMILY_STORAGE_KEY);
+  kid.sync.setEnabled(false);
+  kid.sync.setRole('parent');
+  kid.sync.applyLocalChange('levi', editTx(kid.sync.getWorkingCopy('levi'), 'tx-food', 123));
+  assert.equal((await kid.sync.syncNow()).status, 'disposed');
+  assert.equal(await kid.sync.subscribeRealtime(() => {}), false);
+  assert.equal(db.channels.length, 0);
+  assert.equal(
+    kid.storage.getItem(FAMILY_STORAGE_KEY),
+    persisted,
+    'disposed instance never writes its obsolete doc back',
+  );
+});
+
+test('replaced instance: old listener cannot re-enable sharing or overwrite an offline edit', async () => {
+  const db = makeDb();
+  await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+  assert.equal(await kid.sync.subscribeRealtime(() => {}), true);
+  const oldChannel = db.channels.find(open => open.name === `lwvd:${USER}:levi`);
+  assert.ok(oldChannel);
+  const oldTrigger = oldChannel.handlers[0].callback;
+
+  // makeFamily() replacement: dispose old, create new over the same storage.
+  kid.sync.dispose();
+  const replacement = createFamilySync({
+    storage: kid.storage,
+    deviceIdentity: 'Levi',
+    createId: () => `op-${++idSequence}`,
+    now: () => '2026-12-15T12:00:00.000Z',
+    getConnection: async () => ({ client: kid.client, userId: USER }),
+  });
+  replacement.setEnabled(false);
+  const copy = replacement.getWorkingCopy('levi');
+  replacement.applyLocalChange('levi', {
+    ...copy,
+    transactions: [...copy.transactions, tx('tx-offline', 'expense', 250, 'Food')],
+  });
+
+  // The old instance's listener fires after replacement.
+  oldTrigger({ eventType: 'INSERT' });
+  await new Promise(resolve => setTimeout(resolve, 30));
+
+  const doc = JSON.parse(kid.storage.getItem(FAMILY_STORAGE_KEY));
+  assert.equal(doc.enabled, false, 'sharing stays off');
+  assert.ok(
+    doc.accounts[USER].profiles.levi.transactions.some(item => item.id === 'tx-offline'),
+    'offline edit intact',
+  );
+  assert.ok(replacement.getWorkingCopy('levi').transactions.some(item => item.id === 'tx-offline'));
+});
+
+test('in-flight sync disposed mid-flight does not persist on resume', async () => {
+  const db = makeDb();
+  await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  let releaseConnection;
+  kid.setConnection(() => new Promise(resolve => { releaseConnection = resolve; }));
+  const persisted = kid.storage.getItem(FAMILY_STORAGE_KEY);
+  const inFlight = kid.sync.syncNow();
+  kid.sync.dispose();
+  releaseConnection({ client: kid.client, userId: USER });
+  await inFlight;
+  assert.equal(
+    kid.storage.getItem(FAMILY_STORAGE_KEY),
+    persisted,
+    'resumed sync never writes the obsolete doc back',
+  );
+});
