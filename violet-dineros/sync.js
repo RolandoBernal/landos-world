@@ -364,8 +364,34 @@ export function createFamilySync({
     );
     if (existing) {
       if (existing.type === 'insert' && type === 'soft-delete') {
-        acct.queue = acct.queue.filter(op => op !== existing);
-        return null; // never reached the cloud: insert+delete cancels out
+        // Reconcile EVERY queued op for this entity, not just the insert:
+        // a follow-up edit queued behind a failed insert must not survive
+        // the delete and later update a nonexistent row into a conflict.
+        const entityOps = acct.queue.filter(
+          op => op.profileKey === profileKey && op.entity === entity && op.entityId === entityId,
+        );
+        acct.queue = acct.queue.filter(op => !entityOps.includes(op));
+        if (!entityOps.some(op => op.attempted)) {
+          return null; // never sent: insert+delete cancels out entirely
+        }
+        // The insert was attempted and failed transiently: it may have
+        // landed with the response lost. Preserve the deletion intent as
+        // a tombstone against version 1 — if the row never landed, the
+        // soft-delete acks as already-gone instead of conflicting.
+        const tombstone = {
+          id: createId(),
+          accountId,
+          profileKey,
+          entity,
+          entityId,
+          type: 'soft-delete',
+          payload: clone(payload),
+          baseVersion: 1,
+          state: 'pending',
+          createdAt: now(),
+        };
+        acct.queue.push(tombstone);
+        return tombstone;
       }
       existing.payload = clone(payload);
       if (existing.type !== 'insert') existing.type = type;
@@ -423,7 +449,7 @@ export function createFamilySync({
       const existing = findOp(acct, profileKey, entity, entityId);
       if (existing?.type === 'insert') {
         enqueue(acct, accountId, profileKey, entity, entityId, 'soft-delete', next, baseVersion);
-        setEntity(cache, entity, entityId, null); // never synced: no tombstone needed
+        setEntity(cache, entity, entityId, null); // queue reconciles: cancel, or tombstone if attempted
         return;
       }
       setEntity(cache, entity, entityId, clone(next));
@@ -823,6 +849,13 @@ export function createFamilySync({
   async function pushOp(client, userId, acct, op) {
     const sentPayload = clone(op.payload);
     inFlightOps.add(op);
+    // Persist that this op was attempted before it goes on the wire: after
+    // a transient failure, "attempted" is what distinguishes "may have
+    // landed" from "never sent" when a later delete reconciles the queue.
+    if (!op.attempted) {
+      op.attempted = true;
+      save();
+    }
     // Mid-flight edits fold into a conflict's local side (newest cache
     // content) rather than pushing past the conflict afterwards.
     const conflictWith = remote => {

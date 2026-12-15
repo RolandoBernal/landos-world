@@ -865,3 +865,104 @@ test('pull paginates past the 1,000-row response cap', async () => {
   assert.ok(!copy.transactions.some(item => item.id === 'tx-1001'), 'tombstone honored');
   assert.equal(currentBalance(copy), 100100, 'balance uses the full history');
 });
+
+test('delete after failed insert cancels follow-up edits, no stale conflict', async () => {
+  const db = makeDb();
+  let device;
+  let edited = false;
+  let failed = false;
+  device = makeDevice(db, {
+    hooks: {
+      onInsert(table, row) {
+        if (table === 'lwvd_transactions' && row.id === 'tx-food' && !edited) {
+          edited = true;
+          device.sync.applyLocalChange(
+            'levi',
+            editTx(device.sync.getWorkingCopy('levi'), 'tx-food', 900),
+          );
+        }
+      },
+      insertError(table, row) {
+        if (table === 'lwvd_transactions' && row.id === 'tx-food' && !failed) {
+          failed = true;
+          return { code: '08006', message: 'network unreachable' };
+        }
+        return null;
+      },
+    },
+  });
+  device.sync.seedFromLocal('levi', blob());
+  const first = await device.sync.syncNow();
+  assert.equal(first.status, 'partial', 'transient insert failure stops the drain');
+  assert.equal(
+    queueOf(device).filter(op => op.entityId === 'tx-food').length,
+    2,
+    'insert + 900-cent follow-up both queued',
+  );
+
+  const copy = device.sync.getWorkingCopy('levi');
+  device.sync.applyLocalChange('levi', {
+    ...copy,
+    transactions: copy.transactions.filter(item => item.id !== 'tx-food'),
+  });
+  const txOps = queueOf(device).filter(op => op.entityId === 'tx-food');
+  assert.ok(
+    txOps.every(op => op.type === 'soft-delete'),
+    'no stale insert/update survives the delete',
+  );
+
+  const second = await device.sync.syncNow();
+  assert.equal(second.status, 'ok');
+  assert.equal(device.sync.getConflicts().length, 0, 'no stale conflict created');
+  assert.ok(
+    !device.sync.getWorkingCopy('levi').transactions.some(item => item.id === 'tx-food'),
+    'expense stays deleted locally',
+  );
+  const cloud = db.lwvd_transactions.find(row => row.id === 'tx-food');
+  assert.ok(!cloud || cloud.deleted_at, 'cloud has no live expense');
+  assert.equal(queueOf(device).length, 0);
+});
+
+test('delete after insert landed-but-response-lost still tombstones', async () => {
+  const db = makeDb();
+  let device;
+  let edited = false;
+  let failed = false;
+  device = makeDevice(db, {
+    hooks: {
+      onInsert(table, row) {
+        if (table === 'lwvd_transactions' && row.id === 'tx-food' && !edited) {
+          edited = true;
+          device.sync.applyLocalChange(
+            'levi',
+            editTx(device.sync.getWorkingCopy('levi'), 'tx-food', 900),
+          );
+        }
+      },
+      insertError(table, row) {
+        if (table === 'lwvd_transactions' && row.id === 'tx-food' && !failed) {
+          failed = true;
+          db[table].push(clone(row)); // insert landed; the response was lost
+          return { code: '08006', message: 'network unreachable' };
+        }
+        return null;
+      },
+    },
+  });
+  device.sync.seedFromLocal('levi', blob());
+  await device.sync.syncNow();
+  const copy = device.sync.getWorkingCopy('levi');
+  device.sync.applyLocalChange('levi', {
+    ...copy,
+    transactions: copy.transactions.filter(item => item.id !== 'tx-food'),
+  });
+  const result = await device.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  assert.equal(device.sync.getConflicts().length, 0);
+  assert.ok(db.lwvd_transactions.find(row => row.id === 'tx-food').deleted_at,
+    'landed row is tombstoned, not resurrected');
+  assert.ok(
+    !device.sync.getWorkingCopy('levi').transactions.some(item => item.id === 'tx-food'),
+  );
+  assert.equal(queueOf(device).length, 0);
+});
