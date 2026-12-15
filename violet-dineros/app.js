@@ -1319,7 +1319,7 @@ function renderFamily() {
         <h2>${escape(conflictTitle(conflict, money))}</h2>
         ${conflictDifferences(conflict, money).map(line =>
           `<p><span>${escape(line.label)}:</span> Family ${escape(line.family)} · This phone ${escape(line.mine)}</p>`).join('')}
-        <div class="family-switcher" role="group" aria-label="Choose copy for ${escape(conflictTitle(conflict, money))}">
+        <div class="family-switcher family-switcher--stack" role="group" aria-label="Choose copy for ${escape(conflictTitle(conflict, money))}">
           <button type="button" data-resolve="${escape(item.entityId)}" data-choice="family" aria-pressed="${choice === 'family'}">Keep Family Copy</button>
           <button type="button" data-resolve="${escape(item.entityId)}" data-choice="mine" aria-pressed="${choice === 'mine'}">Use Mine</button>
         </div>
@@ -1422,7 +1422,7 @@ function renderFamily() {
         <h2>${escape(conflictTitle(conflict, money))}</h2>
         ${conflictDifferences(conflict, money).map(line =>
           `<p><span>${escape(line.label)}:</span> Family ${escape(line.family)} · This phone ${escape(line.mine)}</p>`).join('')}
-        <div class="family-actions">
+        <div class="family-actions family-actions--stack">
           <button type="button" data-conflict="${escape(conflict.id)}" data-choice="family">Keep Family Copy</button>
           <button type="button" data-conflict="${escape(conflict.id)}" data-choice="mine">Use Mine</button>
         </div>

@@ -136,3 +136,14 @@ test('app wiring: opt-in gates, no dropdown role choice, triggers present', () =
   // No ledger / replace-family-copy scope creep in v1.
   assert.doesNotMatch(app, /Replace Family Copy/);
 });
+
+test('conflict choices: rounded buttons stack full-width, never side by side', () => {
+  const app = read('violet-dineros/app.js');
+  // Review Combining Data conflict choices.
+  assert.match(app, /family-switcher family-switcher--stack/);
+  // Review Changes conflict choices.
+  assert.match(app, /family-actions family-actions--stack">\s+<button type="button" data-conflict=/);
+  const css = read('violet-dineros/styles.css');
+  assert.match(css, /\.family-switcher--stack\{flex-direction:column\}/);
+  assert.match(css, /\.family-switcher--stack button\{flex:none;width:100%\}/);
+});

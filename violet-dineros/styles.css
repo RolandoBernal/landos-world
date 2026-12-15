@@ -530,6 +530,8 @@ div.lwvd-scope[data-screen=sheet]{padding-bottom:25px}
 .lwvd-scope .family-choice strong{font-size:1.05rem}
 .lwvd-scope .family-choice span{font-size:.85rem;color:#48428a;font-weight:400}
 .lwvd-scope .family-switcher{display:flex;gap:8px}
+.lwvd-scope .family-switcher--stack{flex-direction:column}
+.lwvd-scope .family-switcher--stack button{flex:none;width:100%}
 .lwvd-scope .family-switcher button{flex:1;min-height:52px;padding:10px 8px;font-size:.95rem}
 .lwvd-scope .family-switcher button[aria-pressed=true]{background:#ece3ff;border-color:#a582e5;color:#4c1ba7;font-weight:700}
 .lwvd-scope .family-status{font-size:.85rem;margin:0;color:#48428a}
