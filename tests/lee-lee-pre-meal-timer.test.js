@@ -572,3 +572,145 @@ test('live activity: an end rejection is swallowed and the timer still stops', a
   assert.equal(laCalls.end >= 1, true);
   assert.equal(service.getTimer().status, 'stopped');
 });
+
+// --- AlarmKit mirror (Phase 3 Step 3, project-owned bridge) ---
+// The alarm is tried first inside the same serialized operation as
+// the notification mirror; the local notification is the fallback
+// whenever the alarm cannot be scheduled. Exactly one expiry alert
+// is ever pending.
+
+function createAlarmService({ alarmResult = { scheduled: true }, alarmError = null } = {}) {
+  const values = new Map();
+  const lnCalls = { schedule: [], cancel: [] };
+  const lnPlugin = {
+    checkPermissions: async () => ({ display: 'granted' }),
+    requestPermissions: async () => ({ display: 'granted' }),
+    schedule: async (arg) => { lnCalls.schedule.push(arg); },
+    cancel: async (arg) => { lnCalls.cancel.push(arg); },
+  };
+  const alarmCalls = { schedule: [], cancel: 0 };
+  const alarmPlugin = {
+    schedule: async (arg) => { alarmCalls.schedule.push(arg); if (alarmError) throw alarmError; return alarmResult; },
+    cancel: async () => { alarmCalls.cancel += 1; return { cancelled: true }; },
+  };
+  const context = {
+    localStorage: {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    },
+    window: {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: { LocalNotifications: lnPlugin, LLTTimerAlarm: alarmPlugin },
+      },
+    },
+    Date,
+    Number,
+    JSON,
+    Math,
+  };
+  vm.runInNewContext(fs.readFileSync('js/lee-lee-pre-meal-timer.js', 'utf8'), context);
+  return { service: context.window.LeeLeePreMealTimer, lnCalls, alarmCalls, alarmPlugin };
+}
+
+test('alarm: a scheduled alarm replaces the notification as the expiry alert', async () => {
+  const { service, lnCalls, alarmCalls } = createAlarmService();
+  const timer = service.start({ durationMinutes: 15, sourceEntryId: 'ak-1' });
+  await flushNative();
+  assert.deepEqual(alarmCalls.schedule.map((arg) => ({ ...arg })), [
+    { title: 'Pre-Meal Timer', endsAt: timer.endsAt },
+  ]);
+  // No fallback notification is scheduled, and any earlier one is cleared.
+  assert.equal(lnCalls.schedule.length, 0);
+  assert.equal(lnCalls.cancel.length, 1);
+  assert.equal(lnCalls.cancel[0].notifications[0].id, 7331);
+});
+
+test('alarm: low-glucose recheck alarm uses the recheck title and 15 minutes', async () => {
+  const { service, alarmCalls } = createAlarmService();
+  const startedAt = Date.now();
+  service.start({ purpose: 'low-glucose-recheck', episodeId: 'ep-ak', startedAt, durationMinutes: 45 });
+  await flushNative();
+  assert.deepEqual(alarmCalls.schedule.map((arg) => ({ ...arg })), [
+    { title: 'Recheck Glucose', endsAt: startedAt + 15 * 60 * 1000 },
+  ]);
+});
+
+test('alarm: denied or unsupported authorization falls back to the notification', async () => {
+  for (const reason of ['denied', 'unsupported', 'error']) {
+    const { service, lnCalls, alarmCalls } = createAlarmService({
+      alarmResult: { scheduled: false, reason },
+    });
+    const timer = service.start({ durationMinutes: 15, sourceEntryId: `ak-${reason}` });
+    await flushNative();
+    assert.equal(alarmCalls.schedule.length, 1);
+    assert.equal(lnCalls.schedule.length, 1);
+    assert.equal(lnCalls.schedule[0].notifications[0].schedule.at.getTime(), timer.endsAt);
+    assert.equal(lnCalls.schedule[0].notifications[0].sound, 'llt-timer-alert.wav');
+  }
+});
+
+test('alarm: a rejecting bridge (older native shell) falls back to the notification', async () => {
+  const notImplemented = Object.assign(
+    new Error('"LLTTimerAlarm" plugin is not implemented on ios'),
+    { code: 'UNIMPLEMENTED' },
+  );
+  const { service, lnCalls } = createAlarmService({ alarmError: notImplemented });
+  const timer = service.start({ durationMinutes: 15, sourceEntryId: 'ak-unimpl' });
+  await flushNative();
+  assert.equal(timer.status, 'active');
+  assert.equal(lnCalls.schedule.length, 1);
+});
+
+test('alarm: adjust reschedules the alarm; stop and dismiss cancel it', async () => {
+  const { service, lnCalls, alarmCalls } = createAlarmService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'ak-2' });
+  await flushNative();
+  const adjusted = service.adjustMinutes(2);
+  await flushNative();
+  assert.equal(alarmCalls.schedule.length, 2);
+  assert.equal(alarmCalls.schedule[1].endsAt, adjusted.endsAt);
+  assert.equal(lnCalls.schedule.length, 0);
+  service.stop();
+  await flushNative();
+  assert.equal(alarmCalls.cancel, 1);
+  service.start({ durationMinutes: 15, sourceEntryId: 'ak-3' });
+  await flushNative();
+  service.dismiss();
+  await flushNative();
+  assert.equal(alarmCalls.cancel, 2);
+});
+
+test('alarm: a superseded start never schedules (or prompts for) its alarm', async () => {
+  const { service, alarmCalls } = createAlarmService();
+  service.start({ durationMinutes: 15, sourceEntryId: 'ak-4a' });
+  const adjusted = service.adjustMinutes(5);
+  await flushNative();
+  assert.equal(alarmCalls.schedule.length, 1);
+  assert.equal(alarmCalls.schedule[0].endsAt, adjusted.endsAt);
+});
+
+test('alarm: stopping while an alarm schedule is in flight still cancels it', async () => {
+  const { service, alarmCalls, alarmPlugin } = createAlarmService();
+  const order = [];
+  let releaseSchedule;
+  alarmPlugin.schedule = async () => {
+    order.push('schedule-begin');
+    await new Promise((resolve) => { releaseSchedule = resolve; });
+    order.push('schedule-end');
+    return { scheduled: true };
+  };
+  alarmPlugin.cancel = async () => { order.push('cancel'); return { cancelled: true }; };
+  service.start({ durationMinutes: 15, sourceEntryId: 'ak-5' });
+  await flushNative();
+  assert.deepEqual(order, ['schedule-begin']);
+  service.stop();
+  await flushNative();
+  // The cancel is serialized behind the in-flight schedule.
+  assert.deepEqual(order, ['schedule-begin']);
+  releaseSchedule();
+  await flushNative();
+  assert.deepEqual(order, ['schedule-begin', 'schedule-end', 'cancel']);
+  assert.equal(alarmCalls.schedule.length, 0);
+});
