@@ -8,6 +8,7 @@ export const PAGES_RUNTIME_FILES = [
   'violet-dineros/styles.css',
   'violet-dineros/app.js',
   'violet-dineros/model.js',
+  'violet-dineros/sync.js',
   'index.html',
   'index-digital-clock.html',
   'privacy-policy.html',
@@ -46,6 +47,7 @@ export const PAGES_RUNTIME_FILES = [
   'js/lee-lee-sensor-ui.js',
 
   'js/lee-lees-tracker-config.js',
+  'js/landos-world-supabase-client.js',
   'js/lee-lees-tracker-sync.js',
   'js/vendor/supabase-js.esm.js',
   'js/vendor/supabase-js.LICENSE.txt',
