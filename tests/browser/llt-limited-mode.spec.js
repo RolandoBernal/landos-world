@@ -301,3 +301,48 @@ test('food save failure keeps the editor and shows a truthful error, no success'
   await expect(root(page).locator('[name="foodName"]')).toHaveValue('Synthetic Failure Food');
   await page.evaluate(() => window.__restoreSetItem());
 });
+
+test('queue write failure: retry reuses the saved food ID, no duplicate, original gets queued', async ({ page }) => {
+  const QUEUE_KEY = 'lando-world:lee-lees-tracker:food-library-queue:v1';
+  await openLimited(page);
+  await nav(page).getByRole('button', { name: 'Foods', exact: true }).click();
+  await root(page).locator('[data-action="toggle-add-menu"]').click();
+  await root(page).getByRole('button', { name: 'Add New Food', exact: true }).click();
+  await root(page).locator('[name="foodName"]').fill('Synthetic Queue Food');
+  await root(page).locator('[name="foodCarbs"]').fill('7');
+  // Fail only the first queue write; the tracker document write succeeds.
+  await page.evaluate((queueKey) => {
+    const original = Storage.prototype.setItem;
+    let failed = false;
+    window.__restoreSetItem = () => { Storage.prototype.setItem = original; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === queueKey && !failed) {
+        failed = true;
+        throw new DOMException('quota', 'QuotaExceededError');
+      }
+      return original.call(this, key, value);
+    };
+  }, QUEUE_KEY);
+  await root(page).locator('[data-action="save-food-library-item"]').click();
+  await expect(root(page)).toContainText('could not queue for sync');
+  // Editor stays open with the saved food's generated ID retained.
+  await expect(root(page).locator('[name="foodName"]')).toHaveValue('Synthetic Queue Food');
+  const retainedId = await root(page).locator('[name="foodId"]').inputValue();
+  expect(retainedId).not.toBe('');
+  const afterFailure = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), TRACKER_KEY);
+  expect(afterFailure.foodLibrary.filter((food) => food.name === 'Synthetic Queue Food')).toHaveLength(1);
+  expect(afterFailure.foodLibrary.find((food) => food.name === 'Synthetic Queue Food').id).toBe(retainedId);
+
+  // Retry: same ID, still exactly one food, and now it is queued.
+  await root(page).locator('[data-action="save-food-library-item"]').click();
+  await expect(root(page).locator('[data-limited-pending]')).toContainText('1 food change saved on this device. Waiting to sync.');
+  const afterRetry = await page.evaluate(({ trackerKey, queueKey }) => ({
+    doc: JSON.parse(localStorage.getItem(trackerKey)),
+    queue: JSON.parse(localStorage.getItem(queueKey) || '[]'),
+  }), { trackerKey: TRACKER_KEY, queueKey: QUEUE_KEY });
+  const matches = afterRetry.doc.foodLibrary.filter((food) => food.name === 'Synthetic Queue Food');
+  expect(matches).toHaveLength(1);
+  expect(matches[0].id).toBe(retainedId);
+  expect(afterRetry.queue.filter((operation) => operation.recordId === retainedId)).toHaveLength(1);
+  await page.evaluate(() => window.__restoreSetItem());
+});

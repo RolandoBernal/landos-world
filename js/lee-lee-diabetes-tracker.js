@@ -2826,7 +2826,9 @@
       foodLibrary: dedupeLibraryItems([...(current.foodLibrary || []).filter((item) => item.id !== normalized.id), normalized]),
     }));
     if (!saved.ok) return { error: LIBRARY_SAVE_ERROR };
-    if (!queueLibrarySync('food', normalized, existing)) return { error: LIBRARY_QUEUE_ERROR };
+    // Carry the saved item on queue failure: a retry must reuse its ID,
+    // or it creates a duplicate and leaves the original unqueued.
+    if (!queueLibrarySync('food', normalized, existing)) return { error: LIBRARY_QUEUE_ERROR, food: normalized, queueFailed: true };
     if (addToCalculator && currentEditor?.carbCalculatorOpen) {
       const row = carbRowFromFood(normalized);
       currentEditor.carbCalculatorRows = mergeCarbCalculatorRows(currentEditor.carbCalculatorRows || [], row ? [row] : []);
@@ -2853,7 +2855,7 @@
       savedMeals: dedupeLibraryItems([...(current.savedMeals || []).filter((item) => item.id !== normalized.id), normalized]),
     }));
     if (!saved.ok) return { error: LIBRARY_SAVE_ERROR };
-    if (!queueLibrarySync('saved-meal', normalized, existing)) return { error: LIBRARY_QUEUE_ERROR };
+    if (!queueLibrarySync('saved-meal', normalized, existing)) return { error: LIBRARY_QUEUE_ERROR, meal: normalized, queueFailed: true };
     return { meal: normalized };
   }
 
@@ -5519,6 +5521,7 @@
       favorite: mealBuilderState.favorite,
     });
     if (result.error) {
+      if (result.meal?.id) mealBuilderState.id = result.meal.id;
       showMealBuilderError(result.error);
       return;
     }
@@ -6724,6 +6727,9 @@
         ? options.carbCalculatorFoodDraft
         : ((sameEditorSession ? previousEditor.carbCalculatorFoodDraft : null) || null),
       carbCalculatorMealEditorOpen: options.carbCalculatorMealEditorOpen === true,
+      carbCalculatorMealId: options.carbCalculatorMealId !== undefined
+        ? options.carbCalculatorMealId
+        : ((sameEditorSession ? previousEditor.carbCalculatorMealId : '') || ''),
       carbCalculatorScrollSnapshot: options.carbCalculatorOpen === true
         ? (options.carbCalculatorScrollSnapshot || (sameEditorSession ? previousEditor.carbCalculatorScrollSnapshot : null) || null)
         : null,
@@ -7707,7 +7713,7 @@
       carbCalculatorSearch: currentEditor?.carbCalculatorSearch || '',
       carbCalculatorPicker: currentEditor?.carbCalculatorPicker || 'foods',
       carbCalculatorFoodEditorOpen: currentEditor.carbCalculatorFoodEditorOpen,
-      carbCalculatorFoodDraft: result.error ? foodDraft : null,
+      carbCalculatorFoodDraft: result.error ? { ...foodDraft, id: result.food?.id || foodDraft.id || '' } : null,
       carbCalculatorScrollSnapshot: currentEditor?.carbCalculatorScrollSnapshot || getScrollSnapshot(),
       preventFocusScroll: true,
     });
@@ -7719,10 +7725,14 @@
     const components = buildMealComponentsFromCarbCalculatorRows(rows);
     const calculator = form?.querySelector('[data-carb-calculator]');
     const result = saveSavedMeal({
+      id: currentEditor.carbCalculatorMealId || undefined,
       name: calculator?.querySelector('[name="savedMealName"]')?.value || '',
       components,
     });
-    if (result.error) foodLibraryError = result.error;
+    if (result.error) {
+      foodLibraryError = result.error;
+      currentEditor.carbCalculatorMealId = result.meal?.id || '';
+    }
     else {
       foodLibraryError = '';
       currentEditor.carbCalculatorMealEditorOpen = false;
@@ -7745,6 +7755,7 @@
       carbCalculatorPicker: currentEditor?.carbCalculatorPicker || 'meals',
       carbCalculatorSearch: currentEditor?.carbCalculatorSearch || '',
       carbCalculatorMealEditorOpen: currentEditor.carbCalculatorMealEditorOpen,
+      carbCalculatorMealId: result.error ? (currentEditor.carbCalculatorMealId || '') : '',
       carbCalculatorScrollSnapshot: currentEditor?.carbCalculatorScrollSnapshot || getScrollSnapshot(),
       preventFocusScroll: true,
       focusAction: result.error ? undefined : 'open-carb-meal-editor',
@@ -11149,7 +11160,7 @@
           const scrollY = window.scrollY;
           const result = saveSavedMeal({ ...meal, favorite: !meal.favorite });
           foodLibraryError = result.error || '';
-          if (result.meal) showFoodLibraryMessage(result.meal.favorite ? 'Meal favorited.' : 'Meal removed from favorites.');
+          if (result.meal && !result.error) showFoodLibraryMessage(result.meal.favorite ? 'Meal favorited.' : 'Meal removed from favorites.');
           else clearFoodLibraryMessage();
           if (result.error) renderFoodLibrary();
           else refreshFoodLibraryDiscoveryKeepingPlace('toggle-saved-meal-favorite', meal.id, scrollY);
@@ -11305,6 +11316,7 @@
         const form = target.closest('[data-lee-lee-editor]') || root.querySelector('[data-lee-lee-editor]');
         currentEditor.carbCalculatorRows = collectCarbCalculatorRowsFromForm(form);
         currentEditor.carbCalculatorMealEditorOpen = action === 'open-carb-meal-editor';
+        currentEditor.carbCalculatorMealId = '';
         if (action === 'cancel-carb-meal-editor' && currentEditor.calculatorSession?.context === 'standalone') currentEditor.carbCalculatorMealNameDraft = '';
         renderEditor({
           mode: currentEditor?.mode || 'log-entry',
@@ -11320,6 +11332,7 @@
           carbCalculatorPicker: currentEditor?.carbCalculatorPicker || '',
           carbCalculatorSearch: currentEditor?.carbCalculatorSearch || '',
           carbCalculatorMealEditorOpen: currentEditor.carbCalculatorMealEditorOpen,
+          carbCalculatorMealId: '',
           carbCalculatorScrollSnapshot: currentEditor?.carbCalculatorScrollSnapshot || getScrollSnapshot(),
           preventFocusScroll: true,
           focusAction: action === 'cancel-carb-meal-editor' ? 'open-carb-meal-editor' : undefined,
@@ -11525,11 +11538,15 @@
           sourceType: id ? undefined : 'user',
         });
         foodLibraryError = result.error || '';
-        if (result.food) showFoodLibraryMessage('Food saved.');
+        if (result.food && !result.error) showFoodLibraryMessage('Food saved.');
         else clearFoodLibraryMessage();
-        if (result.food) clearFoodLibraryDraft();
+        if (result.food && !result.error) clearFoodLibraryDraft();
         renderFoodLibrary(result.error
-          ? { foodLibraryEditorOpen: true, foodLibraryEditorId: id, foodLibraryEditorDraft: draft }
+          ? {
+            foodLibraryEditorOpen: true,
+            foodLibraryEditorId: result.food?.id || id,
+            foodLibraryEditorDraft: { ...draft, id: result.food?.id || draft.id || '' },
+          }
           : {});
       }
       if (action === 'open-food-library-editor') {
