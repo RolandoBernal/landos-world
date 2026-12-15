@@ -328,17 +328,19 @@ alter table public.lwvd_goals enable row level security;
 -- a visible conflict instead of overwriting), and deletion is a soft-delete
 -- (deleted_at/deleted_by set via RPC) so a stale device cannot resurrect a
 -- deleted row. Rows are never permanently deleted by the client.
+--
+-- Revoke ALL first, then grant back only select/insert: Supabase default
+-- privileges on new public tables can leave authenticated holding TRUNCATE,
+-- REFERENCES, and TRIGGER, and TRUNCATE bypasses RLS. Revoking only
+-- update/delete would not guarantee the select/insert-only boundary above.
 
-revoke all on public.lwvd_profiles from anon, public;
-revoke update, delete on public.lwvd_profiles from authenticated, anon, public;
+revoke all on public.lwvd_profiles from authenticated, anon, public;
 grant select, insert on public.lwvd_profiles to authenticated;
 
-revoke all on public.lwvd_transactions from anon, public;
-revoke update, delete on public.lwvd_transactions from authenticated, anon, public;
+revoke all on public.lwvd_transactions from authenticated, anon, public;
 grant select, insert on public.lwvd_transactions to authenticated;
 
-revoke all on public.lwvd_goals from anon, public;
-revoke update, delete on public.lwvd_goals from authenticated, anon, public;
+revoke all on public.lwvd_goals from authenticated, anon, public;
 grant select, insert on public.lwvd_goals to authenticated;
 
 drop policy if exists "LWVD profiles select owned rows" on public.lwvd_profiles;
