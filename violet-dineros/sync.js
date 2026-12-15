@@ -281,6 +281,11 @@ export function createFamilySync({
   // Creating an instance and reading status writes nothing (local-only LWVD
   // must be byte-for-byte unchanged until sharing is set up).
   const save = () => storage?.setItem(FAMILY_STORAGE_KEY, JSON.stringify(doc));
+  // Ops currently being pushed. An edit that lands while its entity's op is
+  // in flight must never mutate that op — the payload already sent is the
+  // one the cloud will hold — so it queues as a separate follow-up op.
+  // In-memory only: after a restart nothing is in flight.
+  const inFlightOps = new Set();
 
   const account = (accountId = doc.activeAccountId) =>
     accountId ? doc.accounts[accountId] || null : null;
@@ -345,8 +350,18 @@ export function createFamilySync({
   // insert+edit stays an insert with the newest payload; update+delete
   // becomes a soft-delete; the original baseVersion always survives, so the
   // version check still compares against what the edit was based on.
+  // Exception: an op already in flight is never mutated or cancelled — its
+  // payload is what was actually sent. A mid-flight edit/delete queues as a
+  // separate follow-up op (an update/soft-delete based on the version the
+  // in-flight op will produce), rebased on ack to the acknowledged version.
   function enqueue(acct, accountId, profileKey, entity, entityId, type, payload, baseVersion) {
-    const existing = findOp(acct, profileKey, entity, entityId);
+    const existing = acct.queue.find(
+      op =>
+        op.profileKey === profileKey &&
+        op.entity === entity &&
+        op.entityId === entityId &&
+        !inFlightOps.has(op),
+    );
     if (existing) {
       if (existing.type === 'insert' && type === 'soft-delete') {
         acct.queue = acct.queue.filter(op => op !== existing);
@@ -354,6 +369,9 @@ export function createFamilySync({
       }
       existing.payload = clone(payload);
       if (existing.type !== 'insert') existing.type = type;
+      // Delete-then-re-add behind an in-flight op: the row will exist in
+      // the cloud, so the follow-up is an update, not a fresh insert.
+      if (existing.type === 'insert' && existing.baseVersion > 0) existing.type = 'update';
       // Editing a needs-attention op is the human fix: let it retry.
       if (existing.state === 'needs-attention') {
         existing.state = 'pending';
@@ -361,15 +379,29 @@ export function createFamilySync({
       }
       return existing;
     }
+    const inFlight = acct.queue.find(
+      op =>
+        op.profileKey === profileKey &&
+        op.entity === entity &&
+        op.entityId === entityId &&
+        inFlightOps.has(op),
+    );
     const op = {
       id: createId(),
       accountId,
       profileKey,
       entity,
       entityId,
-      type,
+      // A follow-up behind an in-flight insert/update is an update against
+      // the version that op produces (insert lands at version 1), never a
+      // second insert.
+      type: inFlight && type === 'insert' ? 'update' : type,
       payload: clone(payload),
-      baseVersion,
+      baseVersion: inFlight
+        ? inFlight.type === 'insert'
+          ? 1
+          : inFlight.baseVersion + 1
+        : baseVersion,
       state: 'pending',
       createdAt: now(),
     };
@@ -637,26 +669,48 @@ export function createFamilySync({
 
   // --- Pull / push ----------------------------------------------------------
 
+  // Supabase caps one response at 1,000 rows by default. A full-history
+  // pull must page through ALL rows (stable order: the primary key within
+  // the filtered user+profile) or balances/history silently truncate once
+  // a kid passes 1,000 transactions. Single-entity fetches stay one query.
+  const PAGE_SIZE = 1000;
   async function selectRows(client, table, userId, profileKey, entityId) {
-    let query = client.from(table).select('*').eq('user_id', userId).eq('profile_key', profileKey);
-    if (entityId && table !== TABLES.profile) query = query.eq('id', entityId);
-    const { data, error } = await query;
-    if (error) throw error;
-    return data || [];
+    const baseQuery = () =>
+      client.from(table).select('*').eq('user_id', userId).eq('profile_key', profileKey);
+    if (entityId && table !== TABLES.profile) {
+      const { data, error } = await baseQuery().eq('id', entityId);
+      if (error) throw error;
+      return data || [];
+    }
+    const orderColumn = table === TABLES.profile ? 'profile_key' : 'id';
+    const rows = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await baseQuery()
+        .order(orderColumn, { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error; // incomplete history: fail, never reconcile on it
+      const page = data || [];
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) return rows;
+    }
   }
 
-  // Full select per allowed profile (family scale, LLT does the same), merged
-  // by id, skipping entities with unsynced local work. Returns a remote
-  // snapshot for migration verification.
+  // Full select per allowed profile (paginated, above), merged by id,
+  // skipping entities with unsynced local work. Returns a remote snapshot
+  // for migration verification. All pages are fetched before any merge, so
+  // a failed page leaves the cache untouched and reconciliation incomplete.
   async function pull(client, userId, acct) {
     const snapshot = {};
     for (const profileKey of allowedProfiles()) {
       if (!acct.profiles[profileKey]) acct.profiles[profileKey] = emptyCache();
       const cache = acct.profiles[profileKey];
       const seen = { profile: false, ids: new Set() };
+      const fetched = {};
       for (const entity of ['profile', 'transaction', 'goal']) {
-        const rows = await selectRows(client, TABLES[entity], userId, profileKey);
-        for (const row of rows) {
+        fetched[entity] = await selectRows(client, TABLES[entity], userId, profileKey);
+      }
+      for (const entity of ['profile', 'transaction', 'goal']) {
+        for (const row of fetched[entity]) {
           const remote = FROM_ROW[entity](row);
           const entityId = entity === 'profile' ? profileKey : remote.id;
           if (entity === 'profile') seen.profile = true;
@@ -670,9 +724,9 @@ export function createFamilySync({
     return snapshot;
   }
 
-  function storeConflict(acct, op, remote) {
+  function storeConflict(acct, op, remote, localOverride) {
     const cache = acct.profiles[op.profileKey];
-    const local = getEntity(cache, op.entity, op.entityId) || op.payload;
+    const local = getEntity(cache, op.entity, op.entityId) || localOverride || op.payload;
     const existing = findConflict(acct, op.profileKey, op.entity, op.entityId);
     if (existing) {
       existing.local = clone(local);
@@ -693,14 +747,42 @@ export function createFamilySync({
     return conflict;
   }
 
-  // Acknowledge a pushed op. If the entity was edited again while the push
-  // was in flight, keep the newer local content and queue it on top of the
-  // acknowledged version instead of overwriting it.
-  function ackOp(acct, op, remoteEntity) {
+  // Follow-up ops queued behind an in-flight op for the same entity.
+  const followUps = (acct, op) =>
+    acct.queue.filter(
+      item =>
+        item !== op &&
+        item.profileKey === op.profileKey &&
+        item.entity === op.entity &&
+        item.entityId === op.entityId,
+    );
+
+  // Acknowledge a pushed op. sentPayload is the snapshot actually sent —
+  // never op.payload, which a mid-flight edit must not be able to rewrite.
+  // If the entity was edited again while the push was in flight, that edit
+  // is already queued as a follow-up: rebase it onto the acknowledged
+  // version so it pushes next instead of being silently dropped.
+  function ackOp(acct, op, remoteEntity, sentPayload) {
     acct.queue = acct.queue.filter(item => item !== op);
     const cache = acct.profiles[op.profileKey];
     const cached = getEntity(cache, op.entity, op.entityId);
-    if (cached && !contentEqual(op.entity, cached, op.payload)) {
+    const [followUp] = followUps(acct, op);
+    if (followUp) {
+      if (contentEqual(op.entity, followUp.payload, remoteEntity)) {
+        // Mid-flight edits netted back to what the cloud now holds.
+        acct.queue = acct.queue.filter(item => item !== followUp);
+        setEntity(cache, op.entity, op.entityId, clone(remoteEntity));
+        return;
+      }
+      followUp.baseVersion = remoteEntity.version;
+      followUp.payload = { ...followUp.payload, version: remoteEntity.version };
+      if (followUp.type === 'insert') {
+        followUp.type = followUp.payload.deletedAt ? 'soft-delete' : 'update';
+      }
+      if (cached) cached.version = remoteEntity.version;
+      return;
+    }
+    if (cached && !contentEqual(op.entity, cached, sentPayload)) {
       cached.version = remoteEntity.version;
       enqueue(
         acct,
@@ -712,8 +794,21 @@ export function createFamilySync({
         cached,
         remoteEntity.version,
       );
-    } else {
+    } else if (cached) {
       setEntity(cache, op.entity, op.entityId, clone(remoteEntity));
+    } else if (!remoteEntity.deletedAt) {
+      // Deleted locally mid-flight with no follow-up recorded: honor the
+      // delete with a tombstone instead of resurrecting the cloud copy.
+      enqueue(
+        acct,
+        op.accountId,
+        op.profileKey,
+        op.entity,
+        op.entityId,
+        'soft-delete',
+        { ...clone(remoteEntity), deletedAt: now(), deletedBy: identity },
+        remoteEntity.version,
+      );
     }
   }
 
@@ -722,14 +817,29 @@ export function createFamilySync({
 
   // Push one op. Returns 'ok' | 'conflict' | 'needs-attention' | 'stop'
   // ('stop' = transient failure: leave the queue pending and end the drain).
+  // The payload actually sent is snapshotted up front and the op is marked
+  // in flight, so edits landing during the upload queue as follow-ups
+  // instead of mutating (and then being acked away with) this op.
   async function pushOp(client, userId, acct, op) {
+    const sentPayload = clone(op.payload);
+    inFlightOps.add(op);
+    // Mid-flight edits fold into a conflict's local side (newest cache
+    // content) rather than pushing past the conflict afterwards.
+    const conflictWith = remote => {
+      const [followUp] = followUps(acct, op);
+      acct.queue = acct.queue.filter(
+        item => item !== op && !followUps(acct, op).includes(item),
+      );
+      storeConflict(acct, op, remote, followUp?.payload);
+      return 'conflict';
+    };
     try {
       if (op.type === 'insert') {
-        const row = TO_ROW[op.entity](op.payload, { userId, profileKey: op.profileKey });
+        const row = TO_ROW[op.entity](sentPayload, { userId, profileKey: op.profileKey });
         row.version = 1;
         const { error } = await client.from(TABLES[op.entity]).insert(row);
         if (!error) {
-          ackOp(acct, op, { ...clone(op.payload), version: 1 });
+          ackOp(acct, op, { ...clone(sentPayload), version: 1 }, sentPayload);
           return 'ok';
         }
         if (errorCode(error) === '23505') {
@@ -737,25 +847,23 @@ export function createFamilySync({
           // seeded first): identical content dedupes, different conflicts.
           const rows = await selectRows(client, TABLES[op.entity], userId, op.profileKey, op.entityId);
           const remote = rows[0] ? FROM_ROW[op.entity](rows[0]) : null;
-          if (remote && contentEqual(op.entity, op.payload, remote)) {
-            ackOp(acct, op, remote);
+          if (remote && contentEqual(op.entity, sentPayload, remote)) {
+            ackOp(acct, op, remote, sentPayload);
             return 'ok';
           }
-          acct.queue = acct.queue.filter(item => item !== op);
-          storeConflict(acct, op, remote);
-          return 'conflict';
+          return conflictWith(remote);
         }
         throw error;
       }
 
       const { data, error } = await client.rpc(
         RPCS[op.entity],
-        rpcParams(op.entity, op.payload, { profileKey: op.profileKey, baseVersion: op.baseVersion }),
+        rpcParams(op.entity, sentPayload, { profileKey: op.profileKey, baseVersion: op.baseVersion }),
       );
       if (error) throw error;
       const row = Array.isArray(data) ? data[0] : data;
       if (row) {
-        ackOp(acct, op, FROM_ROW[op.entity](row));
+        ackOp(acct, op, FROM_ROW[op.entity](row), sentPayload);
         return 'ok';
       }
       // No row: the version moved under us. Fetch the family copy; identical
@@ -763,23 +871,35 @@ export function createFamilySync({
       const rows = await selectRows(client, TABLES[op.entity], userId, op.profileKey, op.entityId);
       const remote = rows[0] ? FROM_ROW[op.entity](rows[0]) : null;
       if (!remote && op.type === 'soft-delete') {
-        ackOp(acct, op, { ...clone(op.payload), version: op.baseVersion });
+        ackOp(acct, op, { ...clone(sentPayload), version: op.baseVersion }, sentPayload);
         return 'ok'; // already gone remotely: the delete's goal is met
       }
-      if (remote && contentEqual(op.entity, op.payload, remote)) {
-        ackOp(acct, op, remote);
+      if (remote && contentEqual(op.entity, sentPayload, remote)) {
+        ackOp(acct, op, remote, sentPayload);
         return 'ok';
       }
-      acct.queue = acct.queue.filter(item => item !== op);
-      storeConflict(acct, op, remote);
-      return 'conflict';
+      return conflictWith(remote);
     } catch (error) {
       if (DETERMINISTIC_CODES.has(errorCode(error))) {
+        // A mid-flight edit is the human fix for a deterministic rejection:
+        // fold it into this op and let the next sync retry the newest
+        // payload, instead of stranding it behind a needs-attention op.
+        const [followUp] = followUps(acct, op);
+        if (followUp) {
+          acct.queue = acct.queue.filter(item => item !== followUp);
+          op.payload = clone(followUp.payload);
+          if (op.type !== 'insert') op.type = followUp.type;
+          op.state = 'pending';
+          delete op.lastError;
+          return 'needs-attention';
+        }
         op.state = 'needs-attention';
         op.lastError = errorMessage(error);
         return 'needs-attention';
       }
       return 'stop';
+    } finally {
+      inFlightOps.delete(op);
     }
   }
 
@@ -827,12 +947,20 @@ export function createFamilySync({
     let pushed = 0;
     let stopped = false;
     // Only this account's ops, only role-allowed profiles, never
-    // needs-attention ops (those wait for a human).
-    const drainable = acct.queue.filter(
-      op => op.accountId === userId && op.state === 'pending' && allowed.includes(op.profileKey),
-    );
-    for (const op of drainable) {
-      if (!acct.queue.includes(op)) continue; // coalesced/cancelled mid-drain
+    // needs-attention ops (those wait for a human). Ops queued while the
+    // drain runs (mid-flight edits, new entries) drain in the same run;
+    // each op is attempted at most once per run.
+    const attempted = new Set();
+    for (;;) {
+      const op = acct.queue.find(
+        item =>
+          item.accountId === userId &&
+          item.state === 'pending' &&
+          allowed.includes(item.profileKey) &&
+          !attempted.has(item),
+      );
+      if (!op) break;
+      attempted.add(op);
       const outcome = await pushOp(client, userId, acct, op);
       if (outcome === 'ok') pushed += 1;
       save(); // persist after every op: an interruption loses nothing

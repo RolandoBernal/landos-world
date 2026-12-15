@@ -32,15 +32,31 @@ function makeClient(db, userId, hooks = {}) {
       return {
         select() {
           const filters = [];
+          let orderColumn = null;
+          let range = null;
           const query = {
             eq(column, value) {
               filters.push([column, value]);
               return query;
             },
+            order(column) {
+              orderColumn = column;
+              return query;
+            },
+            range(from, to) {
+              range = [from, to];
+              return query;
+            },
             then(resolve, reject) {
-              const rows = db[table]
+              let rows = db[table]
                 .filter(row => filters.every(([column, value]) => row[column] === value))
                 .map(clone);
+              if (orderColumn) {
+                rows.sort((a, b) => String(a[orderColumn]).localeCompare(String(b[orderColumn])));
+              }
+              if (range) rows = rows.slice(range[0], range[1] + 1);
+              // Supabase caps one response at 1,000 rows by default.
+              rows = rows.slice(0, 1000);
               return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
             },
           };
@@ -756,4 +772,96 @@ test('validation and attribution: bad labels rejected, unknown identity normaliz
       .applyLocalChange('levi', blob()),
     /not set up/,
   );
+});
+
+test('edit during upload is not lost: mid-flight edit queues and pushes', async () => {
+  const db = makeDb();
+  let device;
+  let edited = false;
+  device = makeDevice(db, {
+    hooks: {
+      onInsert(table, row) {
+        // The 500-cent expense insert is in flight; edit it to 900 now.
+        if (table === 'lwvd_transactions' && row.id === 'tx-food' && !edited) {
+          edited = true;
+          device.sync.applyLocalChange(
+            'levi',
+            editTx(device.sync.getWorkingCopy('levi'), 'tx-food', 900),
+          );
+        }
+      },
+    },
+  });
+  device.sync.seedFromLocal('levi', blob());
+  const result = await device.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  assert.equal(edited, true);
+  const cloud = db.lwvd_transactions.find(row => row.id === 'tx-food');
+  assert.equal(cloud.amount_cents, 900, 'cloud holds the mid-flight edit');
+  assert.equal(
+    device.sync.getWorkingCopy('levi').transactions.find(item => item.id === 'tx-food')
+      .amountCents,
+    900,
+    'local copy keeps the mid-flight edit',
+  );
+  assert.equal(queueOf(device).length, 0, 'nothing left pending');
+});
+
+test('delete during upload is not lost: mid-flight delete tombstones', async () => {
+  const db = makeDb();
+  let device;
+  let deleted = false;
+  device = makeDevice(db, {
+    hooks: {
+      onInsert(table, row) {
+        if (table === 'lwvd_transactions' && row.id === 'tx-food' && !deleted) {
+          deleted = true;
+          const copy = device.sync.getWorkingCopy('levi');
+          device.sync.applyLocalChange('levi', {
+            ...copy,
+            transactions: copy.transactions.filter(item => item.id !== 'tx-food'),
+          });
+        }
+      },
+    },
+  });
+  device.sync.seedFromLocal('levi', blob());
+  const result = await device.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  const cloud = db.lwvd_transactions.find(row => row.id === 'tx-food');
+  assert.ok(cloud.deleted_at, 'cloud row is tombstoned, not resurrected');
+  assert.ok(
+    !device.sync.getWorkingCopy('levi').transactions.some(item => item.id === 'tx-food'),
+    'local copy stays deleted',
+  );
+  assert.equal(queueOf(device).length, 0);
+});
+
+test('pull paginates past the 1,000-row response cap', async () => {
+  const db = makeDb();
+  db.lwvd_profiles.push({
+    user_id: USER, profile_key: 'levi', first_name: 'Levi',
+    starting_balance_cents: 0, payday: null, frequency: '', version: 1,
+    entered_by: 'Rolando', last_edited_by: 'Rolando', deleted_at: null, deleted_by: null,
+  });
+  // 1,002 transactions: ids sort in creation order, the last is a tombstone
+  // that only arrives on the second page.
+  for (let i = 0; i < 1002; i += 1) {
+    const id = `tx-${String(i).padStart(4, '0')}`;
+    db.lwvd_transactions.push({
+      user_id: USER, profile_key: 'levi', id, type: 'income', amount_cents: 100,
+      label: 'Allowance', description: id, recorded_at: '2026-12-01T12:00:00.000Z',
+      version: 1, entered_by: 'Rolando', last_edited_by: 'Rolando',
+      deleted_at: i === 1001 ? '2026-12-02T12:00:00.000Z' : null,
+      deleted_by: i === 1001 ? 'Rolando' : null,
+    });
+  }
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  const result = await kid.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  const copy = kid.sync.getWorkingCopy('levi');
+  assert.equal(copy.transactions.length, 1001, 'every live transaction pulled');
+  assert.ok(copy.transactions.some(item => item.id === 'tx-1000'), 'second page arrived');
+  assert.ok(!copy.transactions.some(item => item.id === 'tx-1001'), 'tombstone honored');
+  assert.equal(currentBalance(copy), 100100, 'balance uses the full history');
 });
