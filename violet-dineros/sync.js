@@ -1359,11 +1359,6 @@ export function createFamilySync({
     if (!connection?.client?.channel || !connection.userId) return false;
     const { client, userId } = connection;
     const trigger = () => {
-      try {
-        onChange?.();
-      } catch {
-        // A UI callback failure must not break sync.
-      }
       if (realtimeRunning) {
         realtimeDirty = true;
         return;
@@ -1376,6 +1371,13 @@ export function createFamilySync({
             await syncNow();
           } catch {
             // syncNow reports failures in its result; nothing to do here.
+          }
+          // Notify after the sync so the UI refresh sees the pulled data,
+          // not the state from before it.
+          try {
+            onChange?.();
+          } catch {
+            // A UI callback failure must not break sync.
           }
         } while (realtimeDirty);
         realtimeRunning = false;

@@ -9,6 +9,7 @@ export const PAGES_RUNTIME_FILES = [
   'violet-dineros/app.js',
   'violet-dineros/model.js',
   'violet-dineros/sync.js',
+  'violet-dineros/family-ui.js',
   'index.html',
   'index-digital-clock.html',
   'privacy-policy.html',

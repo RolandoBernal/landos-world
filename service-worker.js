@@ -71,6 +71,7 @@ const PRECACHE_URLS = [
   './violet-dineros/app.js',
   './violet-dineros/model.js',
   './violet-dineros/sync.js',
+  './violet-dineros/family-ui.js',
   './fonts/geist-mono-variable.woff2',
   './fonts/digital-7.ttf',
   './fonts/dm-sans-latin.woff2',
