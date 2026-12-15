@@ -3326,7 +3326,8 @@ test('food editors preserve drafts until explicit cancel or successful save', ()
   assert.match(trackerSource, /carbCalculatorFoodDraft: options\.carbCalculatorFoodDraft !== undefined/);
   assert.match(trackerSource, /data-food-library-editor/);
   assert.match(trackerSource, /carb-calculator\] \.lee_lee_diabetes_carb_editor_panel/);
-  assert.match(trackerSource, /result\.error \? foodDraft : null/);
+  assert.match(trackerSource, /result\.error \? \{ \.\.\.foodDraft, id: result\.food\?\.id \|\| foodDraft\.id \|\| '' \} : null/);
+  assert.match(trackerSource, /queueFailed: true/);
   assert.match(trackerSource, /food-library-draft:v1/);
   assert.match(trackerSource, /Discard this food draft\?/);
   assert.match(trackerSource, /data-food-library-editor-dialog/);
