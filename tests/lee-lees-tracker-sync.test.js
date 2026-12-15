@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 
+const supabaseClientSource = readFileSync(new URL('../js/landos-world-supabase-client.js', import.meta.url), 'utf8');
 const syncSource = readFileSync(new URL('../js/lee-lees-tracker-sync.js', import.meta.url), 'utf8');
 const migrationSource = readFileSync(
   new URL('../supabase/migrations/202608030001_create_lee_lee_tracker_records.sql', import.meta.url),
@@ -100,6 +101,7 @@ function createSyncContext({
   if (capacitor) context.Capacitor = capacitor;
   if (config) context.LEE_LEE_TRACKER_SUPABASE_CONFIG = config;
   if (supabase) context.supabase = supabase;
+  vm.runInNewContext(supabaseClientSource, context);
   vm.runInNewContext(syncSource, context);
   return context;
 }

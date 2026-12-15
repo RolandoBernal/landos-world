@@ -1,6 +1,5 @@
 (() => {
   const CONFIG_GLOBAL = 'LEE_LEE_TRACKER_SUPABASE_CONFIG';
-  const SUPABASE_MODULE_URL = './vendor/supabase-js.esm.js';
 
   function isUsableSession(session, now = Date.now()) {
     return Boolean(session?.user?.id) && Number.isFinite(session.expires_at)
@@ -158,13 +157,6 @@
       publishableKey,
       configured: /^https:\/\/.+\.supabase\.co$/.test(url) && publishableKey.length > 20,
     };
-  }
-
-  async function loadSupabaseFactory() {
-    if (globalThis.supabase?.createClient) return globalThis.supabase.createClient;
-    if (globalThis.createClient) return globalThis.createClient;
-    const module = await import(SUPABASE_MODULE_URL);
-    return module.createClient;
   }
 
   function getDeviceIdentity() {
@@ -1568,17 +1560,17 @@
       const config = getConfig();
       if (!config.configured) return null;
       if (!supabaseClient) {
-        const createClient = await loadSupabaseFactory();
+        // Creation is delegated to the shared client module so LLT and LWVD
+        // Family Sharing use one Supabase instance. Fail closed if it did
+        // not load — never create a second client inline here.
+        const sharedClient = globalThis.LandoSupabaseClient;
+        if (!sharedClient || typeof sharedClient.ensureClient !== 'function') {
+          throw new Error('Shared Supabase client unavailable: js/landos-world-supabase-client.js must load before js/lee-lees-tracker-sync.js.');
+        }
         const preview = isAuthenticationPreview();
         const transport = preview ? createAuthenticationPreviewTransport(config.url, globalThis.fetch?.bind(globalThis)) : null;
-        const client = createClient(config.url, config.publishableKey, {
-          ...(preview ? { global: { fetch: transport } } : {}),
-          auth: {
-            persistSession: true,
-            autoRefreshToken: true,
-            detectSessionInUrl: true,
-          },
-        });
+        const client = await sharedClient.ensureClient(preview ? { fetchTransport: transport } : {});
+        if (!client) return null;
         supabaseClient = preview ? restrictAuthenticationPreviewClient(client, () => session) : client;
       }
       return supabaseClient;
