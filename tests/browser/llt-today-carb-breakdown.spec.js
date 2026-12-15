@@ -131,6 +131,7 @@ for (const startTimer of [false, true]) {
     await expect(page.locator('#lws-local-dev-badge')).toHaveText('LOCAL DEV');
     await page.getByRole('button', { name: 'Log Entry', exact: true }).last().click();
     const form = page.locator('[data-lee-lee-editor]');
+    if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
     await form.getByRole('button', { name: 'Breakfast', exact: true }).click();
     await form.getByLabel('Blood Sugar').fill('123');
     await form.getByRole('spinbutton', { name: 'Total Carbs' }).fill('142');
@@ -162,6 +163,7 @@ for (const startTimer of [false, true]) {
 async function saveModalEntry(page, actual) {
   await page.getByRole('button', { name: 'Log Entry', exact: true }).last().click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Breakfast', exact: true }).click();
   await form.getByLabel('Blood Sugar').fill('123');
   await form.getByRole('spinbutton', { name: 'Total Carbs' }).fill('142');

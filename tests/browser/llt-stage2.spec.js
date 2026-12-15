@@ -210,6 +210,7 @@ test('all native LLT dropdowns have readable opaque options in Dark and Light', 
     await page.evaluate(theme => window.LandosTheme.setPreference(theme), theme);
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
     await check(theme);
+    if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root(page).locator('[data-action="toggle-context-panel"]').click();
     await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await expect(root(page).locator('[name="type"]')).toHaveValue('Snacks');
     await root(page).locator('[data-lee-lee-editor] [data-action="cancel"]').click();
@@ -258,6 +259,7 @@ test('entry bottom Cancel and Use preserve the draft with no floating controls',
   for (const theme of ['dark', 'light']) {
     await page.evaluate(theme => window.LandosTheme.setPreference(theme), theme);
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
+    if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root(page).locator('[data-action="toggle-context-panel"]').click();
     await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await root(page).locator('[name="mealCarbs"]').fill('23');
     await root(page).locator('[name="notes"]').fill('Physical iPhone draft');

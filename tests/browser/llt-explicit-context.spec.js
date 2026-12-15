@@ -25,17 +25,24 @@ const root = page => page.locator('#lee-lee-diabetes-root');
 const context = page => root(page).locator('[name=type]');
 const contextField = page => root(page).locator('[data-context-field]');
 const contextButton = (page, name) => root(page).getByRole('button', { name, exact: true });
-const chooseContext = (page, name) => contextButton(page, name).click();
+const contextHeader = page => root(page).locator('[data-action=toggle-context-panel]');
+async function chooseContext(page, name) {
+  if (!(await contextButton(page, name).isVisible())) await contextHeader(page).click();
+  await contextButton(page, name).click();
+}
 const save = page => root(page).locator('[data-save-record]');
 const stored = page => page.evaluate(key => localStorage.getItem(key), key);
 async function newEntry(page) {
   await root(page).getByRole('button', { name: 'Log Entry', exact: true }).last().click();
   await expect(context(page)).toHaveValue('');
-  // Context is tappable buttons, not a native select; none starts selected.
+  // Context is a TPC-style collapsible panel of tappable buttons, not a
+  // native select; it starts open while pending, none selected.
   await expect(root(page).locator('select[name=type]')).toHaveCount(0);
   await expect(root(page).locator('[data-action=choose-context]')).toHaveCount(7);
   await expect(root(page).locator('[data-action=choose-context][aria-pressed=true]')).toHaveCount(0);
   await expect(contextField(page)).toHaveAttribute('data-context-pending');
+  await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(root(page).locator('[data-context-header-label]')).toHaveText('Choose a context...');
 }
 
 test('new entry requires context before focus handoff and blocks missing or invalid writes', async ({ page }) => {
@@ -63,6 +70,8 @@ test('new entry requires context before focus handoff and blocks missing or inva
   await expect(root(page).locator('[name=bloodSugar]')).toBeEnabled();
   await expect(root(page).locator('[name=bloodSugar]')).toBeFocused();
   await expect(save(page)).toBeEnabled();
+  await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(root(page).locator('[data-context-header-label]')).toHaveText('Correction');
   await root(page).locator('[data-action=cancel]').click();
   await root(page).locator('.lee_lee_diabetes_bottom_nav [data-action=history]').click();
   await root(page).locator('.lee_lee_diabetes_bottom_nav [data-action=today]').click();
@@ -77,7 +86,7 @@ test('scheduled contexts remain disabled without fallback; edit retains saved co
   await open(page, ['Breakfast', 'Lunch', 'Dinner', 'Bedtime'].map((type, i) => ({ id: `scheduled-${i}`, type, eventType: 'check-insulin', recordTimestamp: timestamp, createdAt: timestamp, updatedAt: timestamp, bloodSugar: 120, mealCarbs: 10, notes: 'original' })));
   await newEntry(page);
   for (const type of ['Breakfast', 'Lunch', 'Dinner', 'Bedtime']) {
-    await expect(contextButton(page, `${type} - ✓ Logged`)).toBeDisabled();
+    await expect(contextButton(page, `${type} ✔️`)).toBeDisabled();
   }
   for (const type of ['Snacks', 'Correction', 'Low Glucose']) await expect(contextButton(page, type)).toBeEnabled();
   await chooseContext(page, 'Correction');
@@ -86,8 +95,9 @@ test('scheduled contexts remain disabled without fallback; edit retains saved co
   await chooseContext(page, 'Dinner');
   await root(page).locator('[name=date]').fill(today);
   await expect(context(page)).toHaveValue('Dinner');
-  await expect(contextButton(page, 'Dinner - ✓ Logged')).toBeDisabled();
-  await expect(contextButton(page, 'Dinner - ✓ Logged')).toHaveAttribute('aria-pressed', 'true');
+  await contextHeader(page).click();
+  await expect(contextButton(page, 'Dinner ✔️')).toBeDisabled();
+  await expect(contextButton(page, 'Dinner ✔️')).toHaveAttribute('aria-pressed', 'true');
   await root(page).locator('[name=mealCarbs]').fill('10');
   const before = await stored(page);
   await save(page).click();
@@ -96,15 +106,18 @@ test('scheduled contexts remain disabled without fallback; edit retains saved co
   await root(page).locator('[data-action=cancel]').click();
   await root(page).locator('[data-action=edit-today-record]').first().click();
   await expect(root(page).locator('[data-context-help], [data-context-calculator-placeholder]')).toHaveCount(0);
-  await expect(root(page).locator('[data-action=choose-context][aria-pressed=true]')).toHaveCount(1);
+  await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(root(page).locator('[name=bloodSugar]')).toHaveValue('120');
   await expect(root(page).locator('[name=bloodSugar]')).toBeEnabled();
   await expect(contextField(page)).not.toHaveAttribute('data-context-pending');
   expect(await page.evaluate(() => document.activeElement.matches('input, textarea'))).toBe(false);
   const savedType = await context(page).inputValue();
   expect(['Breakfast','Lunch','Dinner','Bedtime']).toContain(savedType);
+  await expect(root(page).locator('[data-context-header-label]')).toHaveText(savedType);
+  await contextHeader(page).click();
   await expect(contextButton(page, savedType)).toBeEnabled();
   await expect(contextButton(page, savedType)).toHaveAttribute('aria-pressed', 'true');
+  await contextHeader(page).click();
   await root(page).locator('[name=notes]').fill('note-only correction');
   await save(page).click();
   const after = JSON.parse(await stored(page)).records;
@@ -153,11 +166,12 @@ test('pending Context buttons invite a tap without taking focus; handoff never r
     await expect(bloodSugar).toBeEnabled();
     await expect(bloodSugar).toBeFocused();
     await expect(contextField(page)).not.toHaveAttribute('data-context-pending');
+    await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'false');
+    await contextHeader(page).click();
     const selected = contextButton(page, 'Correction');
     await expect(selected).toHaveAttribute('aria-pressed', 'true');
-    // Selected button: accent green fill with black text (contrast-safe pair).
-    await expect(selected).toHaveCSS('background-color', 'rgb(13, 176, 43)');
-    await expect(selected).toHaveCSS('color', 'rgb(0, 0, 0)');
+    // Selected button: accent green outline, TPC-style.
+    await expect(selected).toHaveCSS('border-color', 'rgb(13, 176, 43)');
     await page.screenshot({ path: info.outputPath(`context-selected-${theme}.png`), fullPage: true });
     await bloodSugar.fill('120');
     const notes = root(page).locator('[name=notes]');

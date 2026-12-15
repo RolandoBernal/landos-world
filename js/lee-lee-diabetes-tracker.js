@@ -7762,21 +7762,36 @@
     });
   }
 
-  // Context is a grid of tappable buttons, not a native <select>: the iOS
-  // picker took several taps to land a choice. A hidden input named "type"
-  // carries the value so every existing form.elements.type read keeps working,
-  // and tapping a button dispatches the same bubbling change event the select
-  // used to fire.
+  // Context follows the TPC Location pattern: a collapsible panel whose
+  // header shows the current choice, opening to a grid of tappable buttons.
+  // The native iOS <select> picker took several taps to land a choice.
+  // A hidden input named "type" carries the value so every existing
+  // form.elements.type read keeps working, and tapping a button dispatches
+  // the same bubbling change event the select used to fire. The panel starts
+  // open while no context is chosen (picking one is the form's first job and
+  // collapses it); editing starts closed on the saved context.
   function renderTypeSelect(selectedType) {
     const eventType = currentEditor?.eventType || DEFAULT_EVENT_TYPE;
     const optionStates = getContextOptionStates(eventType, selectedType).filter((option) => option.type);
     const selected = optionStates.find((option) => option.selected)?.type || '';
+    const panelOpen = !selected;
     return `
       <div class="lee_lee_diabetes_field lee_lee_diabetes_context_field" data-context-field ${!currentEditor?.id && !selected ? 'data-context-pending' : ''}>
         <span id="lee-lee-context-label">${eventType === 'meal' ? 'Meal Context' : 'Context'}</span>
         <input type="hidden" name="type" value="${escapeHtml(selected)}">
-        <div class="lee_lee_diabetes_context_grid" data-context-grid role="group" aria-labelledby="lee-lee-context-label" aria-describedby="lee-lee-context-error">
-          ${optionStates.map((option) => renderContextButton(option)).join('')}
+        <div class="lee_lee_diabetes_context_box" data-context-box>
+          <button type="button" class="lee_lee_diabetes_context_header" data-action="toggle-context-panel" aria-expanded="${panelOpen}" aria-controls="lee-lee-context-panel" aria-describedby="lee-lee-context-error">
+            <span class="lee_lee_diabetes_context_header_text">
+              <span class="lee_lee_diabetes_context_header_label" data-context-header-label>${escapeHtml(selected || 'Choose a context...')}</span>
+              <span class="lee_lee_diabetes_context_hint" data-context-header-hint>${panelOpen ? 'Tap a context to use it' : 'Tap to choose a context'}</span>
+            </span>
+            <span class="lee_lee_diabetes_context_chevron${panelOpen ? ' is-open' : ''}" data-context-chevron aria-hidden="true">▾</span>
+          </button>
+          <div class="lee_lee_diabetes_context_panel" id="lee-lee-context-panel" data-context-panel ${panelOpen ? '' : 'hidden'}>
+            <div class="lee_lee_diabetes_context_grid" data-context-grid role="group" aria-labelledby="lee-lee-context-label">
+              ${optionStates.map((option) => renderContextButton(option)).join('')}
+            </div>
+          </div>
         </div>
         <span class="lee_lee_diabetes_help lee_lee_diabetes_editor_error" id="lee-lee-context-error" data-context-error role="alert" hidden></span>
       </div>
@@ -7784,7 +7799,18 @@
   }
 
   function renderContextButton(option) {
-    return `<button type="button" class="lee_lee_diabetes_context_option${option.selected ? ' is-selected' : ''}" data-action="choose-context" data-context-type="${escapeHtml(option.type)}" aria-pressed="${option.selected}" ${option.disabled ? 'disabled' : ''}>${escapeHtml(option.label)}</button>`;
+    return `<button type="button" class="lee_lee_diabetes_context_option${option.selected ? ' is-selected' : ''}" data-action="choose-context" data-context-type="${escapeHtml(option.type)}" aria-pressed="${option.selected}" ${option.disabled ? 'disabled' : ''}><span class="lee_lee_diabetes_context_option_label">${escapeHtml(option.type)}</span><span class="lee_lee_diabetes_context_hint" data-context-option-hint ${option.disabled ? '' : 'hidden'}>✔️</span></button>`;
+  }
+
+  function setContextPanelOpen(field, open) {
+    const panel = field?.querySelector('[data-context-panel]');
+    const header = field?.querySelector('[data-action="toggle-context-panel"]');
+    if (!panel || !header) return;
+    panel.hidden = !open;
+    header.setAttribute('aria-expanded', String(open));
+    field.querySelector('[data-context-chevron]')?.classList.toggle('is-open', open);
+    const hint = field.querySelector('[data-context-header-hint]');
+    if (hint) hint.textContent = open ? 'Tap a context to use it' : 'Tap to choose a context';
   }
 
   function getContextOptionStates(eventType, selectedType, form = null) {
@@ -7804,7 +7830,7 @@
         type,
         disabled,
         selected: type === selected,
-        label: disabled ? `${type} - ✓ Logged` : type,
+        label: type,
       };
     })];
   }
@@ -7840,7 +7866,7 @@
       : '';
   }
 
-  // Refresh the context buttons in place (disabled "✓ Logged" states follow
+  // Refresh the context buttons in place (disabled ✔️ states follow
   // the entry date). Never rebuilds the grid while its option set is unchanged,
   // so a tap in progress is never eaten by a DOM rewrite.
   function updateContextAvailability(form) {
@@ -7859,10 +7885,14 @@
         button.disabled = option.disabled;
         button.setAttribute('aria-pressed', String(option.selected));
         button.classList.toggle('is-selected', option.selected);
-        if (button.textContent !== option.label) button.textContent = option.label;
+        const hint = button.querySelector('[data-context-option-hint]');
+        if (hint) hint.hidden = !option.disabled;
       });
     }
-    grid.closest('[data-context-field]')?.toggleAttribute('data-context-pending', !currentEditor?.id && !typeInput.value);
+    const field = grid.closest('[data-context-field]');
+    field?.toggleAttribute('data-context-pending', !currentEditor?.id && !typeInput.value);
+    const headerLabel = field?.querySelector('[data-context-header-label]');
+    if (headerLabel) headerLabel.textContent = typeInput.value || 'Choose a context...';
   }
 
   function showEditorError(form, message) {
@@ -8558,7 +8588,8 @@
         error.textContent = 'Select a context before saving.';
         error.hidden = false;
       }
-      form.querySelector('[data-context-grid]')?.setAttribute('aria-invalid', 'true');
+      form.querySelector('[data-context-box]')?.setAttribute('aria-invalid', 'true');
+      setContextPanelOpen(form.querySelector('[data-context-field]'), true);
       form.querySelector('[data-action="choose-context"]:not([disabled])')?.focus();
       form.querySelector('[data-context-field]')?.scrollIntoView({ block: 'center' });
       return;
@@ -11363,11 +11394,19 @@
         saveMealFromCarbCalculator(target.closest('[data-lee-lee-editor]') || root.querySelector('[data-lee-lee-editor]'));
         return;
       }
+      if (action === 'toggle-context-panel') {
+        const field = target.closest('[data-context-field]');
+        setContextPanelOpen(field, target.getAttribute('aria-expanded') !== 'true');
+        return;
+      }
       if (action === 'choose-context') {
         const form = target.closest('[data-lee-lee-editor]');
         const typeInput = form?.elements.type;
         if (!form || !typeInput || target.disabled) return;
-        if (typeInput.value === target.dataset.contextType) return;
+        if (typeInput.value === target.dataset.contextType) {
+          setContextPanelOpen(target.closest('[data-context-field]'), false);
+          return;
+        }
         typeInput.value = target.dataset.contextType;
         typeInput.dispatchEvent(new Event('change', { bubbles: true }));
         return;

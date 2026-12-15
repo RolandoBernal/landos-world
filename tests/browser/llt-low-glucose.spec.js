@@ -24,6 +24,7 @@ async function open(page, seed = []) {
 async function newEpisode(page, glucose = '53', carbs = '15') {
   const root = page.locator('#lee-lee-diabetes-root');
   await root.getByRole('button', { name: 'Log Entry', exact: true }).last().click();
+  if (await root.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root.locator('[data-action="toggle-context-panel"]').click();
   await root.getByRole('button', { name: 'Low Glucose', exact: true }).click();
   await expect(root.locator('[name=insulinUnits]')).toHaveCount(0);
   await expect(root.locator('[name=mealCarbs]')).toHaveValue('');
@@ -131,6 +132,7 @@ test('manual ending, initial threshold confirmation, context restriction, dark m
   await save(page);
   await page.locator('[data-action=low-confirm-initial]').click(); await done(page);
   await root.locator('[data-action=edit-today-record]').click();
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
   await page.getByRole('button', { name: 'Breakfast', exact: true }).click();
   await expect(page.locator('[name=type]')).toHaveValue('Low Glucose');
   await expect(page.locator('[data-editor-error]')).toContainText('original context');
@@ -167,9 +169,11 @@ test('Carb Calculator integrates treatment snapshots and new-context insulin sta
   await page.locator('[data-action=use-carb-calculator-total]').click();
   await expect(page.locator('[name=mealCarbs]')).toHaveValue('12');
   await expect(page.locator('[name=insulinUnits]')).toHaveCount(0);
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
   await page.getByRole('button', { name: 'Correction', exact: true }).click();
   await expect(page.locator('[name=insulinUnits]')).toHaveValue('0');
   await page.locator('[name=insulinUnits]').fill('5');
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
   await page.getByRole('button', { name: 'Low Glucose', exact: true }).click();
   await save(page); await done(page);
   const record = (await stored(page))[0]; expect(record.administeredInsulinUnits).toBeNull(); expect(record.insulinPlanId).toBeNull();

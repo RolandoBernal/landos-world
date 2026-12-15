@@ -79,6 +79,7 @@ async function settings(page) {
 
 async function saveManualEntry(page) {
   await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
   await page.getByRole('button', { name: 'Lunch', exact: true }).click();
   await page.locator('[name="bloodSugar"]').fill('123');
   await page.locator('[name="mealCarbs"]').fill('31');

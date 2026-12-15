@@ -57,9 +57,9 @@ test('invalid save stops before record construction, storage, or Low Glucose dis
   let gridInvalid = false;
   f.querySelector = (selector) => {
     if (selector === '[data-context-error]') return error;
-    if (selector === '[data-context-grid]') return { setAttribute: (name, value) => { gridInvalid = name === 'aria-invalid' && value === 'true'; } };
+    if (selector === '[data-context-box]') return { setAttribute: (name, value) => { gridInvalid = name === 'aria-invalid' && value === 'true'; } };
     if (selector === '[data-action="choose-context"]:not([disabled])') return { focus: () => { focused = true; } };
-    if (selector === '[data-context-field]') return { scrollIntoView: () => {} };
+    if (selector === '[data-context-field]') return { scrollIntoView: () => {}, querySelector: () => null };
     return null;
   };
   const before = localStorage.dump();
@@ -88,6 +88,9 @@ test('context renders as tappable buttons with a hidden type input, per event ty
     assert.doesNotMatch(html, /<select/);
     assert.doesNotMatch(html, /aria-pressed="true"/);
     assert.match(html, /data-context-pending/);
+    // TPC pattern: header + panel, open while pending.
+    assert.match(html, /data-action="toggle-context-panel" aria-expanded="true"/);
+    assert.match(html, /Choose a context\.\.\./);
   }
 });
 
@@ -98,6 +101,9 @@ test('editing keeps its context selected, including a legacy context outside the
   assert.match(html, /<input type="hidden" name="type" value="Dinner">/);
   assert.match(html, /data-context-type="Dinner" aria-pressed="true"/);
   assert.doesNotMatch(html, /data-context-pending/);
+  // Editing starts closed, header naming the saved context.
+  assert.match(html, /data-action="toggle-context-panel" aria-expanded="false"/);
+  assert.match(html, /data-context-header-label>Dinner</);
   // Legacy: a meal entry saved with a check-only context keeps that button.
   audit.setEditor({ id: 'record-2', eventType: 'meal' });
   html = audit.renderTypeSelect('Bedtime');

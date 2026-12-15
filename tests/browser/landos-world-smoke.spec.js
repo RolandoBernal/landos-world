@@ -1514,6 +1514,7 @@ test('LLT Issue #11 UI and data fonts remain distinct across responsive surfaces
     await expect(page.locator('[data-carb-calculator]')).toBeVisible();
     await capture(`Calculator-${width}`);
     for (const collection of ['Favorites', 'Recent']) {
+      if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
       await page.getByRole('button', { name: collection, exact: true }).click();
       await capture(`Calculator-${collection}-${width}`);
     }
@@ -2426,6 +2427,7 @@ test('LLT historical edits preserve Plan A across sequential context and Carb Ca
   await openSeededLeeLeeHistoryDay(page);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Lunch', exact: true }).click();
   await expect(form.locator('.lee_lee_diabetes_dose_total')).toHaveText('3 units total');
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -2437,6 +2439,7 @@ test('LLT historical edits preserve Plan A across sequential context and Carb Ca
   await expect(form.locator('.lee_lee_diabetes_dose_total')).toHaveText('2 units total');
   await form.getByLabel('Blood Sugar').fill('190');
   await expect(form.locator('.lee_lee_diabetes_dose_total')).toHaveText('3 units total');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await expect(form.locator('.lee_lee_diabetes_dose_total')).toHaveText('3 units total');
   // Applying the same component total again must not redefine the original baseline.
@@ -2472,6 +2475,7 @@ test('LLT historical individual dose-field saves retain the historical snapshot 
     await openSeededLeeLeeHistoryDay(page);
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     const form = page.locator('[data-lee-lee-editor]');
+    if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
     if (change.label === 'Context') await form.getByRole('button', { name: change.value, exact: true }).click();
     else if (change.label === 'Carb Calculator') {
       await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -2512,6 +2516,7 @@ test('LLT genuinely missing historical snapshots allow factual edits and block a
     await openSeededLeeLeeHistoryDay(page);
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     form = page.locator('[data-lee-lee-editor]');
+    if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
     if (change === 'Context') await form.getByRole('button', { name: 'Lunch', exact: true }).click();
     else if (change === 'Carb Calculator') {
       await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -2622,6 +2627,7 @@ test('Lee-Lee editing context updates the same record after confirmation', async
   const form = page.locator('[data-lee-lee-editor]');
   const foodLibraryCountBefore = await page.evaluate(() => window.LeeLeeTrackerStorage.loadTrackerData().foodLibrary.length);
   await expect(form.getByRole('heading', { name: 'Edit Entry' })).toBeVisible();
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Lunch', exact: true }).click();
   await form.getByRole('button', { name: 'Save' }).click();
   await page.getByRole('button', { name: 'Confirm and Save' }).click();
@@ -2707,6 +2713,7 @@ test('Lee-Lee Bedtime context removes Meal Carbs and saves without stale carb da
   await form.getByRole('spinbutton', { name: 'Total Carbs' }).fill('46.5');
   await expect(form.getByRole('button', { name: 'Open Carb Calculator' })).toBeVisible();
 
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Bedtime', exact: true }).click();
   await expect(form.getByRole('heading', { name: 'Meal Carbs' })).toHaveCount(0);
   await expect(form.getByRole('button', { name: 'Open Carb Calculator' })).toHaveCount(0);
@@ -2747,9 +2754,11 @@ test('Lee-Lee context switching restores Meal Carbs for applicable contexts', as
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Bedtime', exact: true }).click();
   await expect(form.getByRole('heading', { name: 'Meal Carbs' })).toHaveCount(0);
 
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Lunch', exact: true }).click();
   await expect(form.getByRole('heading', { name: 'Meal Carbs' })).toBeVisible();
   await expect(form.getByRole('spinbutton', { name: 'Total Carbs' })).toBeVisible();
@@ -2774,6 +2783,7 @@ test('Lee-Lee context switching restores Meal Carbs for applicable contexts', as
   expect(Math.abs(carbLayout.labelBottom - carbLayout.buttonBottom)).toBeLessThanOrEqual(1);
   expect(carbLayout.buttonLeft).toBeGreaterThanOrEqual(carbLayout.labelRight);
 
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Correction', exact: true }).click();
   await expect(form.getByRole('heading', { name: 'Meal Carbs' })).toHaveCount(0);
   await expect(form.getByLabel('Blood Sugar')).toBeVisible();
@@ -2784,6 +2794,7 @@ test('Lee-Lee Carb Calc applies temporary receipt rows without saving food detai
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByLabel('Blood Sugar').fill('299');
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -2916,6 +2927,7 @@ test('Lee-Lee Food Library builds carb totals and saves historical snapshots', a
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByLabel('Blood Sugar').fill('299');
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -3260,6 +3272,7 @@ test('Lee-Lee My Meals builder creates, edits, favorites, quick-uses, and soft-d
 
   await chooseLeeLeeSection(page, 'Log Entry');
   const entryForm = page.locator('[data-lee-lee-editor]');
+  if (await entryForm.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await entryForm.locator('[data-action="toggle-context-panel"]').click();
   await entryForm.getByRole('button', { name: 'Dinner', exact: true }).click();
   await entryForm.getByLabel('Blood Sugar').fill('150');
   await entryForm.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -3577,6 +3590,7 @@ test('Lee-Lee Meal Builder rejects incomplete drafts and permits duplicate names
 
   await chooseLeeLeeSection(page, 'Log Entry');
   const entryForm = page.locator('[data-lee-lee-editor]');
+  if (await entryForm.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await entryForm.locator('[data-action="toggle-context-panel"]').click();
   await entryForm.getByRole('button', { name: 'Dinner', exact: true }).click();
   await entryForm.getByLabel('Blood Sugar').fill('150');
   await entryForm.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -3622,6 +3636,7 @@ test('Unified search focus treatment remains inset within the calculator at desk
   await openProtectedLeeLeeTracker(page);
   await page.getByRole('button', { name: 'Log Entry' }).click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByLabel('Blood Sugar').fill('299');
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -3682,6 +3697,7 @@ test('Unified search filtering preserves the original focused input', async ({ p
   });
   await page.getByRole('button', { name: 'Log Entry' }).click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
 
@@ -3732,6 +3748,7 @@ test('Unified discovery, favorites and meal row edits retain appropriate control
   });
   await page.getByRole('button', { name: 'Log Entry' }).click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
 
@@ -3776,6 +3793,7 @@ test('Lee-Lee Carb Calculator Food Search keeps one focused input while filterin
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
   const calculator = page.locator('[data-carb-calculator]');
@@ -4250,6 +4268,7 @@ test('Lee-Lee Carb Calc keeps food rows compact on narrow iPhone widths', async 
 
   await page.getByRole('button', { name: 'Log Entry' }).click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
 
@@ -4379,6 +4398,7 @@ test('Lee-Lee Carb Calc keeps item-editor inputs stable and uses the total on fi
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
 
@@ -4576,6 +4596,7 @@ test('Lee-Lee Add Manual Amount keeps a focused long label inside the modal', as
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
   const calculator = page.locator('[data-carb-calculator]');
@@ -4633,6 +4654,7 @@ test('Lee-Lee Carb Calc keeps the modal open across field taps and restores scro
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByLabel('Blood Sugar').fill('188');
   await page.evaluate(() => window.scrollTo(0, 180));
@@ -4801,6 +4823,7 @@ test('Lee-Lee Carb Calculator keeps the modal body scroll owner and bounds short
   });
   await page.getByRole('button', { name: 'Log Entry' }).click();
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
 
   for (const viewportSize of viewportSizes) {
@@ -4976,6 +4999,7 @@ test('Lee-Lee Carb Calc tracks the visual viewport and locks page scroll', async
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByLabel('Blood Sugar').fill('188');
   await page.evaluate(() => window.scrollTo(0, 180));
@@ -5343,6 +5367,7 @@ test('Lee-Lee entry inputs preserve typed digit order during live updates', asyn
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
 
   const bloodSugar = form.getByLabel('Blood Sugar');
@@ -5397,6 +5422,7 @@ test('Lee-Lee Carb Calc edits explicit rows while keeping the main table display
   await page.getByRole('button', { name: 'Log Entry' }).click();
 
   const form = page.locator('[data-lee-lee-editor]');
+  if (await form.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await form.locator('[data-action="toggle-context-panel"]').click();
   await form.getByRole('button', { name: 'Dinner', exact: true }).click();
   await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
 
