@@ -42,7 +42,8 @@ async function enter(page, context) {
     await root(page).getByRole('button', { name: 'Carb Calc', exact: true }).click();
   } else {
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await root(page).locator('[name="type"]').selectOption('Snacks');
+    if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root(page).locator('[data-action="toggle-context-panel"]').click();
+    await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await root(page).locator('[name="notes"]').fill('Keep entry note');
     await root(page).locator('[data-action="open-carb-calculator"]').click();
   }
@@ -185,6 +186,7 @@ test('Issue 20.1: shared plus controls, collapse/reopen, and failed addition pre
   await expect(add.locator('.lee_lee_diabetes_carb_pick_state')).toHaveText('✓');
   for (const shortcut of ['Favorites', 'Recent']) {
     await page.waitForTimeout(400); // Intentional repeated food adds must exceed the existing 350 ms guard.
+    if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root(page).locator('[data-action="toggle-context-panel"]').click();
     await root(page).getByRole('button', { name: shortcut, exact: true }).click();
     await food.click();
     await expect(root(page).getByRole('button', { name: shortcut, exact: true })).toHaveAttribute('aria-pressed', 'false');

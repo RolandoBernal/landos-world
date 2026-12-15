@@ -3113,7 +3113,7 @@ test('check insulin scheduled contexts are marked logged and rechecked before sa
   assert.match(trackerSource, /activeRecords\(\)\.forEach\(\(record\) =>/);
   assert.match(trackerSource, /normalizeEventType\(record\.eventType, record\) !== 'check-insulin'/);
   assert.match(trackerSource, /getRecordEventDateKey\(record\) === dateKey/);
-  assert.match(trackerSource, /\$\{type\} - ✓ Logged/);
+  assert.match(trackerSource, /data-context-option-hint[^>]*>✔️/);
   assert.match(trackerSource, /getDuplicateScheduledContextMessage\(record\)/);
   assert.match(trackerSource, /\$\{context\} has already been logged for this date\./);
   assert.match(trackerSource, /showEditorError\(form, duplicateMessage\)/);

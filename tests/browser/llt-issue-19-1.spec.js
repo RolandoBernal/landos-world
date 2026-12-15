@@ -47,7 +47,8 @@ async function enter(page, context) {
     await root(page).getByRole('tab', { name: 'Carb Calc', exact: true }).click();
   } else {
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await root(page).locator('[name="type"]').selectOption('Snacks');
+    if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root(page).locator('[data-action="toggle-context-panel"]').click();
+    await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await root(page).locator('[name="notes"]').fill('Keep entry note');
     await root(page).locator('[data-action="open-carb-calculator"]').click();
   }
@@ -78,7 +79,7 @@ async function mockKeyboard(page, height, offsetTop = 0) {
 for (const containingBlock of [false, true]) for (const mode of ['new', 'edit']) test(`${mode} ancestor=${containingBlock}: viewport geometry and exact restoration across repeated scrolled opens`, async ({ page }) => {
  const now=new Date().toISOString();
  await seed(page, mode==='edit' ? [{id:'synthetic-snack',version:1,type:'Snacks',eventType:'check-insulin',recordTimestamp:now,createdAt:now,updatedAt:now,mealCarbs:20,totalCarbs:20,notes:'saved'}] : []);
- if(mode==='new') { await root(page).getByRole('button',{name:'Log Entry',exact:true}).click(); await root(page).locator('[name="type"]').selectOption('Snacks'); }
+ if(mode==='new') { await root(page).getByRole('button',{name:'Log Entry',exact:true}).click(); await root(page).getByRole('button', { name: 'Snacks', exact: true }).click(); }
  else { await root(page).locator('[data-action="history"]').first().click(); await root(page).locator('[data-action="history-date"]').first().click(); await root(page).locator('[data-action="edit-record"]').first().click(); }
  await root(page).locator('[name="notes"]').fill('Unsaved positioning test');
  const original=(await stored(page)).records;

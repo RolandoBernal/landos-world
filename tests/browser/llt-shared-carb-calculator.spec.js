@@ -47,7 +47,8 @@ test('standalone scratch retains state, stays separate from entry, clears and re
   await page.locator('[data-action="close-carb-calculator"]').first().click();
   await page.locator('[data-action="toggle-add-menu"]').click();
   await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
-  await page.locator('[name="type"]').selectOption('Snacks');
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
+  await page.getByRole('button', { name: 'Snacks', exact: true }).click();
   await page.locator('[name="notes"]').fill('Draft stays here');
   await page.locator('[data-action="open-carb-calculator"]').click();
   await expect(page.locator('[data-carb-calculator-row]')).toHaveCount(0);
@@ -70,7 +71,8 @@ test('standalone scratch retains state, stays separate from entry, clears and re
 test('invalid item edits cannot complete and cancel preserves entry carbs', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
-  await page.locator('[name="type"]').selectOption('Snacks');
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
+  await page.getByRole('button', { name: 'Snacks', exact: true }).click();
   await page.locator('[name="mealCarbs"]').fill('30');
   await page.locator('[data-action="open-carb-calculator"]').click();
   await expect(page.locator('[data-carb-calculator-total]')).toHaveText('30 g');
@@ -94,6 +96,7 @@ test('standalone reuses all library lists and saves reusable meals without clini
   })));
   await scratch(page);
   for (const list of ['Favorites', 'Recent']) {
+    if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
     await page.getByRole('button', { name: list, exact: true }).click();
     await expect(page.locator('[data-action="add-food-to-carb-calculator"][data-id="11111111-1111-4111-8111-111111111111"]')).toBeVisible();
   }
@@ -142,7 +145,8 @@ test('entry full-page calculator preserves every draft field across cancel, use 
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
-  await page.locator('[name="type"]').selectOption('Snacks');
+  if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
+  await page.getByRole('button', { name: 'Snacks', exact: true }).click();
   const values = { date: '2026-10-28', time: '13:42', bloodSugar: '143', mealCarbs: '30', notes: 'Unsaved iPhone draft', insulinUnits: '2' };
   for (const [name, value] of Object.entries(values)) await page.locator('[name="' + name + '"]').fill(value);
   const before = await page.evaluate(key => localStorage.getItem(key), key);
@@ -219,7 +223,8 @@ for (const theme of ['light', 'dark']) {
     await page.screenshot({ path: '/private/tmp/llt-visual-' + testInfo.project.name + '-' + theme + '-standalone.png' });
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await page.locator('[name="type"]').selectOption('Snacks');
+    if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
+    await page.getByRole('button', { name: 'Snacks', exact: true }).click();
     await page.locator('[data-action="open-carb-calculator"]').click();
     await manual(page, '12', 'Test amount');
     await expect(page.locator('.lee_lee_diabetes_bottom_nav, [data-foods-view-switcher]')).toHaveCount(0);

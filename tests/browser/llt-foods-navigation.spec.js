@@ -45,7 +45,8 @@ test('New/Edit Entry calculators remain isolated from Foods navigation', async (
   await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
   await expect(root(page).getByRole('heading', { name: 'Log Entry', exact: true })).toBeVisible();
   await expect(root(page).locator('[data-foods-view-switcher]')).toHaveCount(0);
-  await root(page).locator('[name="type"]').selectOption('Snacks');
+  if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await root(page).locator('[data-action="toggle-context-panel"]').click();
+  await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
   await root(page).locator('[name="notes"]').fill('Keep this draft');
   await root(page).locator('[data-action="open-carb-calculator"]').click();
   await expect(root(page).getByRole('region', { name: 'Carb Calculator', exact: true })).toBeVisible();

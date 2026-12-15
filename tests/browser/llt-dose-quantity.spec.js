@@ -44,7 +44,8 @@ for (const theme of ['dark', 'light']) {
       await page.evaluate(() => window.LeeLeeTrackerStorage.updateTrackerData(current => ({ ...current, foodLibrary: [...current.foodLibrary, { id: '90000000-0000-4000-8000-000000000001', name: 'Synthetic serving', carbs: 12.5, sourceType: 'user' }] })));
       if (entry) {
         await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
-        await page.locator('[name="type"]').selectOption('Snacks');
+        if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
+        await page.getByRole('button', { name: 'Snacks', exact: true }).click();
         await page.locator('[name="notes"]').fill('Synthetic draft');
         await page.locator('[data-action="open-carb-calculator"]').click();
       } else await scratch(page);
@@ -97,7 +98,8 @@ test(`${entry ? 'entry' : 'standalone'} repeated serving increments preserve liv
   await open(page);
   if (entry) {
     await page.getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await page.locator('[name="type"]').selectOption('Snacks');
+    if (await page.locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) await page.locator('[data-action="toggle-context-panel"]').click();
+    await page.getByRole('button', { name: 'Snacks', exact: true }).click();
     await page.locator('[name="notes"]').fill('Synthetic draft');
     await page.locator('[data-action="open-carb-calculator"]').click();
   } else await scratch(page);
