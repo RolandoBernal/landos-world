@@ -210,7 +210,7 @@ test('all native LLT dropdowns have readable opaque options in Dark and Light', 
     await page.evaluate(theme => window.LandosTheme.setPreference(theme), theme);
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
     await check(theme);
-    await root(page).locator('[name="type"]').selectOption('Snacks');
+    await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await expect(root(page).locator('[name="type"]')).toHaveValue('Snacks');
     await root(page).locator('[data-lee-lee-editor] [data-action="cancel"]').click();
     await page.locator('#lee_lee_settings_toggle').click();
@@ -258,7 +258,7 @@ test('entry bottom Cancel and Use preserve the draft with no floating controls',
   for (const theme of ['dark', 'light']) {
     await page.evaluate(theme => window.LandosTheme.setPreference(theme), theme);
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await root(page).locator('[name="type"]').selectOption('Snacks');
+    await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await root(page).locator('[name="mealCarbs"]').fill('23');
     await root(page).locator('[name="notes"]').fill('Physical iPhone draft');
     await root(page).locator('[data-action="open-carb-calculator"]').click();
@@ -441,7 +441,7 @@ test('focus rings remain visible inside scrollports in both themes and food draf
     await panel.getByRole('button',{name:'Cancel',exact:true}).click();
     await root(page).locator('[data-action="toggle-add-menu"]').click();
     await root(page).getByRole('button',{name:'Log Entry',exact:true}).click();
-    await ring(root(page).locator('[name="type"]'));
+    await ring(root(page).locator('[data-action="choose-context"]').first());
     await root(page).locator('[data-lee-lee-editor] [data-action="cancel"]').click();
     await foods(page);
   }

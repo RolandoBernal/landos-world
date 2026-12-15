@@ -34,7 +34,7 @@ test('manual actions blend into page and Total Carbs border is inset in both cal
       if (context === 'standalone') await root(page).getByRole('button', {name:'Carb Calc',exact:true}).click();
       else {
         await root(page).getByRole('button', {name:'Log Entry',exact:true}).click();
-        await root(page).locator('[name="type"]').selectOption('Snacks');
+        await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
         await root(page).locator('[data-action="open-carb-calculator"]').click();
       }
       await root(page).getByRole('button', {name:'+ Add Manual Amount'}).click();

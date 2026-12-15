@@ -7321,8 +7321,8 @@
     }
     showEditorError(form, '');
     refreshCarbCalculator(form, options.preserveCarbRowId || '');
-    updateContextSelectAvailability(form);
-    if (!getEditorType(form)) form.querySelectorAll('input:not([type="hidden"]), textarea, select:not([name="type"]), [data-action="open-carb-calculator"]').forEach(control => {
+    updateContextAvailability(form);
+    if (!getEditorType(form)) form.querySelectorAll('input:not([type="hidden"]), textarea, select, [data-action="open-carb-calculator"]').forEach(control => {
       control.disabled = true;
     });
     updateDoseHelper(form);
@@ -7762,22 +7762,29 @@
     });
   }
 
+  // Context is a grid of tappable buttons, not a native <select>: the iOS
+  // picker took several taps to land a choice. A hidden input named "type"
+  // carries the value so every existing form.elements.type read keeps working,
+  // and tapping a button dispatches the same bubbling change event the select
+  // used to fire.
   function renderTypeSelect(selectedType) {
     const eventType = currentEditor?.eventType || DEFAULT_EVENT_TYPE;
-    const optionStates = getContextOptionStates(eventType, selectedType);
+    const optionStates = getContextOptionStates(eventType, selectedType).filter((option) => option.type);
+    const selected = optionStates.find((option) => option.selected)?.type || '';
     return `
-      <label class="lee_lee_diabetes_field">
-        ${eventType === 'meal' ? 'Meal Context' : 'Context'}
-        <select class="lee_lee_diabetes_select" name="type" ${!currentEditor?.id && !selectedType ? 'data-context-pending' : ''} aria-required="true" aria-describedby="lee-lee-context-error">
-          ${optionStates.map((option) => renderContextOption(option)).join('')}
-        </select>
+      <div class="lee_lee_diabetes_field lee_lee_diabetes_context_field" data-context-field ${!currentEditor?.id && !selected ? 'data-context-pending' : ''}>
+        <span id="lee-lee-context-label">${eventType === 'meal' ? 'Meal Context' : 'Context'}</span>
+        <input type="hidden" name="type" value="${escapeHtml(selected)}">
+        <div class="lee_lee_diabetes_context_grid" data-context-grid role="group" aria-labelledby="lee-lee-context-label" aria-describedby="lee-lee-context-error">
+          ${optionStates.map((option) => renderContextButton(option)).join('')}
+        </div>
         <span class="lee_lee_diabetes_help lee_lee_diabetes_editor_error" id="lee-lee-context-error" data-context-error role="alert" hidden></span>
-      </label>
+      </div>
     `;
   }
 
-  function renderContextOption(option) {
-    return `<option value="${escapeHtml(option.type)}" ${option.selected ? 'selected' : ''} ${option.disabled ? 'disabled' : ''}>${escapeHtml(option.label)}</option>`;
+  function renderContextButton(option) {
+    return `<button type="button" class="lee_lee_diabetes_context_option${option.selected ? ' is-selected' : ''}" data-action="choose-context" data-context-type="${escapeHtml(option.type)}" aria-pressed="${option.selected}" ${option.disabled ? 'disabled' : ''}>${escapeHtml(option.label)}</button>`;
   }
 
   function getContextOptionStates(eventType, selectedType, form = null) {
@@ -7833,16 +7840,29 @@
       : '';
   }
 
-  function updateContextSelectAvailability(form) {
-    const select = form?.elements.type;
-    if (!select) return;
-    const eventType = getEditorEventType(form);
-    const currentType = getEditorType(form);
-    const nextOptions = getContextOptionStates(eventType, currentType, form);
-    const nextHtml = nextOptions.map((option) => renderContextOption(option)).join('');
-    if (select.innerHTML !== nextHtml) {
-      select.innerHTML = nextHtml;
+  // Refresh the context buttons in place (disabled "✓ Logged" states follow
+  // the entry date). Never rebuilds the grid while its option set is unchanged,
+  // so a tap in progress is never eaten by a DOM rewrite.
+  function updateContextAvailability(form) {
+    const typeInput = form?.elements.type;
+    const grid = form?.querySelector('[data-context-grid]');
+    if (!typeInput || !grid) return;
+    const optionStates = getContextOptionStates(getEditorEventType(form), typeInput.value, form)
+      .filter((option) => option.type);
+    const buttons = [...grid.querySelectorAll('[data-action="choose-context"]')];
+    if (buttons.length !== optionStates.length
+      || buttons.some((button, index) => button.dataset.contextType !== optionStates[index].type)) {
+      grid.innerHTML = optionStates.map((option) => renderContextButton(option)).join('');
+    } else {
+      optionStates.forEach((option, index) => {
+        const button = buttons[index];
+        button.disabled = option.disabled;
+        button.setAttribute('aria-pressed', String(option.selected));
+        button.classList.toggle('is-selected', option.selected);
+        if (button.textContent !== option.label) button.textContent = option.label;
+      });
     }
+    grid.closest('[data-context-field]')?.toggleAttribute('data-context-pending', !currentEditor?.id && !typeInput.value);
   }
 
   function showEditorError(form, message) {
@@ -8538,9 +8558,9 @@
         error.textContent = 'Select a context before saving.';
         error.hidden = false;
       }
-      form.elements.type?.setAttribute('aria-invalid', 'true');
-      form.elements.type?.focus();
-      form.elements.type?.closest('label')?.scrollIntoView({ block: 'center' });
+      form.querySelector('[data-context-grid]')?.setAttribute('aria-invalid', 'true');
+      form.querySelector('[data-action="choose-context"]:not([disabled])')?.focus();
+      form.querySelector('[data-context-field]')?.scrollIntoView({ block: 'center' });
       return;
     }
     if (getEditorType(form) === 'Low Glucose') { saveLowGlucoseEditor(form); return; }
@@ -8555,7 +8575,7 @@
     const duplicateMessage = getDuplicateScheduledContextMessage(record);
     if (duplicateMessage) {
       showEditorError(form, duplicateMessage);
-      updateContextSelectAvailability(form);
+      updateContextAvailability(form);
       return;
     }
     if (record.eventType === 'check-insulin' && entryTypeUsesDoseGuidance(record.type) && record.administeredInsulinUnits != null) {
@@ -11341,6 +11361,15 @@
       }
       if (action === 'save-carb-meal-editor') {
         saveMealFromCarbCalculator(target.closest('[data-lee-lee-editor]') || root.querySelector('[data-lee-lee-editor]'));
+        return;
+      }
+      if (action === 'choose-context') {
+        const form = target.closest('[data-lee-lee-editor]');
+        const typeInput = form?.elements.type;
+        if (!form || !typeInput || target.disabled) return;
+        if (typeInput.value === target.dataset.contextType) return;
+        typeInput.value = target.dataset.contextType;
+        typeInput.dispatchEvent(new Event('change', { bubbles: true }));
         return;
       }
       if (action === 'choose-event-type') {

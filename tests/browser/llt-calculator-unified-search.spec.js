@@ -45,7 +45,7 @@ async function enter(page, context) {
     await root(page).getByRole('button', { name: 'Carb Calc', exact: true }).click();
   } else {
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await root(page).locator('[name="type"]').selectOption('Snacks');
+    await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await root(page).locator('[name="notes"]').fill('Keep entry note');
     await root(page).locator('[data-action="open-carb-calculator"]').click();
   }
@@ -154,7 +154,7 @@ test('inline result selection retains the search input, and standalone never aff
   await expect(root(page).locator('[data-carb-calculator-total]')).toHaveText('68 g');
   await root(page).getByRole('button', { name: 'Done', exact: true }).click();
   await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
-  await root(page).locator('[name="type"]').selectOption('Snacks');
+  await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
   await root(page).locator('[data-action="open-carb-calculator"]').click();
   await expect(root(page).locator('[data-foods-view-switcher]')).toHaveCount(0);
   await expect(root(page).locator('[data-carb-calculator-row]')).toHaveCount(0);

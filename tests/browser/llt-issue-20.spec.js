@@ -42,7 +42,7 @@ async function enter(page, context) {
     await root(page).getByRole('button', { name: 'Carb Calc', exact: true }).click();
   } else {
     await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
-    await root(page).locator('[name="type"]').selectOption('Snacks');
+    await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
     await root(page).locator('[name="notes"]').fill('Keep entry note');
     await root(page).locator('[data-action="open-carb-calculator"]').click();
   }

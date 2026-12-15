@@ -48,7 +48,7 @@ for (const app of ['llt','lwvd']) for (const theme of ['dark','light','system'])
    const box=await plus.boundingBox();expect(box.width).toBe(56);expect(box.height).toBe(56);
    expect(box.y+box.height).toBe(metrics.y-12);expect(box.x+box.width).toBe(metrics.x+metrics.width);
    await plus.click();
-   await expect(page.locator('#lee-lee-diabetes-root [name="type"]')).toBeVisible();
+   await expect(page.locator('#lee-lee-diabetes-root [data-context-grid]')).toBeVisible();
    await expect(plus).toHaveCount(0);
    await expect(page.getByRole('button',{name:'Save',exact:true})).toBeVisible();
    await page.getByRole('button',{name:'Cancel',exact:true}).click();

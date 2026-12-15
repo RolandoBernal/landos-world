@@ -80,7 +80,7 @@ for (const originalContext of ['Breakfast', 'Lunch']) {
     })));
     await page.getByRole('button', { name: 'Log Entry', exact: true }).last().click();
     const form = page.locator('[data-lee-lee-editor]');
-    await form.getByLabel('Context').selectOption(originalContext);
+    await form.getByRole('button', { name: originalContext, exact: true }).click();
     await form.getByLabel('Blood Sugar').fill('190');
     await form.getByRole('spinbutton', { name: 'Total Carbs' }).fill('57');
     await form.getByLabel('Insulin Actually Given').fill('5');
@@ -124,7 +124,7 @@ for (const originalContext of ['Breakfast', 'Lunch']) {
     }
     await reopen();
     const context = originalContext === 'Breakfast' ? 'Dinner' : 'Snacks';
-    await form.getByLabel('Context').selectOption(context);
+    await form.getByRole('button', { name: context, exact: true }).click();
     await assertAndSave(context, 57, 190);
 
     await page.evaluate(() => window.LeeLeeTrackerStorage.updateTrackerData((current) => ({
@@ -133,7 +133,7 @@ for (const originalContext of ['Breakfast', 'Lunch']) {
       activeInsulinPlanId: 'local-plan-b',
     })));
     await reopen();
-    await form.getByLabel('Context').selectOption('Lunch');
+    await form.getByRole('button', { name: 'Lunch', exact: true }).click();
     await form.getByLabel('Blood Sugar').fill('250');
     await form.getByRole('spinbutton', { name: 'Total Carbs' }).fill('60');
     await form.getByRole('button', { name: 'Open Carb Calculator' }).click();
@@ -142,10 +142,10 @@ for (const originalContext of ['Breakfast', 'Lunch']) {
     await page.locator('[name="carbItemCarbs"]').fill('20');
     await page.getByRole('button', { name: 'Add Item', exact: true }).click();
     await calculator.getByRole('button', { name: 'Use 20 g' }).click();
-    await form.getByLabel('Context').selectOption('Snacks');
+    await form.getByRole('button', { name: 'Snacks', exact: true }).click();
     await assertAndSave('Snacks', 20, 250);
     await reopen();
-    await expect(form.getByLabel('Context')).toHaveValue('Snacks');
+    await expect(form.locator('[name=\"type\"]')).toHaveValue('Snacks');
     expect(remoteRequests).toEqual([]);
   });
 }

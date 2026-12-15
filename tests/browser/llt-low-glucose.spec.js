@@ -24,7 +24,7 @@ async function open(page, seed = []) {
 async function newEpisode(page, glucose = '53', carbs = '15') {
   const root = page.locator('#lee-lee-diabetes-root');
   await root.getByRole('button', { name: 'Log Entry', exact: true }).last().click();
-  await root.locator('[name=type]').selectOption('Low Glucose');
+  await root.getByRole('button', { name: 'Low Glucose', exact: true }).click();
   await expect(root.locator('[name=insulinUnits]')).toHaveCount(0);
   await expect(root.locator('[name=mealCarbs]')).toHaveValue('');
   await root.locator('[name=bloodSugar]').fill(glucose);
@@ -131,7 +131,7 @@ test('manual ending, initial threshold confirmation, context restriction, dark m
   await save(page);
   await page.locator('[data-action=low-confirm-initial]').click(); await done(page);
   await root.locator('[data-action=edit-today-record]').click();
-  await page.locator('[name=type]').selectOption('Breakfast');
+  await page.getByRole('button', { name: 'Breakfast', exact: true }).click();
   await expect(page.locator('[name=type]')).toHaveValue('Low Glucose');
   await expect(page.locator('[data-editor-error]')).toContainText('original context');
   if (testInfo.project.name === 'mobile-chromium') {
@@ -167,10 +167,10 @@ test('Carb Calculator integrates treatment snapshots and new-context insulin sta
   await page.locator('[data-action=use-carb-calculator-total]').click();
   await expect(page.locator('[name=mealCarbs]')).toHaveValue('12');
   await expect(page.locator('[name=insulinUnits]')).toHaveCount(0);
-  await page.locator('[name=type]').selectOption('Correction');
+  await page.getByRole('button', { name: 'Correction', exact: true }).click();
   await expect(page.locator('[name=insulinUnits]')).toHaveValue('0');
   await page.locator('[name=insulinUnits]').fill('5');
-  await page.locator('[name=type]').selectOption('Low Glucose');
+  await page.getByRole('button', { name: 'Low Glucose', exact: true }).click();
   await save(page); await done(page);
   const record = (await stored(page))[0]; expect(record.administeredInsulinUnits).toBeNull(); expect(record.insulinPlanId).toBeNull();
   expect(record.lowGlucoseEpisode.rechecks).toEqual([]);
