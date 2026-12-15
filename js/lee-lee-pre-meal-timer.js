@@ -96,14 +96,66 @@
     } catch (_error) { /* ignore */ }
   }
 
+  // AlarmKit mirror (Phase 3 Step 3, iOS 26+ native shell only): a
+  // fixed-time system alarm at endsAt, served by a minimal
+  // project-owned bridge (LLTTimerAlarmPlugin in the iOS app target).
+  // Unlike the notification below, the alarm rings through Silent
+  // mode and Focus until stopped. It is tried first inside the same
+  // serialized operation as the notification mirror — one queue, so
+  // the latest timer state always wins across both — and the local
+  // notification remains the fallback whenever the alarm cannot be
+  // scheduled: iOS < 26, authorization denied, an older native shell
+  // without the bridge (the Plugins proxy rejects UNIMPLEMENTED), or
+  // any AlarmKit error. Exactly one of the two is ever pending.
+  function nativeAlarm() {
+    try {
+      if (!window.Capacitor?.isNativePlatform?.()) return null;
+      return window.Capacitor.Plugins?.LLTTimerAlarm || null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async function cancelNativeAlarm(plugin) {
+    try {
+      await plugin.cancel({});
+    } catch (_error) { /* ignore */ }
+  }
+
   function syncNativeNotification(timer) {
     const plugin = nativeNotifications();
-    if (!plugin) return;
+    const alarmPlugin = nativeAlarm();
+    if (!plugin && !alarmPlugin) return;
     enqueueNativeOperation(async () => {
       if (!timer || timer.status !== 'active') {
-        await cancelNativeNotification(plugin);
+        if (alarmPlugin) await cancelNativeAlarm(alarmPlugin);
+        if (plugin) await cancelNativeNotification(plugin);
         return;
       }
+      const copy = timer.purpose === 'low-glucose-recheck'
+        ? { title: 'Recheck Glucose', body: 'The 15-minute reminder has finished.' }
+        : { title: 'Pre-Meal Timer', body: 'Ready to eat.' };
+      if (alarmPlugin) {
+        // A stop, dismiss, adjustment, or replacement that landed
+        // while this operation waited in the queue supersedes it;
+        // the newer operation queued behind handles the alarm. This
+        // also keeps a superseded timer from triggering the
+        // first-time AlarmKit authorization prompt.
+        const stored = getTimer();
+        if (!stored || stored.status !== 'active'
+          || stored.startedAt !== timer.startedAt
+          || stored.endsAt !== timer.endsAt) return;
+        try {
+          const result = await alarmPlugin.schedule({ title: copy.title, endsAt: timer.endsAt });
+          if (result?.scheduled) {
+            // The alarm is the expiry alert now; clear any fallback
+            // notification an earlier sync may have left pending.
+            if (plugin) await cancelNativeNotification(plugin);
+            return;
+          }
+        } catch (_error) { /* fall through to the notification */ }
+      }
+      if (!plugin) return;
       try {
         let permission = await plugin.checkPermissions();
         if (permission.display !== 'granted') {
@@ -117,9 +169,6 @@
         if (!current || current.status !== 'active'
           || current.startedAt !== timer.startedAt
           || current.endsAt !== timer.endsAt) return;
-        const copy = timer.purpose === 'low-glucose-recheck'
-          ? { title: 'Recheck Glucose', body: 'The 15-minute reminder has finished.' }
-          : { title: 'Pre-Meal Timer', body: 'Ready to eat.' };
         await plugin.schedule({
           notifications: [{
             id: NOTIFICATION_ID,
@@ -297,7 +346,13 @@
     try {
       localStorage.removeItem(STORAGE_KEY);
       const plugin = nativeNotifications();
-      if (plugin) enqueueNativeOperation(() => cancelNativeNotification(plugin));
+      const alarmPlugin = nativeAlarm();
+      if (plugin || alarmPlugin) {
+        enqueueNativeOperation(async () => {
+          if (alarmPlugin) await cancelNativeAlarm(alarmPlugin);
+          if (plugin) await cancelNativeNotification(plugin);
+        });
+      }
       const laPlugin = liveActivityPlugin();
       if (laPlugin) enqueueLiveActivityOperation(() => endLiveActivity(laPlugin));
       return true;
