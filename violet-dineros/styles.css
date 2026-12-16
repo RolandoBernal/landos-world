@@ -578,3 +578,20 @@ div.lwvd-scope[data-screen=sheet]{padding-bottom:25px}
 :root[data-theme=dark] .lwvd-scope .family-compare span,:root[data-theme=dark] .lwvd-scope .family-compare small{color:#c1b8d9}
 :root[data-theme=dark] .lwvd-scope .family-conflict{background:#272031;border-color:#51405f}
 :root[data-theme=dark] .lwvd-scope .family-conflict p span{color:#c1b8d9}
+
+/* Pay frequency (Chief, 2026-12-16): TPC/LLT collapsible panel instead of
+   the native select. The closed header keeps the Settings field box so
+   the row still reads as one editable field; the options are the base
+   pill buttons, stacked full-width so "Every Two Weeks" stays one line. */
+.lwvd-scope .frequency-row .setting-label{font-size:.82rem;line-height:1.25}
+.lwvd-scope .frequency-toggle{position:relative;width:100%;min-height:49px;border:1px solid #d6d0ea;background:#ffffffb8;border-radius:10px;color:#19124f;padding:11px 40px 11px 13px;font-size:max(16px,1rem);font-weight:400;text-align:left;box-shadow:0 2px 8px #32217306}
+.lwvd-scope .frequency-toggle::after{content:"";position:absolute;right:16px;top:50%;width:9px;height:9px;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:translateY(-70%) rotate(135deg);opacity:.55}
+.lwvd-scope .frequency-toggle[aria-expanded=true]::after{transform:translateY(-30%) rotate(-45deg)}
+.lwvd-scope .frequency-options{display:grid;gap:8px;margin-top:8px}
+.lwvd-scope .frequency-options[hidden]{display:none}
+.lwvd-scope .frequency-options button{position:relative;width:100%;min-height:52px;padding:10px 44px;line-height:1.3;white-space:nowrap;text-align:center}
+.lwvd-scope .frequency-options button[aria-pressed=true]{background:#ece3ff;border-color:#a582e5;color:#4c1ba7;font-weight:700}
+.lwvd-scope .frequency-options button[aria-pressed=true]::after{content:"✓";position:absolute;right:20px;top:50%;transform:translateY(-50%)}
+.lwvd-scope .frequency-row:has(.frequency-toggle[aria-expanded=true]) .setting-icon{align-self:flex-start}
+:root[data-theme=dark] .lwvd-scope .frequency-toggle{border-color:#53405f;background:#1d1626;color:#eee8ff}
+:root[data-theme=dark] .lwvd-scope .frequency-options button[aria-pressed=true]{background:#3a2a55;border-color:#a582e5;color:#e6d9ff}
