@@ -1129,6 +1129,7 @@ function familySettingsSection() {
         <button type="button" id="fam-toggle">${status.enabled ? 'Turn Off Sharing' : 'Turn On Sharing'}</button>
         <button type="button" id="fam-role">Whose Phone Is This?</button>
         ${savedHere ? '<button type="button" id="fam-saved">Use Money Saved on This Phone</button>' : ''}
+        ${family.getReplacementBackup() ? '<button type="button" id="fam-replaced-export">Export Backup of What Was Replaced</button>' : ''}
         ${sessionState === 'signed-in' ? '<button type="button" id="fam-signout">Sign Out</button>' : ''}
       </div>
       <p class="hint">Signing out here also signs out Lee Lee’s Tracker — both use the same family account. Turning sharing off keeps this phone’s money, including changes that have not synced yet.</p>
@@ -1151,6 +1152,10 @@ function bindFamilySettings() {
   });
   on('#fam-signout', () => openFamilyView({ step: 'signout', returnTo: 'settings', committed: true }));
   on('#fam-export', () => exportBackup(workingCopy() || legacyBlob(), activeProfile() || 'violet'));
+  on('#fam-replaced-export', () => {
+    const replaced = family.getReplacementBackup();
+    if (replaced) exportBackup(replaced.blob, replaced.profileKey);
+  });
   on('#fam-sync', async event => {
     event.target.disabled = true;
     const result = await runFamilySync().catch(() => null);
@@ -1753,7 +1758,7 @@ async function beginSetupCheck() {
   if (copy && unhandled) {
     const plan = family.planCombine(target, unhandled);
     view.plan = plan;
-    if (plan.additionIds.length === 0 && plan.conflicts.length === 0) {
+    if (plan.additionIds.length === 0 && plan.conflicts.length === 0 && !plan.profileDiffers) {
       markLegacyHandled(target);
       if (role === 'parent') { familyUi.activeProfile = target; saveFamilyUi(); }
       finishSetup('Sharing is on.', view);

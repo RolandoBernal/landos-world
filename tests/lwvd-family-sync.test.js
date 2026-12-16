@@ -1078,7 +1078,10 @@ test('replace: this phone wins, shared-only records tombstone, backup saved firs
   const backup = kid.sync.getBackup();
   assert.ok(backup, 'backup saved before replacing');
   assert.equal(backup.blob.balanceCents, 4200, 'this phone version backed up');
-  assert.equal(backup.replacedBlob.balanceCents, 5000, 'replaced shared version backed up');
+  assert.equal(
+    kid.sync.getReplacementBackup().blob.balanceCents, 5000,
+    'replaced shared version backed up durably',
+  );
   assert.equal(currentBalance(kid.sync.getWorkingCopy('levi')), 5500);
 
   const result = await kid.sync.syncNow();
@@ -1090,6 +1093,27 @@ test('replace: this phone wins, shared-only records tombstone, backup saved firs
   assert.ok(bike.deleted_at, 'shared-only goal tombstoned');
   assert.equal(db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 700);
   assert.equal(db.lwvd_profiles[0].starting_balance_cents, 4200);
+
+  // Verification clears the migration backup, never the recovery backup:
+  // overwritten balances and edited values stay recoverable after sync,
+  // and across a reload (new instance over the same storage).
+  const verified = await kid.sync.verifyMigration();
+  assert.equal(verified.verified, true);
+  assert.equal(kid.sync.getBackup(), null, 'migration backup cleared after verification');
+  assert.equal(
+    kid.sync.getReplacementBackup().blob.balanceCents, 5000,
+    'replacement backup retained after verification',
+  );
+  const reloaded = createFamilySync({
+    storage: kid.storage,
+    deviceIdentity: 'Levi',
+    getConnection: async () => ({ client: kid.client, userId: USER }),
+  });
+  assert.equal(
+    reloaded.getReplacementBackup().blob.transactions.find(item => item.id === 'tx-food').amountCents,
+    500,
+    'edited shared value recoverable after reload',
+  );
 
   // The parent phone converges on this phone's version.
   await parent.sync.syncNow();
@@ -1133,4 +1157,20 @@ test('replace: refused while same-item conflicts are waiting', async () => {
   await kid.sync.syncNow();
   assert.equal(kid.sync.getConflicts().length, 1);
   assert.throws(() => kid.sync.replaceFromLocal('levi', blob()), /Review the changes/);
+});
+
+test('planCombine: Starting Balance difference alone is a choice, not a silent skip', async () => {
+  const db = makeDb();
+  await seedFamily(db, 'levi', blob({ balanceCents: 5000, transactions: [], goals: [] }));
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // $90 on this phone, $50 shared, no entries either way.
+  const plan = kid.sync.planCombine('levi', blob({ balanceCents: 9000, transactions: [], goals: [] }));
+  assert.equal(plan.additionIds.length, 0);
+  assert.equal(plan.conflicts.length, 0);
+  assert.equal(plan.profileDiffers, true, 'profile difference must surface the choice');
+
+  const same = kid.sync.planCombine('levi', blob({ balanceCents: 5000, transactions: [], goals: [] }));
+  assert.equal(same.profileDiffers, false, 'identical profile may skip');
 });

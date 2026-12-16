@@ -569,9 +569,11 @@ test('two versions: decide later is safe, then use this phone version', async ({
       && rows.find(row => row.id === 'tx-food').amount_cents === 700
       && rows.some(row => row.id === 'tx-gift' && !row.deleted_at);
   }).toBe(true);
-  // Decided: the same saved money is not offered again.
+  // Decided: the same saved money is not offered again. The replaced
+  // shared version stays exportable from Settings after syncing.
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   assert.equal(await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).count(), 0);
+  await expect(page.getByRole('button', { name: 'Export Backup of What Was Replaced' })).toBeVisible();
   assert.deepEqual(errors, []);
 });
 
@@ -629,5 +631,24 @@ test('leaving setup by nav or Home link changes nothing', async ({ page }) => {
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: '← Home' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('starting balance difference alone still offers the two-versions choice', async ({ page }) => {
+  const db = { lwvd_profiles: [profileRow('levi')], lwvd_transactions: [], lwvd_goals: [] };
+  const legacy = legacyBlob({ balanceCents: 9000, transactions: [], goals: [] });
+  const errors = await openLwvd(page, { legacy, db });
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  // $90 here vs $50 shared, no entries: not silently decided.
+  await page.getByRole('heading', { name: 'Levi’s Money Is in Two Places' }).waitFor();
+  await expect(page.locator('.family-compare')).toContainText('$90.00');
+  await expect(page.locator('.family-compare')).toContainText('$50.00');
+  await page.getByRole('button', { name: 'Decide Later' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Use Money Saved on This Phone' })).toBeVisible();
   assert.deepEqual(errors, []);
 });

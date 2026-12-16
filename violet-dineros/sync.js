@@ -241,6 +241,7 @@ const emptyAccount = () => ({
   conflicts: [],
   migration: null,
   backup: null,
+  replacementBackup: null,
   moneyProgress: { levi: null, violet: null },
   lastSyncedAt: null,
   needsReconcile: true,
@@ -1155,8 +1156,18 @@ export function createFamilySync({
       goals: [],
     };
     const familyTransactions = cache ? cache.transactions.filter(tx => !tx.deletedAt).length : 0;
+    // Starting Balance / name / payday differences are a real choice too:
+    // identical entries with $90 on this phone and $50 shared must not
+    // silently pick the shared $50.
+    const profileDiffers = familyExists && (
+      cache.profile.balanceCents !== localBlob.balanceCents ||
+      cache.profile.firstName !== localBlob.firstName ||
+      (cache.profile.payday || '') !== (localBlob.payday || '') ||
+      (cache.profile.frequency || '') !== (localBlob.frequency || '')
+    );
     return {
       familyExists,
+      profileDiffers,
       resultingBalanceCents: currentBalance(resulting),
       dedupedIds,
       additionIds,
@@ -1349,8 +1360,10 @@ export function createFamilySync({
   // version-checked op, so a change landing on another phone in the
   // meantime conflicts for review instead of being silently overwritten,
   // and shared-only records are tombstoned — never hard-deleted. A backup
-  // of both versions is saved first (beginMigration keeps this phone's
-  // blob; the replaced shared copy rides along until verified). Refused
+  // of both versions is saved first: beginMigration keeps this phone's
+  // blob, and the replaced shared copy goes in replacementBackup, which
+  // verifyMigration never clears — overwritten balances and edited values
+  // stay recoverable after sync, as the confirm screen promises. Refused
   // while same-item conflicts are waiting, so a replace can never fold
   // into a conflict's local side and half-apply.
   function replaceFromLocal(profileKey, localBlob, { accountId } = {}) {
@@ -1364,8 +1377,14 @@ export function createFamilySync({
     }
     const plan = planReplace(profileKey, localBlob);
     const replacedBlob = workingCopyFromCache(acct, profileKey);
+    // A retry of an unverified replace keeps the original recovery point;
+    // only a completed (verified) earlier replace lets a new one replace it.
+    const keepRecovery = acct.replacementBackup?.profileKey === profileKey
+      && acct.migration?.mode === 'replace' && !acct.migration.confirmedSynced;
     beginMigration(acct, profileKey, localBlob, 'replace');
-    if (acct.backup && replacedBlob) acct.backup.replacedBlob = replacedBlob;
+    if (replacedBlob && !keepRecovery) {
+      acct.replacementBackup = { profileKey, blob: replacedBlob, savedAt: now() };
+    }
     const cache = acct.profiles[profileKey];
 
     const nextProfile = {
@@ -1462,6 +1481,13 @@ export function createFamilySync({
   function getBackup() {
     const acct = account();
     return acct?.backup ? clone(acct.backup) : null;
+  }
+
+  // The shared version a replace overwrote. Durable: survives sync
+  // verification and reloads, so it can be exported from Settings.
+  function getReplacementBackup() {
+    const acct = account();
+    return acct?.replacementBackup ? clone(acct.replacementBackup) : null;
   }
 
   // --- Realtime (enhancement over reconcile; PR B wires the triggers) -------
@@ -1569,6 +1595,7 @@ export function createFamilySync({
     replaceFromLocal,
     verifyMigration,
     getBackup,
+    getReplacementBackup,
     subscribeRealtime,
     unsubscribeRealtime,
     dispose,
