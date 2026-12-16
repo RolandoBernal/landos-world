@@ -345,6 +345,8 @@ function onboarding() {
   content.querySelector('#skip')?.addEventListener('click', () => { draft.payday = ''; finish(); });
   focusPageStart();
 }
+const FREQUENCIES = [['', 'Not set'], ['weekly', 'Weekly'], ['biweekly', 'Every Two Weeks'], ['monthly', 'Monthly']];
+const frequencyLabel = value => (FREQUENCIES.find(([v]) => v === value) || FREQUENCIES[0])[1];
 function settings() {
   // No kid set up on this phone yet: Settings is the sharing controls
   // only. The money form would edit whoever `state` last held — the
@@ -354,7 +356,7 @@ function settings() {
     bindFamilySettings();
     return;
   }
-  content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div><form><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button><div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="payday">Next payday</label><input id="payday" class="payday-control" name="payday" type="date" value="${effectivePayday(state.payday, state.frequency)}"></div></div><div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="frequency">Pay frequency (optional)</label><select id="frequency" name="frequency">${[['', 'Not set'], ['weekly', 'Weekly'], ['biweekly', 'Every Two Weeks'], ['monthly', 'Monthly']].map(([value, label]) => `<option value="${value}" ${state.frequency === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div></div><p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Money is never added automatically.</p>${familySettingsSection()}<p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form></section>`;
+  content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div><form><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button><div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="payday">Next payday</label><input id="payday" class="payday-control" name="payday" type="date" value="${effectivePayday(state.payday, state.frequency)}"></div></div><div class="setting-row frequency-row"><div class="setting-icon">${icon('calendar')}</div><div><span class="setting-label" id="frequency-label">Pay frequency (optional)</span><input type="hidden" name="frequency" value="${state.frequency}"><button type="button" id="frequency" class="frequency-toggle" aria-expanded="false" aria-controls="frequency-options" aria-labelledby="frequency-label frequency-value"><span id="frequency-value">${frequencyLabel(state.frequency)}</span></button><div class="frequency-options" id="frequency-options" hidden>${FREQUENCIES.map(([value, label]) => `<button type="button" data-frequency="${value}" aria-pressed="${state.frequency === value}">${label}</button>`).join('')}</div></div></div><p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Money is never added automatically.</p>${familySettingsSection()}<p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form></section>`;
   content.querySelector('form').onsubmit = event => { event.preventDefault(); const data = new FormData(event.target), firstName = data.get('firstName').trim(), payday = data.get('payday'), frequency = data.get('frequency'); if (!firstName) { content.querySelector('.error').textContent = 'Please enter your first name.'; return; }
     // Keep the original monthly anchor when the displayed recurring date is unchanged.
     const anchor = payday === effectivePayday(state.payday, state.frequency) && frequency === state.frequency ? state.payday : payday;
@@ -363,6 +365,19 @@ function settings() {
   // Cancel leaves Settings exactly like the header Close control: edits
   // are discarded (nothing is written until Save) and Home is shown.
   content.querySelector('#settings-cancel').onclick = () => { tab = 'Home'; render(); focusPageStart(); };
+  // Pay frequency: TPC/LLT collapsible tappable-button panel instead of a
+  // native select. The hidden input carries the value, so the submit,
+  // anchor and Cancel behavior above is untouched.
+  const frequencyToggle = content.querySelector('#frequency'), frequencyOptions = content.querySelector('#frequency-options'), frequencyInput = content.querySelector('input[name=frequency]');
+  const setFrequencyOpen = open => { frequencyToggle.setAttribute('aria-expanded', String(open)); frequencyOptions.hidden = !open; };
+  frequencyToggle.onclick = () => setFrequencyOpen(frequencyOptions.hidden);
+  frequencyOptions.querySelectorAll('button').forEach(option => option.onclick = () => {
+    frequencyInput.value = option.dataset.frequency;
+    content.querySelector('#frequency-value').textContent = option.textContent;
+    frequencyOptions.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === option)));
+    setFrequencyOpen(false); frequencyToggle.focus({ preventScroll: true });
+  });
+  frequencyOptions.addEventListener('keydown', event => { if (event.key === 'Escape') { setFrequencyOpen(false); frequencyToggle.focus({ preventScroll: true }); } });
   // Navigating to Balance discards the Settings form anyway, so apply
   // any pending family refresh first: the Balance editor opens fresh.
   content.querySelector('#edit-starting-balance').onclick = () => { applyFamilyRefresh(); tab = 'Balance'; render(); focusPageStart(); };
