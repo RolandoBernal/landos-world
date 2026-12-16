@@ -22,7 +22,7 @@ test('labels: profiles and roles read plainly', () => {
 });
 
 test('status line: off, disabled, signed-out, offline, waiting, synced', () => {
-  assert.equal(familyStatusLine({ role: null }).text, 'Off · This device only');
+  assert.equal(familyStatusLine({ role: null }).text, 'Off · This phone only');
   assert.match(
     familyStatusLine({ role: 'levi', enabled: false, pendingCount: 2 }).text,
     /Sharing off · 2 changes waiting/,
@@ -41,14 +41,14 @@ test('status line: off, disabled, signed-out, offline, waiting, synced', () => {
   );
   assert.match(
     familyStatusLine({ role: 'parent', enabled: true, sessionState: 'signed-in', pendingCount: 3 }).text,
-    /3 changes waiting to sync/,
+    /Sharing is on · 3 changes waiting to sync/,
   );
   assert.equal(
     familyStatusLine({
       role: 'violet', enabled: true, sessionState: 'signed-in',
       lastSyncedAt: '2026-12-15T20:41:00.000Z', formatTime: () => '2:41 PM',
     }).text,
-    '✓ Family Sync Active · Synced 2:41 PM',
+    '✓ Sharing is on · Updated 2:41 PM',
   );
 });
 
@@ -100,14 +100,14 @@ test('conflict differences cover goals, profile settings, and deletions', () => 
     remote: { id: 'tx-2', type: 'income', amountCents: 1000, label: 'Allowance', description: '', deletedAt: '2026-12-15T12:00:00.000Z', version: 2 },
   };
   assert.deepEqual(conflictDifferences(deleted, money), [
-    { label: 'Deleted', family: 'Deleted in the family copy', mine: 'Kept on this phone' },
+    { label: 'Deleted', family: 'Deleted from the shared version', mine: 'Kept on this phone' },
   ]);
 });
 
 test('shortfall banner names the amount and the recovery path', () => {
   const text = shortfallBannerText(1234, money);
   assert.match(text, /\$12\.34 more than the available balance/);
-  assert.match(text, /Add income or release a reservation/);
+  assert.match(text, /Add money or release a reservation/);
 });
 
 test('shipped surface: family-ui precached, allowlisted, privacy updated', () => {
@@ -127,22 +127,35 @@ test('app wiring: opt-in gates, no dropdown role choice, triggers present', () =
   assert.match(app, /data-role="parent"/);
   assert.match(app, /data-role="levi"/);
   assert.match(app, /data-role="violet"/);
-  assert.match(app, /Use Family Data/);
-  assert.match(app, /Review Combining Data/);
+  // The simple flow: whose phone -> sign in -> done, plain words only.
+  assert.match(app, /A parent’s phone/);
+  assert.match(app, /Sign in to share/);
+  assert.match(app, /Sign In and Turn On Sharing/);
+  assert.match(app, /Money Is in Two Places/);
+  assert.match(app, /Keep Both/);
+  assert.match(app, /Use the Shared One/);
+  assert.match(app, /Use This Phone’s/);
+  assert.match(app, /Decide Later/);
+  assert.match(app, /Money Here/);
   assert.match(app, /Export Backup/);
   assert.match(app, /addEventListener\('online'/);
   assert.match(app, /300000/); // 5-minute reconcile while active
   assert.match(app, /subscribeRealtime\(refreshAfterSync\)/);
-  // No ledger / replace-family-copy scope creep in v1.
-  assert.doesNotMatch(app, /Replace Family Copy/);
+  // No database words anywhere the family reads.
+  assert.doesNotMatch(app, /family copy/i);
+  assert.doesNotMatch(app, /Review Combining Data/);
+  assert.doesNotMatch(app, /Import This Phone/);
 });
 
 test('conflict choices: rounded buttons stack full-width, never side by side', () => {
   const app = read('violet-dineros/app.js');
-  // Review Combining Data conflict choices.
+  // Keep Both conflict choices.
   assert.match(app, /family-switcher family-switcher--stack/);
   // Review Changes conflict choices.
   assert.match(app, /family-actions family-actions--stack">\s+<button type="button" data-conflict=/);
+  // Two-versions choices stack full-width too.
+  assert.match(app, /id="fam-compare-both"/);
+  assert.match(app, /id="fam-compare-later"/);
   const css = read('violet-dineros/styles.css');
   assert.match(css, /\.family-switcher--stack\{flex-direction:column\}/);
   assert.match(css, /\.family-switcher--stack button\{flex:none;width:100%\}/);

@@ -1051,3 +1051,152 @@ test('in-flight sync disposed mid-flight does not persist on resume', async () =
     'resumed sync never writes the obsolete doc back',
   );
 });
+
+test('replace: this phone wins, shared-only records tombstone, backup saved first', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // This phone's version: different starting balance, snack edited, the
+  // shared allowance and bike goal missing, one new gift entry.
+  const local = blob({
+    balanceCents: 4200,
+    transactions: [
+      tx('tx-food', 'expense', 700, 'Food'),
+      tx('tx-gift', 'income', 2000, 'Gift'),
+    ],
+    goals: [],
+  });
+  const plan = kid.sync.planReplace('levi', local);
+  assert.deepEqual(plan.removed, { transactions: 1, goals: 1 });
+  assert.deepEqual(plan.added, { transactions: 1, goals: 0 });
+  assert.deepEqual(plan.changed, { transactions: 1, goals: 0 });
+  assert.equal(plan.resultingBalanceCents, 4200 - 700 + 2000);
+
+  kid.sync.replaceFromLocal('levi', local);
+  const backup = kid.sync.getBackup();
+  assert.ok(backup, 'backup saved before replacing');
+  assert.equal(backup.blob.balanceCents, 4200, 'this phone version backed up');
+  assert.equal(
+    kid.sync.getReplacementBackup().blob.balanceCents, 5000,
+    'replaced shared version backed up durably',
+  );
+  assert.equal(currentBalance(kid.sync.getWorkingCopy('levi')), 5500);
+
+  const result = await kid.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  // Shared-only records are tombstoned in the cloud, never hard-deleted.
+  const allowance = db.lwvd_transactions.find(row => row.id === 'tx-allowance');
+  assert.ok(allowance.deleted_at, 'shared-only entry tombstoned');
+  const bike = db.lwvd_goals.find(row => row.id === 'goal-bike');
+  assert.ok(bike.deleted_at, 'shared-only goal tombstoned');
+  assert.equal(db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 700);
+  assert.equal(db.lwvd_profiles[0].starting_balance_cents, 4200);
+
+  // Verification clears the migration backup, never the recovery backup:
+  // overwritten balances and edited values stay recoverable after sync,
+  // and across a reload (new instance over the same storage).
+  const verified = await kid.sync.verifyMigration();
+  assert.equal(verified.verified, true);
+  assert.equal(kid.sync.getBackup(), null, 'migration backup cleared after verification');
+  assert.equal(
+    kid.sync.getReplacementBackup().blob.balanceCents, 5000,
+    'replacement backup retained after verification',
+  );
+  const reloaded = createFamilySync({
+    storage: kid.storage,
+    deviceIdentity: 'Levi',
+    getConnection: async () => ({ client: kid.client, userId: USER }),
+  });
+  assert.equal(
+    reloaded.getReplacementBackup().blob.transactions.find(item => item.id === 'tx-food').amountCents,
+    500,
+    'edited shared value recoverable after reload',
+  );
+
+  // The parent phone converges on this phone's version.
+  await parent.sync.syncNow();
+  const copy = parent.sync.getWorkingCopy('levi');
+  assert.equal(currentBalance(copy), 5500);
+  assert.deepEqual(copy.transactions.map(item => item.id).sort(), ['tx-food', 'tx-gift']);
+  assert.equal(copy.goals.length, 0);
+});
+
+test('replace: a change landing meanwhile conflicts instead of being overwritten', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // Parent edits the snack after the kid phone last synced.
+  parent.sync.applyLocalChange('levi', editTx(parent.sync.getWorkingCopy('levi'), 'tx-food', 900));
+  await parent.sync.syncNow();
+
+  kid.sync.replaceFromLocal('levi', blob({
+    transactions: [tx('tx-allowance', 'income', 1000, 'Allowance'), tx('tx-food', 'expense', 700, 'Food')],
+  }));
+  await kid.sync.syncNow();
+  const conflicts = kid.sync.getConflicts();
+  assert.equal(conflicts.length, 1, 'stale replace surfaces a conflict');
+  assert.equal(conflicts[0].entityId, 'tx-food');
+  assert.equal(
+    db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 900,
+    'newer shared change not silently overwritten',
+  );
+});
+
+test('replace: refused while same-item conflicts are waiting', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+  parent.sync.applyLocalChange('levi', editTx(parent.sync.getWorkingCopy('levi'), 'tx-food', 900));
+  await parent.sync.syncNow();
+  kid.sync.applyLocalChange('levi', editTx(kid.sync.getWorkingCopy('levi'), 'tx-food', 700));
+  await kid.sync.syncNow();
+  assert.equal(kid.sync.getConflicts().length, 1);
+  assert.throws(() => kid.sync.replaceFromLocal('levi', blob()), /Review the changes/);
+});
+
+test('planCombine: Starting Balance difference alone is a choice, not a silent skip', async () => {
+  const db = makeDb();
+  await seedFamily(db, 'levi', blob({ balanceCents: 5000, transactions: [], goals: [] }));
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // $90 on this phone, $50 shared, no entries either way.
+  const plan = kid.sync.planCombine('levi', blob({ balanceCents: 9000, transactions: [], goals: [] }));
+  assert.equal(plan.additionIds.length, 0);
+  assert.equal(plan.conflicts.length, 0);
+  assert.equal(plan.profileDiffers, true, 'profile difference must surface the choice');
+
+  const same = kid.sync.planCombine('levi', blob({ balanceCents: 5000, transactions: [], goals: [] }));
+  assert.equal(same.profileDiffers, false, 'identical profile may skip');
+});
+
+test('replacement backup is filtered by role: sibling hidden, parent retains access', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'violet', blob({ firstName: 'Violet' }));
+  await parent.sync.syncNow();
+  parent.sync.replaceFromLocal('violet', blob({ firstName: 'Violet', balanceCents: 4200 }));
+  assert.equal(parent.sync.getReplacementBackup().profileKey, 'violet', 'parent can export it');
+
+  // Same phone becomes Levi's: Violet's backup is neither returned nor
+  // offered for export, but it is retained, not deleted.
+  parent.sync.setRole('levi');
+  assert.equal(parent.sync.getReplacementBackup(), null, 'sibling backup hidden on a kid phone');
+  assert.equal(parent.sync.getBackup(), null, 'migration backup filtered the same way');
+
+  parent.sync.setRole('violet');
+  assert.equal(parent.sync.getReplacementBackup().profileKey, 'violet', 'own backup visible');
+
+  parent.sync.setRole('parent');
+  assert.equal(
+    parent.sync.getReplacementBackup().blob.balanceCents, 5000,
+    'parent access retained after role round trip',
+  );
+
+  parent.sync.setRole(null);
+  assert.equal(parent.sync.getReplacementBackup(), null, 'no role, no backup');
+});

@@ -23,7 +23,7 @@ export function familyStatusLine({
   online = true,
   formatTime = value => value,
 } = {}) {
-  if (!role) return { kind: 'off', text: 'Off · This device only' };
+  if (!role) return { kind: 'off', text: 'Off · This phone only' };
   if (conflictCount > 0) {
     return {
       kind: 'attention',
@@ -47,7 +47,7 @@ export function familyStatusLine({
     return { kind: 'attention', text: 'Sign in again to sync' };
   }
   if (sessionState === 'unavailable') {
-    return { kind: 'off', text: 'Family Sync is not available in this build' };
+    return { kind: 'off', text: 'Sharing is not available in this build' };
   }
   if (!online && pendingCount > 0) {
     return {
@@ -58,23 +58,23 @@ export function familyStatusLine({
   if (pendingCount > 0) {
     return {
       kind: 'waiting',
-      text: `${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'} waiting to sync`,
+      text: `Sharing is on · ${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'} waiting to sync`,
     };
   }
   if (lastSyncedAt) {
-    return { kind: 'synced', text: `✓ Family Sync Active · Synced ${formatTime(lastSyncedAt)}` };
+    return { kind: 'synced', text: `✓ Sharing is on · Updated ${formatTime(lastSyncedAt)}` };
   }
-  return { kind: 'synced', text: '✓ Family Sync Active' };
+  return { kind: 'synced', text: '✓ Sharing is on' };
 }
 
 export function shortfallBannerText(shortfallCents, money) {
   return `Goal reservations are ${money(shortfallCents)} more than the available balance. ` +
-    'Add income or release a reservation to fix it. Changes that would make the shortfall bigger are paused.';
+    'Add money or release a reservation to fix it. Changes that would make the shortfall bigger are paused.';
 }
 
 const showValue = value => (value === '' || value == null ? '—' : String(value));
 
-// Field-by-field differences for one conflict, family copy vs this phone.
+// Field-by-field differences for one conflict, shared version vs this phone.
 // Only fields that actually differ are listed, so the card answers
 // "what changed?" before asking which copy to keep.
 export function conflictDifferences(conflict, money) {
@@ -84,13 +84,13 @@ export function conflictDifferences(conflict, money) {
     if (String(family) !== String(mine)) lines.push({ label, family: showValue(family), mine: showValue(mine) });
   };
   if (!remote) {
-    lines.push({ label: 'Family copy', family: 'Not in the family copy', mine: 'On this phone' });
+    lines.push({ label: 'Shared version', family: 'Not shared yet', mine: 'On this phone' });
     return lines;
   }
   if (Boolean(remote.deletedAt) !== Boolean(local?.deletedAt)) {
     lines.push({
       label: 'Deleted',
-      family: remote.deletedAt ? 'Deleted in the family copy' : 'Kept in the family copy',
+      family: remote.deletedAt ? 'Deleted from the shared version' : 'Kept in the shared version',
       mine: local?.deletedAt ? 'Deleted on this phone' : 'Kept on this phone',
     });
   }
