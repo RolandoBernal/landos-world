@@ -666,6 +666,7 @@ test('family buttons share one standard: base pill, choices read as buttons', as
       chevronContent: chevron.content,
       chevronBorder: chevron.borderRightWidth,
       chevronTop: parseFloat(chevron.top),
+      textAlign: style.textAlign,
     };
   });
   // Settings panel: action buttons stack full-width as base pills,
@@ -698,6 +699,7 @@ test('family buttons share one standard: base pill, choices read as buttons', as
     assert.equal(style.borderColor, notNow.borderColor, `choice ${i} border`);
     assert.notEqual(style.chevronContent, 'none', `choice ${i} chevron`);
     assert.equal(style.chevronBorder, '2px', `choice ${i} chevron stroke`);
+    assert.equal(style.textAlign, 'center', `choice ${i} label centered`);
     assert.ok(Math.abs(style.chevronTop - style.height / 2) <= 1,
       `choice ${i} chevron centered: top ${style.chevronTop} of ${style.height}`);
   }
