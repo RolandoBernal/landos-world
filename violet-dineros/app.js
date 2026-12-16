@@ -22,11 +22,16 @@ try { const stored = localStorage.getItem(STORAGE_KEY); lastRaw = stored; if (st
 const FAMILY_UI_KEY = 'lando-world:lwvd:family-ui:v1';
 const LLT_IDENTITY_KEY = 'lando-world:lee-lees-tracker:device-identity:v1';
 let family = null;
-let familyUi = { activeProfile: 'violet', parentIdentity: '' };
+let familyUi = { activeProfile: 'violet', parentIdentity: '', legacyHandled: {} };
 try {
   const parsedUi = JSON.parse(localStorage.getItem(FAMILY_UI_KEY) || 'null');
   if (parsedUi && ['levi', 'violet'].includes(parsedUi.activeProfile)) familyUi.activeProfile = parsedUi.activeProfile;
   if (parsedUi && ['Rolando', 'Emily'].includes(parsedUi.parentIdentity)) familyUi.parentIdentity = parsedUi.parentIdentity;
+  if (parsedUi?.legacyHandled && typeof parsedUi.legacyHandled === 'object') {
+    for (const key of ['levi', 'violet']) {
+      if (typeof parsedUi.legacyHandled[key] === 'string') familyUi.legacyHandled[key] = parsedUi.legacyHandled[key];
+    }
+  }
 } catch { /* UI prefs are disposable; defaults above apply. */ }
 let sessionState = 'unknown'; // 'signed-in' | 'signed-out' | 'unavailable' | 'unknown'
 let sessionUserId = null;
@@ -96,6 +101,29 @@ function legacyBlob() {
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     return parsed && validState(parsed) ? parsed : null;
   } catch { return null; }
+}
+// Money saved only on this phone (the pre-sharing blob) is offered for
+// sharing until the family decides what to do with it for a child. Once
+// decided (shared, kept both, shared version kept, or this phone's kept)
+// the exact same blob is not offered again; if it later changes — local
+// edits while sharing is off — it is offered again.
+function legacyFingerprint(blob) {
+  const text = JSON.stringify(blob);
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  return `${text.length}:${hash.toString(16)}`;
+}
+function markLegacyHandled(target) {
+  const legacy = legacyBlob();
+  if (!legacy || !target) return;
+  familyUi.legacyHandled[target] = legacyFingerprint(legacy);
+  saveFamilyUi();
+}
+function unhandledLegacy(target) {
+  const legacy = legacyBlob();
+  if (!legacy) return null;
+  if (target && familyUi.legacyHandled[target] === legacyFingerprint(legacy)) return null;
+  return legacy;
 }
 function refreshStateFromFamily() {
   const copy = workingCopy();
@@ -292,7 +320,7 @@ function focusFirstField(root) {
 }
 function focusPageStart() {
   if (tab !== 'Insights' && focusFirstField(content)) return;
-  const h = content.querySelector('h1'); h.tabIndex = -1; h.focus();
+  const h = content.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus(); }
 }
 function onboarding() {
   gear.hidden = nav.hidden = true;
@@ -300,7 +328,7 @@ function onboarding() {
   root.dataset.screen = 'onboarding';
   const fields = step === 1 ? `<div class="welcome-brand">${plant}<h2>Violet Dineros</h2><p>Your money. Your goals.</p></div><h1>Hey!</h1><p class="onboarding-question">Let’s make money<br>a little easier. 💜</p><label for="name">What’s your first name?</label><input id="name" name="firstName" autocomplete="given-name" maxlength="40" required value="${escape(draft.firstName)}">` : step === 2 ? `<h1>Your Money</h1><p class="onboarding-question">How much money<br>do you have right now?</p><p>This will be your starting balance.<br>It isn’t recorded as income.</p><label for="balance">Your money ($)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="balance" name="balance" inputmode="decimal" required placeholder="0.00" value="${escape(draft.balanceInput || '')}"></div>` : `<h1>Next Payday</h1><p class="onboarding-question">When do you get<br>paid again?</p><p>This step is optional.<br>You can set or change it later<br>in Settings.</p><label for="payday">Next payday (optional)</label><input id="payday" name="payday" type="date" value="${draft.payday}">`;
   content.innerHTML = `<section class="welcome">${step > 1 ? `<div class="steps" aria-label="Step ${step} of 3">${[1, 2, 3].map(n => `<span class="${n === step ? 'active' : ''}">${n}</span>`).join('<i></i>')}</div>` : ''}<form>${fields}<p class="error" role="alert"></p>${step === 3 ? '<button class="text-button" type="button" id="skip">Skip for now</button>' : ''}<div class="form-actions">${step > 1 ? '<button class="text-button" type="button" id="back">Back</button>' : ''}<button class="primary">Continue</button></div>${step === 1 ? '<button class="text-button family-setup-link" type="button" id="family-setup">Set up Family Sharing instead</button>' : ''}</form></section>`;
-  content.querySelector('#family-setup')?.addEventListener('click', () => openFamilyView({ step: 'intro', returnTo: 'onboarding' }));
+  content.querySelector('#family-setup')?.addEventListener('click', () => openFamilyView({ step: 'role', returnTo: 'onboarding' }));
   const finish = () => {
     content.innerHTML = `<section class="welcome complete">${plant}<h1>You’re all set!</h1><p>Your money journey<br>starts now.<br>Let’s do this! ✨</p><button class="primary" id="dashboard">Go to My Dashboard</button></section>`;
     content.querySelector('#dashboard').onclick = () => { if (save({ ...draft, balanceInput: undefined })) { render(); focusPageStart(); } };
@@ -318,6 +346,14 @@ function onboarding() {
   focusPageStart();
 }
 function settings() {
+  // No kid set up on this phone yet: Settings is the sharing controls
+  // only. The money form would edit whoever `state` last held — the
+  // wrong child — so it is not shown until a profile exists.
+  if (sharingSetup() && !workingCopy() && (familyStatus().enabled || !legacyBlob())) {
+    content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div>${familySettingsSection()}</section>`;
+    bindFamilySettings();
+    return;
+  }
   content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div><form><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button><div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="payday">Next payday</label><input id="payday" class="payday-control" name="payday" type="date" value="${effectivePayday(state.payday, state.frequency)}"></div></div><div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="frequency">Pay frequency (optional)</label><select id="frequency" name="frequency">${[['', 'Not set'], ['weekly', 'Weekly'], ['biweekly', 'Every Two Weeks'], ['monthly', 'Monthly']].map(([value, label]) => `<option value="${value}" ${state.frequency === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div></div><p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Money is never added automatically.</p>${familySettingsSection()}<p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form></section>`;
   content.querySelector('form').onsubmit = event => { event.preventDefault(); const data = new FormData(event.target), firstName = data.get('firstName').trim(), payday = data.get('payday'), frequency = data.get('frequency'); if (!firstName) { content.querySelector('.error').textContent = 'Please enter your first name.'; return; }
     // Keep the original monthly anchor when the displayed recurring date is unchanged.
@@ -435,18 +471,41 @@ function render() {
   applyPendingSync();
   dismissNotice(); showFloatingNav();
   closeQuickActions();
-  quickActions.hidden = Boolean(familyView) || !state || !['Home', 'Activity', 'Goals', 'Insights'].includes(tab);
+  // Keep `state` on the money this phone should show: the shared working
+  // copy when there is one, otherwise this phone's own saved money while
+  // sharing is off. Never while an editor is open — the stale-editor
+  // guard in save() compares against the editor's base.
+  if (!familyView && !sheetPage && !document.querySelector('#transaction-sheet[open]')
+    && !['Settings', 'Balance'].includes(tab)) {
+    const copy = workingCopy();
+    if (copy) state = copy;
+    else if (sharingSetup() && !familyStatus().enabled && legacyBlob()) state = legacyBlob();
+  }
+  const copy = workingCopy();
+  // No + button until there is a kid set up to add money to.
+  quickActions.hidden = Boolean(familyView) || !state
+    || (sharingSetup() && !copy && (familyStatus().enabled || !legacyBlob()))
+    || !['Home', 'Activity', 'Goals', 'Insights'].includes(tab);
   if (familyView) { renderFamily(); return; }
-  if (sharingSetup() && !workingCopy()) { renderFamilyEmpty(); return; }
-  if (!state) { onboarding(); return; }
+  // A kid who is not set up yet is a normal Home state (gear, nav, and a
+  // way forward), never a dead end. While sharing is off and this phone
+  // has its own saved money, Home is that money, full stop.
+  if (sharingSetup() && !copy && tab !== 'Settings'
+    && (familyStatus().enabled || !legacyBlob())) { renderFamilyEmptyHome(); return; }
+  if (!state) {
+    const legacy = legacyBlob();
+    if (legacy) state = legacy;
+    else if (!(tab === 'Settings' && sharingSetup() && !copy
+      && (familyStatus().enabled || !legacy))) { onboarding(); return; }
+  }
   if (sheetPage) { renderSheetPage(); return; }
   root.dataset.screen = tab.toLowerCase();
   gear.hidden = !['Home', 'Settings'].includes(tab); nav.hidden = ['Afford', 'Settings'].includes(tab);
   gear.innerHTML = icon(tab === 'Settings' ? 'close' : 'settings');
   gear.setAttribute('aria-label', tab === 'Settings' ? 'Close Settings' : 'Settings');
   gear.setAttribute('aria-expanded', String(tab === 'Settings'));
-  nav.innerHTML = ['Home', 'Activity', 'Goals', 'Insights'].map((label, i) => `<button ${tab === label ? 'aria-current="page"' : ''} data-tab="${label}"><span aria-hidden="true">${icon(['home', 'activity', 'goals', 'insights'][i])}</span>${label}</button>`).join('');
-  nav.querySelectorAll('button').forEach(button => button.onclick = () => { tab = button.dataset.tab; render(); focusPageStart(); });
+  renderNav(tab);
+  nav.hidden = ['Afford', 'Settings'].includes(tab);
   if (tab === 'Afford') { renderAffordability(); return; }
   if (tab === 'Activity') { renderActivity(); return; }
   if (tab === 'Insights') { renderInsights(); return; }
@@ -859,10 +918,10 @@ window.addEventListener('storage', event => {
 function openSettings() { tab = 'Settings'; render(); focusPageStart(); }
 gear.onclick = () => {
   if (familyView) {
-    // Closing mid-setup cancels setup (restoring the prior role/enabled
-    // state); review/sign-out screens just close.
-    if (['conflicts', 'signout'].includes(familyView.step)) closeFamilyView();
-    else cancelSetup();
+    // The gear always reaches Settings, even mid-setup. Leaving before
+    // setup commits restores the prior role/enabled state; after it
+    // commits, sharing simply stays on and Home shows where things stand.
+    exitFamilyView('Settings');
     return;
   }
   if (tab === 'Settings') { tab = 'Home'; render(); focusPageStart(); } else openSettings();
@@ -921,39 +980,50 @@ function renderSmallResult() {
 }
 
 // --- Family Sharing screens -------------------------------------------------
-// Setup is a short tappable flow: intro -> whose phone -> sign in (shared
-// family account, same as Lee Lee's Tracker) -> check the family copy ->
-// compare before anything moves. Backup export is offered before seed or
-// combine, and nothing is ever overwritten silently.
+// The simple flow (Chief-approved mockup, 2026-12-15): whose phone is
+// this -> sign in -> done. Parent-first and kid-first both land somewhere
+// sensible, a kid who is not set up yet is a normal Home state, and the
+// two-versions choice appears only when two versions really exist.
+// Every screen keeps ← Home, the gear, and the bottom nav: nobody is
+// ever trapped, and turning sharing off returns to this phone's own
+// money. Plain words only — it is "Levi's money", never database words.
 
 function openFamilyView(view) {
   const status = familyStatus();
   familyView = {
     snapshot: { role: status.role, enabled: status.enabled },
     wasSetup: Boolean(status.role),
+    committed: false,
     resolutions: {},
     ...view,
   };
   render();
   focusPageStart();
 }
-function closeFamilyView() {
-  const returnTo = familyView?.returnTo;
+function closeFamilyView(destination = 'Home') {
   familyView = null;
-  tab = returnTo === 'settings' && state ? 'Settings' : 'Home';
+  tab = destination;
   render();
   focusPageStart();
 }
-function cancelSetup() {
+// Leaving before setup commits (role + sharing on) restores exactly how
+// this phone was; leaving after commits just goes Home/Settings with
+// sharing on and nothing moved that was not confirmed.
+function cancelSetup(destination = 'Home') {
   const snapshot = familyView?.snapshot || { role: null, enabled: false };
   family.setEnabled(snapshot.enabled);
   family.setRole(snapshot.role);
   makeFamily();
   if (!snapshot.enabled) family.unsubscribeRealtime();
   refreshStateFromFamily();
-  closeFamilyView();
+  closeFamilyView(destination);
 }
-function finishSetup(message = 'Family Sharing is on.') {
+function exitFamilyView(destination = 'Home') {
+  if (familyView && !familyView.committed) cancelSetup(destination);
+  else closeFamilyView(destination);
+}
+function finishSetup(message = 'Sharing is on.', view = null) {
+  if (view && familyView !== view) return;
   refreshStateFromFamily();
   familyView = null;
   tab = 'Home';
@@ -961,6 +1031,33 @@ function finishSetup(message = 'Family Sharing is on.') {
   announce(message);
   focusPageStart();
 }
+// The ← Home link on every sharing screen.
+content.addEventListener('click', event => {
+  if (familyView && event.target.closest('#fam-home')) exitFamilyView('Home');
+});
+// Bottom nav, shared by normal screens and sharing screens so it never
+// disappears. Tapping a tab mid-setup exits setup the same safe way
+// ← Home does, then lands on that tab.
+function renderNav(current) {
+  nav.hidden = false;
+  nav.innerHTML = ['Home', 'Activity', 'Goals', 'Insights'].map((label, i) =>
+    `<button ${current === label ? 'aria-current="page"' : ''} data-tab="${label}"><span aria-hidden="true">${icon(['home', 'activity', 'goals', 'insights'][i])}</span>${label}</button>`).join('');
+  nav.querySelectorAll('button').forEach(button => button.onclick = () => {
+    if (familyView) exitFamilyView(button.dataset.tab);
+    else { tab = button.dataset.tab; render(); focusPageStart(); }
+  });
+}
+const entryLabel = count => `${count} ${count === 1 ? 'entry' : 'entries'}`;
+const freshBlob = profileKey => ({
+  onboarded: true,
+  firstName: profileLabel(profileKey),
+  balanceCents: 0,
+  payday: '',
+  frequency: '',
+  transactions: [],
+  goals: [],
+});
+
 function familyStatusHtml() {
   const status = familyStatus();
   const line = familyStatusLine({
@@ -982,12 +1079,14 @@ function bindProfileSwitcher() {
     familyUi.activeProfile = button.dataset.profile;
     saveFamilyUi();
     refreshStateFromFamily();
+    tab = 'Home';
     render();
     focusPageStart();
   });
 }
 function familyHomeHeader() {
-  return sharingSetup() ? profileSwitcherHtml() : '';
+  if (!sharingSetup()) return '';
+  return (familyStatus().enabled || workingCopy()) ? profileSwitcherHtml() : '';
 }
 function familyHomeBanners() {
   if (!sharingSetup()) return '';
@@ -995,13 +1094,13 @@ function familyHomeBanners() {
   const shortfall = shortfallCents(state);
   return `${familyStatusHtml()}
     ${status.conflictCount ? `<button type="button" class="family-banner" id="family-conflicts-banner">${status.conflictCount === 1 ? '1 change needs' : `${status.conflictCount} changes need`} your review. Tap to compare.</button>` : ''}
-    ${status.needsAttentionCount ? '<p class="family-banner family-banner--static">A change could not sync. Open Settings → Family Sharing for details.</p>' : ''}
+    ${status.needsAttentionCount ? '<p class="family-banner family-banner--static">A change could not be shared. Open Settings → Family Sharing for details.</p>' : ''}
     ${shortfall > 0 ? `<p class="family-banner family-banner--static">${escape(shortfallBannerText(shortfall, money))}</p>` : ''}`;
 }
 function bindFamilyHome() {
   bindProfileSwitcher();
   content.querySelector('#family-conflicts-banner')?.addEventListener('click', () =>
-    openFamilyView({ step: 'conflicts', returnTo: 'home' }));
+    openFamilyView({ step: 'conflicts', returnTo: 'home', committed: true }));
 }
 
 function familySettingsSection() {
@@ -1014,9 +1113,13 @@ function familySettingsSection() {
         <button type="button" class="primary family-wide" id="fam-setup">Set Up Family Sharing</button>
       </div>`;
   }
+  const phoneLabel = status.role === 'parent'
+    ? `A parent’s phone · viewing ${profileLabel(familyUi.activeProfile)}`
+    : `${profileLabel(status.role)}’s phone`;
+  const savedHere = status.role === 'parent' ? unhandledLegacy(null) : unhandledLegacy(status.role);
   return `<h2>Family Sharing</h2>
     <div class="family-card">
-      <p>This phone: <strong>${escape(roleLabel(status.role))}</strong>${status.role === 'parent' ? ` · viewing ${profileLabel(familyUi.activeProfile)}` : ''}</p>
+      <p>This phone: <strong>${escape(phoneLabel)}</strong></p>
       ${familyStatusHtml()}
       ${status.conflictCount ? `<button type="button" class="family-wide" id="fam-conflicts">Review ${status.conflictCount === 1 ? '1 Change' : `${status.conflictCount} Changes`}</button>` : ''}
       ${sessionState === 'signed-out' ? '<button type="button" class="primary family-wide" id="fam-signin">Sign In to Sync</button>' : ''}
@@ -1024,21 +1127,29 @@ function familySettingsSection() {
         <button type="button" id="fam-sync" ${status.enabled ? '' : 'disabled'}>Sync Now</button>
         <button type="button" id="fam-export">Export Backup</button>
         <button type="button" id="fam-toggle">${status.enabled ? 'Turn Off Sharing' : 'Turn On Sharing'}</button>
-        <button type="button" id="fam-role">Change Role</button>
-        ${legacyBlob() && status.role === 'parent' ? '<button type="button" id="fam-import">Import This Phone’s Data</button>' : ''}
+        <button type="button" id="fam-role">Whose Phone Is This?</button>
+        ${savedHere ? '<button type="button" id="fam-saved">Use Money Saved on This Phone</button>' : ''}
         ${sessionState === 'signed-in' ? '<button type="button" id="fam-signout">Sign Out</button>' : ''}
       </div>
-      <p class="hint">Signing out here also signs out Lee Lee’s Tracker — both use the same family account. Turning sharing off keeps this phone’s copy, including changes that have not synced yet.</p>
+      <p class="hint">Signing out here also signs out Lee Lee’s Tracker — both use the same family account. Turning sharing off keeps this phone’s money, including changes that have not synced yet.</p>
     </div>`;
 }
 function bindFamilySettings() {
   const on = (selector, handler) => content.querySelector(selector)?.addEventListener('click', handler);
-  on('#fam-setup', () => openFamilyView({ step: 'intro', returnTo: 'settings' }));
-  on('#fam-conflicts', () => openFamilyView({ step: 'conflicts', returnTo: 'settings' }));
-  on('#fam-signin', () => openFamilyView({ step: 'signin', after: 'settings', returnTo: 'settings' }));
+  on('#fam-setup', () => openFamilyView({ step: 'role', returnTo: 'settings' }));
+  on('#fam-conflicts', () => openFamilyView({ step: 'conflicts', returnTo: 'settings', committed: true }));
+  on('#fam-signin', () => openFamilyView({ step: 'signin', after: 'settings', returnTo: 'settings', committed: true }));
   on('#fam-role', () => openFamilyView({ step: 'role', returnTo: 'settings' }));
-  on('#fam-import', () => openFamilyView({ step: 'import-target', role: 'parent', returnTo: 'settings' }));
-  on('#fam-signout', () => openFamilyView({ step: 'signout', returnTo: 'settings' }));
+  on('#fam-saved', () => {
+    const role = familyStatus().role;
+    if (role === 'parent') {
+      openFamilyView({ step: 'target', role: 'parent', returnTo: 'settings', committed: true });
+    } else {
+      openFamilyView({ step: 'checking', role, target: role, returnTo: 'settings' });
+      beginSetupCheck();
+    }
+  });
+  on('#fam-signout', () => openFamilyView({ step: 'signout', returnTo: 'settings', committed: true }));
   on('#fam-export', () => exportBackup(workingCopy() || legacyBlob(), activeProfile() || 'violet'));
   on('#fam-sync', async event => {
     event.target.disabled = true;
@@ -1054,22 +1165,35 @@ function bindFamilySettings() {
       family.setEnabled(false);
       family.unsubscribeRealtime();
       render();
-      announce('Sharing is off. This phone keeps its copy.');
-    } else {
-      // Re-enabling reconciles against the family copy before uploading;
-      // the sync core pulls first and conflicts surface for review.
-      family.setEnabled(true);
-      render();
-      const result = await runFamilySync().catch(() => null);
-      render();
-      if (result?.status === 'ok') announce('Family Sharing is on.');
-      else if (result?.status === 'signed-out') showSaveError('Sharing is on. Sign in again to sync.');
+      announce('Sharing is off. This phone keeps its money.');
+      return;
     }
+    // Turning sharing back on reconciles before anything uploads. A kid
+    // phone with no shared money yet goes through the same check as
+    // setup, so money saved only here is offered, never silently moved.
+    if (status.role !== 'parent' && !family.getWorkingCopy(status.role)) {
+      openFamilyView({ step: 'checking', role: status.role, target: status.role, returnTo: 'settings' });
+      beginSetupCheck();
+      return;
+    }
+    family.setEnabled(true);
+    render();
+    const result = await runFamilySync().catch(() => null);
+    if (status.role === 'parent' && !family.getWorkingCopy('levi') && !family.getWorkingCopy('violet')) {
+      tab = 'Home';
+      render();
+      announce(result?.status === 'signed-out' ? 'Sharing is on. Sign in again to sync.' : 'Sharing is on.');
+      focusPageStart();
+      return;
+    }
+    render();
+    if (result?.status === 'ok') announce('Sharing is on.');
+    else if (result?.status === 'signed-out') showSaveError('Sharing is on. Sign in again to sync.');
   });
 }
 
 async function exportBackup(blob, profileKey) {
-  if (!blob) { showSaveError('There is no data on this phone to export yet.'); return false; }
+  if (!blob) { showSaveError('There is no money on this phone to export yet.'); return false; }
   const text = JSON.stringify({
     app: 'Violet Dineros',
     kind: 'family-sharing-backup',
@@ -1085,87 +1209,134 @@ async function exportBackup(blob, profileKey) {
     if (result.completed) announce('Backup exported.');
     return result.completed;
   } catch {
-    showSaveError('The backup could not be exported. Your data is still on this phone.');
+    showSaveError('The backup could not be exported. Your money is still on this phone.');
     return false;
   }
 }
 
-function renderFamilyEmpty() {
-  root.dataset.screen = 'family';
-  gear.hidden = true;
-  nav.hidden = true;
+// A kid who is not set up yet, as a normal Home: brand, gear, switcher,
+// status, bottom nav, and a way forward. This replaces the old dead-end
+// screen. No + button here — there is nobody set up to add money to.
+let emptyHomeNote = false;
+function renderFamilyEmptyHome() {
+  root.dataset.screen = 'home';
+  gear.hidden = false;
+  gear.innerHTML = icon('settings');
+  gear.setAttribute('aria-label', 'Settings');
+  gear.setAttribute('aria-expanded', 'false');
+  renderNav(['Activity', 'Goals', 'Insights'].includes(tab) ? tab : 'Home');
+  const status = familyStatus();
   const key = activeProfile();
-  content.innerHTML = `<section class="family-screen">
-    <h1>${profileLabel(key)}’s Family Copy</h1>
-    ${profileSwitcherHtml()}
-    ${familyStatusHtml()}
-    <p>There is no family copy for ${profileLabel(key)} yet, or it has not reached this phone.</p>
-    <div class="family-actions family-actions--stack">
-      <button type="button" class="primary family-wide" id="fam-empty-sync">Sync Now</button>
-      ${legacyBlob() ? '<button type="button" class="family-wide" id="fam-empty-import">Import This Phone’s Data</button>' : ''}
-      <button type="button" class="family-wide" id="fam-empty-role">Change Role</button>
-      <button type="button" class="family-wide" id="fam-empty-off">Turn Off Sharing</button>
-    </div>
-    <p class="hint">Tip: set up Family Sharing on ${profileLabel(key)}’s phone first, and their money will appear here.</p>
-  </section>`;
+  let card;
+  if (status.role === 'parent') {
+    const missing = ['levi', 'violet'].filter(profileKey => !family.getWorkingCopy(profileKey));
+    const heading = missing.length === 2
+      ? 'Levi and Violet aren’t set up yet'
+      : `${profileLabel(key)} isn’t set up yet`;
+    const startButtons = missing.map((profileKey, index) =>
+      `<button type="button" class="${index === 0 ? 'primary ' : ''}family-wide" data-start-kid="${profileKey}">Start ${profileLabel(profileKey)}’s Money Here</button>`).join('');
+    card = `<div class="family-card">
+      <h1>${heading}</h1>
+      ${status.enabled
+        ? `<p>Set up sharing on their phones and their money appears here. Or start it right here:</p>
+           ${startButtons}
+           <button type="button" class="family-wide" id="fam-empty-their-phones">I’ll Set Up Their Phones</button>
+           ${emptyHomeNote ? `<p>When sharing is set up on their phones, their money will appear here.</p>
+           <button type="button" class="family-wide" id="fam-empty-sync">Sync Now</button>` : ''}
+           <button type="button" class="family-wide" id="fam-empty-off">Turn Off Sharing</button>`
+        : `<p>Sharing is off. Turn it on to start their money here, or set up sharing on their phones first.</p>
+           <button type="button" class="primary family-wide" id="fam-empty-on">Turn On Sharing</button>`}
+    </div>`;
+  } else {
+    card = `<div class="family-card">
+      <h1>${profileLabel(key)}’s money isn’t set up yet</h1>
+      ${status.enabled
+        ? `<p>${legacyBlob()
+            ? 'Finish setting up sharing to share the money saved on this phone.'
+            : `Finish setting up sharing and ${profileLabel(key)}’s money will appear here.`}</p>
+           <button type="button" class="primary family-wide" id="fam-empty-finish">Finish Setting Up</button>
+           <button type="button" class="family-wide" id="fam-empty-sync">Sync Now</button>
+           <button type="button" class="family-wide" id="fam-empty-off">Turn Off Sharing</button>`
+        : `<p>Sharing is off. Turn it on to finish setting up ${profileLabel(key)}’s money.</p>
+           <button type="button" class="primary family-wide" id="fam-empty-on">Turn On Sharing</button>`}
+    </div>`;
+  }
+  content.innerHTML = `${profileSwitcherHtml()}${familyStatusHtml()}${card}`;
   bindProfileSwitcher();
-  content.querySelector('#fam-empty-sync').onclick = async event => {
+  content.querySelectorAll('[data-start-kid]').forEach(button => button.onclick = () => {
+    emptyHomeNote = false;
+    openFamilyView({ step: 'checking', role: 'parent', target: button.dataset.startKid, startKid: true, returnTo: 'home' });
+    beginSetupCheck();
+  });
+  content.querySelector('#fam-empty-their-phones')?.addEventListener('click', () => {
+    emptyHomeNote = true;
+    render();
+    content.querySelector('#fam-empty-sync')?.focus();
+  });
+  content.querySelector('#fam-empty-sync')?.addEventListener('click', async event => {
     event.target.disabled = true;
     await runFamilySync().catch(() => null);
+    if (workingCopy()) emptyHomeNote = false;
     render();
-  };
-  content.querySelector('#fam-empty-import')?.addEventListener('click', () =>
-    openFamilyView({ step: 'import-target', role: familyStatus().role, returnTo: 'home' }));
-  content.querySelector('#fam-empty-role').onclick = () => openFamilyView({ step: 'role', returnTo: 'home' });
-  content.querySelector('#fam-empty-off').onclick = () => {
+  });
+  content.querySelector('#fam-empty-finish')?.addEventListener('click', () => {
+    openFamilyView({ step: 'checking', role: status.role, target: status.role, returnTo: 'home' });
+    beginSetupCheck();
+  });
+  content.querySelector('#fam-empty-off')?.addEventListener('click', () => {
+    emptyHomeNote = false;
     family.setEnabled(false);
     family.unsubscribeRealtime();
+    tab = 'Home';
     render();
-  };
+    announce('Sharing is off. This phone keeps its money.');
+    focusPageStart();
+  });
+  content.querySelector('#fam-empty-on')?.addEventListener('click', async event => {
+    if (status.role !== 'parent') {
+      openFamilyView({ step: 'checking', role: status.role, target: status.role, returnTo: 'home' });
+      beginSetupCheck();
+      return;
+    }
+    event.target.disabled = true;
+    family.setEnabled(true);
+    const result = await runFamilySync().catch(() => null);
+    render();
+    announce(result?.status === 'signed-out' ? 'Sharing is on. Sign in again to sync.' : 'Sharing is on.');
+  });
 }
 
 function familyScreenShell(title, body) {
-  return `<section class="family-screen"><h1>${escape(title)}</h1>${body}</section>`;
+  return `<section class="family-screen">
+    <button type="button" class="family-home-link" id="fam-home">← Home</button>
+    <h1>${escape(title)}</h1>${body}</section>`;
 }
 function renderFamily() {
   root.dataset.screen = 'family';
   gear.hidden = false;
-  gear.innerHTML = icon('close');
-  gear.setAttribute('aria-label', 'Close Family Sharing');
-  gear.setAttribute('aria-expanded', 'true');
-  nav.hidden = true;
+  gear.innerHTML = icon('settings');
+  gear.setAttribute('aria-label', 'Settings');
+  gear.setAttribute('aria-expanded', 'false');
+  renderNav('Home');
   const view = familyView;
   const step = view.step;
-
-  if (step === 'intro') {
-    content.innerHTML = familyScreenShell('Family Sharing', `
-      <p>Family Sharing keeps Levi’s and Violet’s money in sync across family phones. A parent can add allowance, and it appears on their phone.</p>
-      <ul class="family-points">
-        <li>It is <strong>off unless you turn it on</strong> on this phone.</li>
-        <li>It uses the <strong>same family account as Lee Lee’s Tracker</strong>. No new account.</li>
-        <li>Parents can see both kids. A kid’s phone shows only their own money.</li>
-        <li>Money Progress stays on this phone and is never shared.</li>
-        <li>Before anything moves, you can export a backup and compare copies. Nothing is overwritten silently.</li>
-      </ul>
-      ${sharingConfigured() ? '' : '<p class="family-banner family-banner--static">Family Sharing is not available in this build.</p>'}
-      <div class="family-actions family-actions--stack">
-        <button type="button" class="primary family-wide" id="fam-intro-setup" ${sharingConfigured() ? '' : 'disabled'}>Set Up Family Sharing</button>
-        <button type="button" class="family-wide" id="fam-intro-local">Keep Using on This Device Only</button>
-      </div>`);
-    content.querySelector('#fam-intro-setup').onclick = () => { view.step = 'role'; render(); focusPageStart(); };
-    content.querySelector('#fam-intro-local').onclick = closeFamilyView;
-    return;
-  }
+  const exitDestination = view.returnTo === 'settings' ? 'Settings' : 'Home';
 
   if (step === 'role') {
-    content.innerHTML = familyScreenShell('Whose Phone Is This?', `
-      <p>Choose who uses this phone. You can change it later in Settings.</p>
+    const configured = sharingConfigured();
+    content.innerHTML = familyScreenShell(
+      view.wasSetup ? 'Whose Phone Is This?' : 'Share Levi’s and Violet’s Money', `
+      <p>${view.wasSetup
+        ? 'Choose who uses this phone. You can change it again later in Settings.'
+        : 'Allowance you add shows up on their phone. Whose phone is this?'}</p>
+      ${configured ? '' : '<p class="family-banner family-banner--static">Sharing is not available in this build.</p>'}
       <div class="family-actions family-actions--stack">
-        <button type="button" class="family-choice" data-role="parent"><strong>Parent</strong><span>See and edit both Levi and Violet</span></button>
-        <button type="button" class="family-choice" data-role="levi"><strong>Levi</strong><span>Only Levi’s money on this phone</span></button>
-        <button type="button" class="family-choice" data-role="violet"><strong>Violet</strong><span>Only Violet’s money on this phone</span></button>
-        <button type="button" class="family-wide" id="fam-role-cancel">Cancel</button>
-      </div>`);
+        <button type="button" class="family-choice" data-role="parent" ${configured ? '' : 'disabled'}><strong>A parent’s phone</strong><span>See and edit both Levi and Violet</span></button>
+        <button type="button" class="family-choice" data-role="levi" ${configured ? '' : 'disabled'}><strong>Levi’s phone</strong><span>Only Levi’s money on this phone</span></button>
+        <button type="button" class="family-choice" data-role="violet" ${configured ? '' : 'disabled'}><strong>Violet’s phone</strong><span>Only Violet’s money on this phone</span></button>
+        <button type="button" class="family-wide" id="fam-role-not-now">Not Now</button>
+      </div>
+      <p class="hint">Not now? Nothing changes — this phone keeps working on its own. Money Progress stays on this phone and is never shared.</p>`);
     content.querySelectorAll('[data-role]').forEach(button => button.onclick = () => {
       view.role = button.dataset.role;
       if (view.role === 'parent') {
@@ -1174,6 +1345,8 @@ function renderFamily() {
         if (['Rolando', 'Emily'].includes(lltIdentity)) {
           familyUi.parentIdentity = lltIdentity;
           saveFamilyUi();
+          beginSetupCheck();
+        } else if (familyUi.parentIdentity) {
           beginSetupCheck();
         } else {
           view.step = 'identity';
@@ -1184,12 +1357,12 @@ function renderFamily() {
         beginSetupCheck();
       }
     });
-    content.querySelector('#fam-role-cancel').onclick = cancelSetup;
+    content.querySelector('#fam-role-not-now').onclick = () => exitFamilyView(exitDestination);
     return;
   }
 
   if (step === 'identity') {
-    content.innerHTML = familyScreenShell('Who Is This?', `
+    content.innerHTML = familyScreenShell('Who’s Adding Money on This Phone?', `
       <p>This name is stamped on money you add or edit, so the family can see who entered it.</p>
       <div class="family-actions family-actions--stack">
         <button type="button" class="family-choice" data-identity="Rolando"><strong>Rolando</strong></button>
@@ -1206,21 +1379,22 @@ function renderFamily() {
   }
 
   if (step === 'signin') {
-    content.innerHTML = familyScreenShell('Sign In', `
-      <p>Use the same family account as Lee Lee’s Tracker. There is no new account to create.</p>
+    const afterSettings = view.after === 'settings';
+    content.innerHTML = familyScreenShell('Sign in to share', `
+      <p>Use the same family account as Lee Lee’s Tracker. No new account.</p>
       <form id="fam-signin-form">
-        <label for="fam-email">Email</label>
+        <label for="fam-email">Family account email</label>
         <input id="fam-email" name="email" type="email" autocomplete="username" required>
         <label for="fam-password">Password</label>
         <input id="fam-password" name="password" type="password" autocomplete="current-password" required>
         <p class="error" role="alert"></p>
         <div class="family-actions family-actions--stack">
-          <button type="submit" class="primary family-wide">Sign In</button>
-          <button type="button" class="family-wide" id="fam-signin-cancel">Cancel</button>
+          <button type="submit" class="primary family-wide">${afterSettings ? 'Sign In' : 'Sign In and Turn On Sharing'}</button>
+          <button type="button" class="family-wide" id="fam-signin-not-now">Not Now</button>
         </div>
       </form>
-      <p class="hint">Signing out of Family Sharing also signs out Lee Lee’s Tracker, and the other way around.</p>`);
-    content.querySelector('#fam-signin-cancel').onclick = () => view.after === 'settings' ? closeFamilyView() : cancelSetup();
+      <p class="hint">Signing out of sharing also signs out Lee Lee’s Tracker, and the other way around.</p>`);
+    content.querySelector('#fam-signin-not-now').onclick = () => exitFamilyView(exitDestination);
     content.querySelector('#fam-signin-form').onsubmit = async event => {
       event.preventDefault();
       const data = new FormData(event.target);
@@ -1229,7 +1403,7 @@ function renderFamily() {
       submit.disabled = true;
       try {
         const client = await globalThis.LandoSupabaseClient.ensureClient();
-        if (!client) throw Error('Family Sharing is not available in this build.');
+        if (!client) throw Error('Sharing is not available in this build.');
         const { error } = await client.auth.signInWithPassword({
           email: String(data.get('email')).trim(),
           password: String(data.get('password')),
@@ -1247,9 +1421,10 @@ function renderFamily() {
         return;
       }
       await refreshSessionState();
-      if (view.after === 'settings') {
+      if (familyView !== view) return;
+      if (afterSettings) {
         queueFamilySync();
-        closeFamilyView();
+        closeFamilyView('Settings');
         announce('Signed in.');
       } else {
         beginSetupCheck();
@@ -1259,67 +1434,75 @@ function renderFamily() {
   }
 
   if (step === 'checking') {
-    content.innerHTML = familyScreenShell('Checking the Family Copy', `
+    content.innerHTML = familyScreenShell('Sharing', `
       <p role="status">One moment…</p>`);
     return;
   }
 
   if (step === 'error') {
-    content.innerHTML = familyScreenShell('Family Sharing', `
-      <p class="family-banner family-banner--static">${escape(view.message || 'Something did not finish. Your data on this phone is unchanged.')}</p>
+    content.innerHTML = familyScreenShell('Sharing', `
+      <p class="family-banner family-banner--static">${escape(view.message || 'Something did not finish. The money on this phone is unchanged.')}</p>
       <div class="family-actions family-actions--stack">
         <button type="button" class="primary family-wide" id="fam-error-retry">Try Again</button>
-        <button type="button" class="family-wide" id="fam-error-cancel">Cancel Setup</button>
+        <button type="button" class="family-wide" id="fam-error-not-now">Not Now</button>
       </div>`);
     content.querySelector('#fam-error-retry').onclick = () => beginSetupCheck();
-    content.querySelector('#fam-error-cancel').onclick = cancelSetup;
+    content.querySelector('#fam-error-not-now').onclick = () => exitFamilyView('Home');
     return;
   }
 
-  if (step === 'import-target') {
-    content.innerHTML = familyScreenShell('Import This Phone’s Data', `
-      <p>Which child should receive the money saved on this phone? You will compare copies before anything moves.</p>
+  if (step === 'target') {
+    content.innerHTML = familyScreenShell('Whose Money Is Saved Here?', `
+      <p>Which child does the money saved on this phone belong to? Nothing moves until you choose what to do with it.</p>
       <div class="family-actions family-actions--stack">
-        <button type="button" class="family-choice" data-target="levi"><strong>Levi</strong></button>
-        <button type="button" class="family-choice" data-target="violet"><strong>Violet</strong></button>
-        <button type="button" class="family-wide" id="fam-import-cancel">Cancel</button>
+        <button type="button" class="family-choice" data-target="levi"><strong>Levi’s money</strong></button>
+        <button type="button" class="family-choice" data-target="violet"><strong>Violet’s money</strong></button>
+        <button type="button" class="family-wide" id="fam-target-not-now">Not Now</button>
       </div>`);
     content.querySelectorAll('[data-target]').forEach(button => button.onclick = () => {
       view.target = button.dataset.target;
       beginSetupCheck();
     });
-    content.querySelector('#fam-import-cancel').onclick = () => view.wasSetup ? closeFamilyView() : cancelSetup();
+    content.querySelector('#fam-target-not-now').onclick = () => exitFamilyView(exitDestination);
     return;
   }
 
   if (step === 'seed') {
     const legacy = legacyBlob();
-    content.innerHTML = familyScreenShell(`Move ${profileLabel(view.target)}’s Money`, `
-      <p>There is no family copy for ${profileLabel(view.target)} yet. This phone’s copy becomes the family copy:</p>
-      <div class="family-compare">
-        <div><span>This phone</span><strong>${(legacy?.transactions || []).length} ${(legacy?.transactions || []).length === 1 ? 'entry' : 'entries'} · ${money(currentBalance(legacy))}</strong></div>
+    const kid = profileLabel(view.target);
+    content.innerHTML = familyScreenShell(`Share ${kid}’s Money`, `
+      <p>This phone has ${kid}’s money saved on it. Share it so it shows up on family phones?</p>
+      <div class="family-compare family-compare--single">
+        <div><span>On this phone</span><strong>${money(currentBalance(legacy))}</strong><small>${entryLabel((legacy?.transactions || []).length)}</small></div>
       </div>
-      <p>Export a backup first if you like. The copy on this phone stays here too.</p>
+      <p>A backup is saved first, and the copy on this phone stays here too.</p>
       <div class="family-actions family-actions--stack">
         <button type="button" class="family-wide" id="fam-seed-export">Export Backup</button>
-        <button type="button" class="primary family-wide" id="fam-seed-confirm">Move to Family Copy</button>
-        <button type="button" class="family-wide" id="fam-seed-cancel">Cancel</button>
+        <button type="button" class="primary family-wide" id="fam-seed-confirm">Share This Money</button>
+        ${view.allowFresh ? `<button type="button" class="family-wide" id="fam-seed-fresh">Start ${kid} Fresh Instead</button>` : ''}
+        <button type="button" class="family-wide" id="fam-seed-not-now">Not Now</button>
       </div>`);
     content.querySelector('#fam-seed-export').onclick = () => exportBackup(legacyBlob(), view.target);
-    content.querySelector('#fam-seed-confirm').onclick = async event => {
-      event.target.disabled = true;
+    const startWith = async (blob, message, markHandled) => {
       try {
-        family.seedFromLocal(view.target, legacyBlob());
+        family.seedFromLocal(view.target, blob);
       } catch (error) {
         view.step = 'error'; view.message = error.message; render(); return;
       }
+      if (markHandled) markLegacyHandled(view.target);
       if (familyStatus().role === 'parent') { familyUi.activeProfile = view.target; saveFamilyUi(); }
       const result = await runFamilySync().catch(() => null);
-      finishSetup(result?.status === 'ok'
-        ? 'Family Sharing is on.'
-        : 'Family Sharing is on. It will finish syncing when you are back online.');
+      finishSetup(result?.status === 'ok' ? message : 'Sharing is on. It will finish syncing when you are back online.', view);
     };
-    content.querySelector('#fam-seed-cancel').onclick = () => view.wasSetup ? closeFamilyView() : cancelSetup();
+    content.querySelector('#fam-seed-confirm').onclick = event => {
+      event.target.disabled = true;
+      startWith(legacyBlob(), 'Sharing is on.', true);
+    };
+    content.querySelector('#fam-seed-fresh')?.addEventListener('click', event => {
+      event.target.disabled = true;
+      startWith(freshBlob(view.target), `Sharing is on. ${kid}’s money is started here.`, false);
+    });
+    content.querySelector('#fam-seed-not-now').onclick = () => exitFamilyView('Home');
     return;
   }
 
@@ -1327,57 +1510,59 @@ function renderFamily() {
     const legacy = legacyBlob();
     const copy = family.getWorkingCopy(view.target);
     const plan = view.plan;
-    content.innerHTML = familyScreenShell('Compare Copies', `
-      <p>${profileLabel(view.target)} already has a family copy, and this phone has its own. Nothing moves until you choose.</p>
+    const kid = profileLabel(view.target);
+    content.innerHTML = familyScreenShell(`${kid}’s Money Is in Two Places`, `
+      <p>Pick what to do. Nothing is deleted either way — we’ll save a backup first.</p>
       <div class="family-compare">
-        <div><span>This phone</span><strong>${plan.counts.localTransactions} ${plan.counts.localTransactions === 1 ? 'entry' : 'entries'} · ${money(currentBalance(legacy))}</strong></div>
-        <div><span>Family copy</span><strong>${plan.counts.familyTransactions} ${plan.counts.familyTransactions === 1 ? 'entry' : 'entries'} · ${money(currentBalance(copy))}</strong></div>
+        <div><span>On this phone</span><strong>${money(currentBalance(legacy))}</strong><small>${entryLabel(plan.counts.localTransactions)}</small></div>
+        <div><span>Already shared</span><strong>${money(currentBalance(copy))}</strong><small>${entryLabel(plan.counts.familyTransactions)}</small></div>
       </div>
       <div class="family-actions family-actions--stack">
-        <button type="button" class="family-wide" id="fam-compare-export">Export Backup of This Phone</button>
-        <button type="button" class="primary family-wide" id="fam-compare-family">Use Family Data</button>
-        <button type="button" class="family-wide" id="fam-compare-review">Review Combining Data</button>
-        <button type="button" class="family-wide" id="fam-compare-cancel">Cancel</button>
-      </div>
-      <p class="hint">“Use Family Data” keeps this phone’s copy here as a backup. “Review Combining Data” shows exactly what would be added before you confirm.</p>`);
-    content.querySelector('#fam-compare-export').onclick = () => exportBackup(legacyBlob(), view.target);
-    content.querySelector('#fam-compare-family').onclick = () => {
+        <button type="button" class="primary family-wide" id="fam-compare-both">Keep Both</button>
+        <button type="button" class="family-wide" id="fam-compare-shared">Use the Shared One</button>
+        <button type="button" class="family-wide" id="fam-compare-mine">Use This Phone’s</button>
+        <button type="button" class="family-wide" id="fam-compare-later">Decide Later</button>
+      </div>`);
+    content.querySelector('#fam-compare-both').onclick = () => { view.step = 'review'; render(); focusPageStart(); };
+    content.querySelector('#fam-compare-shared').onclick = () => {
+      markLegacyHandled(view.target);
       if (familyStatus().role === 'parent') { familyUi.activeProfile = view.target; saveFamilyUi(); }
-      finishSetup('Family Sharing is on. This phone’s old copy stays here as a backup.');
+      finishSetup('Sharing is on. The money saved only on this phone stays here as a backup.', view);
     };
-    content.querySelector('#fam-compare-review').onclick = () => { view.step = 'review'; render(); focusPageStart(); };
-    content.querySelector('#fam-compare-cancel').onclick = () => view.wasSetup ? closeFamilyView() : cancelSetup();
+    content.querySelector('#fam-compare-mine').onclick = () => { view.step = 'replace'; render(); focusPageStart(); };
+    content.querySelector('#fam-compare-later').onclick = () => exitFamilyView('Home');
     return;
   }
 
   if (step === 'review') {
     const plan = view.plan;
+    const kid = profileLabel(view.target);
     const conflictCards = plan.conflicts.map(item => {
       const conflict = { ...item, profileKey: view.target };
       const choice = view.resolutions[item.entityId] || 'family';
       return `<div class="family-conflict">
         <h2>${escape(conflictTitle(conflict, money))}</h2>
         ${conflictDifferences(conflict, money).map(line =>
-          `<p><span>${escape(line.label)}:</span> Family ${escape(line.family)} · This phone ${escape(line.mine)}</p>`).join('')}
-        <div class="family-switcher family-switcher--stack" role="group" aria-label="Choose copy for ${escape(conflictTitle(conflict, money))}">
-          <button type="button" data-resolve="${escape(item.entityId)}" data-choice="family" aria-pressed="${choice === 'family'}">Keep Family Copy</button>
-          <button type="button" data-resolve="${escape(item.entityId)}" data-choice="mine" aria-pressed="${choice === 'mine'}">Use Mine</button>
+          `<p><span>${escape(line.label)}:</span> Already shared ${escape(line.family)} · This phone ${escape(line.mine)}</p>`).join('')}
+        <div class="family-switcher family-switcher--stack" role="group" aria-label="Choose version for ${escape(conflictTitle(conflict, money))}">
+          <button type="button" data-resolve="${escape(item.entityId)}" data-choice="family" aria-pressed="${choice === 'family'}">Keep the Shared One</button>
+          <button type="button" data-resolve="${escape(item.entityId)}" data-choice="mine" aria-pressed="${choice === 'mine'}">Use This Phone’s</button>
         </div>
       </div>`;
     }).join('');
-    content.innerHTML = familyScreenShell('Review Combining Data', `
+    content.innerHTML = familyScreenShell('Keep Both Versions?', `
       <ul class="family-points">
-        <li><strong>${plan.additionIds.length}</strong> ${plan.additionIds.length === 1 ? 'entry' : 'entries'} from this phone will be added.</li>
-        <li><strong>${plan.dedupedIds.length}</strong> already in the family copy — no duplicates.</li>
-        ${plan.tombstonedIds.length ? `<li><strong>${plan.tombstonedIds.length}</strong> deleted in the family copy stay deleted.</li>` : ''}
-        <li>The family Starting Balance and settings stay. Two starting balances are never counted.</li>
+        <li><strong>${plan.additionIds.length}</strong> ${plan.additionIds.length === 1 ? 'entry' : 'entries'} from this phone will be added to ${kid}’s shared money.</li>
+        <li><strong>${plan.dedupedIds.length}</strong> already shared — no duplicates.</li>
+        ${plan.tombstonedIds.length ? `<li><strong>${plan.tombstonedIds.length}</strong> deleted from the shared version stay deleted.</li>` : ''}
+        <li>The shared Starting Balance and settings stay. Two starting balances are never counted.</li>
         <li>Resulting balance: <strong>${money(plan.resultingBalanceCents)}</strong></li>
       </ul>
-      ${plan.conflicts.length ? `<p>These changed in both places. Choose which copy to keep:</p>${conflictCards}` : ''}
-      <p class="hint">The same purchase entered on both phones under different entries will appear twice. Duplicates can be deleted after combining.</p>
+      ${plan.conflicts.length ? `<p>These changed in both places. Choose which version to keep:</p>${conflictCards}` : ''}
+      <p class="hint">The same purchase entered on both phones as two entries will appear twice. Duplicates can be deleted after.</p>
       <div class="family-actions family-actions--stack">
         <button type="button" class="family-wide" id="fam-review-export">Export Backup First</button>
-        <button type="button" class="primary family-wide" id="fam-review-confirm">Combine Data</button>
+        <button type="button" class="primary family-wide" id="fam-review-confirm">Keep Both</button>
         <button type="button" class="family-wide" id="fam-review-back">Back</button>
       </div>`);
     content.querySelectorAll('[data-resolve]').forEach(button => button.onclick = () => {
@@ -1389,59 +1574,59 @@ function renderFamily() {
     content.querySelector('#fam-review-confirm').onclick = async event => {
       event.target.disabled = true;
       try {
-        // Untouched conflict choices default to Keep Family Copy, as shown.
+        // Untouched choices default to Keep the Shared One, as shown.
         const resolutions = { ...view.resolutions };
         for (const item of view.plan.conflicts) resolutions[item.entityId] ??= 'family';
         family.combineFromLocal(view.target, legacyBlob(), { resolutions });
       } catch (error) {
         view.step = 'error'; view.message = error.message; render(); return;
       }
+      markLegacyHandled(view.target);
       if (familyStatus().role === 'parent') { familyUi.activeProfile = view.target; saveFamilyUi(); }
       const result = await runFamilySync().catch(() => null);
       finishSetup(result?.status === 'ok'
-        ? 'Family Sharing is on. Data combined.'
-        : 'Family Sharing is on. Combining will finish syncing when you are back online.');
+        ? 'Sharing is on. Both versions are kept.'
+        : 'Sharing is on. It will finish syncing when you are back online.', view);
     };
     return;
   }
 
-  if (step === 'parent-done') {
+  if (step === 'replace') {
     const legacy = legacyBlob();
-    content.innerHTML = familyScreenShell('Family Sharing Is On', `
-      <p>Use the Levi | Violet switcher on Home to see each child’s money.</p>
-      ${legacy ? '<p>This phone also has its own saved copy. It was <strong>not</strong> uploaded. You can import it into Levi or Violet, or leave it here as a backup.</p>' : ''}
+    const kid = profileLabel(view.target);
+    const plan = family.planReplace(view.target, legacy);
+    const removedEntries = plan.removed.transactions;
+    const removedGoals = plan.removed.goals;
+    content.innerHTML = familyScreenShell('Use This Phone’s Version?', `
+      <p>${kid}’s shared money will become what is on this phone:</p>
+      <ul class="family-points">
+        <li>Balance becomes <strong>${money(plan.resultingBalanceCents)}</strong>, with this phone’s Starting Balance and settings.</li>
+        ${removedEntries ? `<li><strong>${entryLabel(removedEntries)}</strong> only in the shared version will be removed from it.</li>` : ''}
+        ${removedGoals ? `<li><strong>${removedGoals}</strong> ${removedGoals === 1 ? 'goal' : 'goals'} only in the shared version will be removed from it.</li>` : ''}
+        <li>Nothing is erased for good — a backup is saved first, and removed entries are kept in the family account, just no longer shown.</li>
+      </ul>
       <div class="family-actions family-actions--stack">
-        <button type="button" class="primary family-wide" id="fam-parent-done">Go to Dashboard</button>
-        ${legacy ? '<button type="button" class="family-wide" id="fam-parent-import">Import This Phone’s Data</button>' : ''}
+        <button type="button" class="family-wide" id="fam-replace-export">Export Backup of the Shared One</button>
+        <button type="button" class="primary family-wide" id="fam-replace-confirm">Use This Phone’s</button>
+        <button type="button" class="family-wide" id="fam-replace-back">Back</button>
       </div>`);
-    content.querySelector('#fam-parent-done').onclick = () => finishSetup();
-    content.querySelector('#fam-parent-import')?.addEventListener('click', () => { view.step = 'import-target'; render(); focusPageStart(); });
-    return;
-  }
-
-  if (step === 'empty-family') {
-    content.innerHTML = familyScreenShell('No Family Copy Yet', `
-      <p>Neither Levi nor Violet has a family copy yet. Set up Family Sharing on their phone first — or import data saved on this phone.</p>
-      <div class="family-actions family-actions--stack">
-        ${legacyBlob() ? '<button type="button" class="primary family-wide" id="fam-empty-import">Import This Phone’s Data</button>' : ''}
-        <button type="button" class="family-wide" id="fam-empty-done">Done for Now</button>
-        <button type="button" class="family-wide" id="fam-empty-cancel">Cancel Setup</button>
-      </div>`);
-    content.querySelector('#fam-empty-import')?.addEventListener('click', () => { view.step = 'import-target'; render(); focusPageStart(); });
-    content.querySelector('#fam-empty-done').onclick = () => { familyView = null; tab = 'Home'; render(); focusPageStart(); };
-    content.querySelector('#fam-empty-cancel').onclick = cancelSetup;
-    return;
-  }
-
-  if (step === 'need-onboarding') {
-    content.innerHTML = familyScreenShell('One Step First', `
-      <p>There is no money saved on this phone and no family copy for ${profileLabel(view.target)} yet. Set up the money on this phone first, then turn on Family Sharing in Settings.</p>
-      <div class="family-actions family-actions--stack">
-        <button type="button" class="primary family-wide" id="fam-need-start">Start Setup</button>
-        <button type="button" class="family-wide" id="fam-need-cancel">Cancel</button>
-      </div>`);
-    content.querySelector('#fam-need-start').onclick = cancelSetup;
-    content.querySelector('#fam-need-cancel').onclick = cancelSetup;
+    content.querySelector('#fam-replace-export').onclick = () =>
+      exportBackup(family.getWorkingCopy(view.target), view.target);
+    content.querySelector('#fam-replace-back').onclick = () => { view.step = 'compare'; render(); focusPageStart(); };
+    content.querySelector('#fam-replace-confirm').onclick = async event => {
+      event.target.disabled = true;
+      try {
+        family.replaceFromLocal(view.target, legacyBlob());
+      } catch (error) {
+        view.step = 'error'; view.message = error.message; render(); return;
+      }
+      markLegacyHandled(view.target);
+      if (familyStatus().role === 'parent') { familyUi.activeProfile = view.target; saveFamilyUi(); }
+      const result = await runFamilySync().catch(() => null);
+      finishSetup(result?.status === 'ok'
+        ? 'Sharing is on. This phone’s version is now the shared one.'
+        : 'Sharing is on. It will finish syncing when you are back online.', view);
+    };
     return;
   }
 
@@ -1453,18 +1638,18 @@ function renderFamily() {
         <div class="family-actions family-actions--stack">
           <button type="button" class="primary family-wide" id="fam-conflicts-done">Done</button>
         </div>`);
-      content.querySelector('#fam-conflicts-done').onclick = closeFamilyView;
+      content.querySelector('#fam-conflicts-done').onclick = () => closeFamilyView(exitDestination);
       return;
     }
     content.innerHTML = familyScreenShell('Review Changes', `
-      <p>These changed on two phones. Compare, then choose which copy to keep. Nothing is replaced until you choose.</p>
+      <p>These changed on two phones. Compare, then choose which version to keep. Nothing is replaced until you choose.</p>
       ${conflicts.map(conflict => `<div class="family-conflict">
         <h2>${escape(conflictTitle(conflict, money))}</h2>
         ${conflictDifferences(conflict, money).map(line =>
-          `<p><span>${escape(line.label)}:</span> Family ${escape(line.family)} · This phone ${escape(line.mine)}</p>`).join('')}
+          `<p><span>${escape(line.label)}:</span> Already shared ${escape(line.family)} · This phone ${escape(line.mine)}</p>`).join('')}
         <div class="family-actions family-actions--stack">
-          <button type="button" data-conflict="${escape(conflict.id)}" data-choice="family">Keep Family Copy</button>
-          <button type="button" data-conflict="${escape(conflict.id)}" data-choice="mine">Use Mine</button>
+          <button type="button" data-conflict="${escape(conflict.id)}" data-choice="family">Keep the Shared One</button>
+          <button type="button" data-conflict="${escape(conflict.id)}" data-choice="mine">Use This Phone’s</button>
         </div>
       </div>`).join('')}
       <div class="family-actions family-actions--stack">
@@ -1479,25 +1664,26 @@ function renderFamily() {
       }
       refreshStateFromFamily();
       await runFamilySync().catch(() => null);
+      if (familyView !== view) return;
       if (!family.getConflicts().length) {
-        closeFamilyView();
+        closeFamilyView(exitDestination);
         announce('All changes reviewed.');
       } else {
         render();
       }
     });
-    content.querySelector('#fam-conflicts-later').onclick = closeFamilyView;
+    content.querySelector('#fam-conflicts-later').onclick = () => closeFamilyView(exitDestination);
     return;
   }
 
   if (step === 'signout') {
     content.innerHTML = familyScreenShell('Sign Out?', `
-      <p>Signing out here also signs out Lee Lee’s Tracker. This phone keeps its copy of the money, including changes that have not synced yet. Sync resumes when you sign in again.</p>
+      <p>Signing out here also signs out Lee Lee’s Tracker. This phone keeps its money, including changes that have not synced yet. Sync resumes when you sign in again.</p>
       <div class="family-actions family-actions--stack">
         <button type="button" class="primary family-wide" id="fam-signout-confirm">Sign Out</button>
-        <button type="button" class="family-wide" id="fam-signout-cancel">Cancel</button>
+        <button type="button" class="family-wide" id="fam-signout-not-now">Not Now</button>
       </div>`);
-    content.querySelector('#fam-signout-cancel').onclick = closeFamilyView;
+    content.querySelector('#fam-signout-not-now').onclick = () => closeFamilyView(exitDestination);
     content.querySelector('#fam-signout-confirm').onclick = async event => {
       event.target.disabled = true;
       try {
@@ -1507,24 +1693,25 @@ function renderFamily() {
       sessionState = 'signed-out';
       sessionUserId = null;
       family.unsubscribeRealtime();
-      closeFamilyView();
-      announce('Signed out. This phone keeps its copy.');
+      closeFamilyView(exitDestination);
+      announce('Signed out. This phone keeps its money.');
     };
   }
 }
 
-// Check the family copy, then route to seed / compare / done. Pulling
-// first means the compare is against the real family copy, and nothing
-// uploads during setup until the user confirms seed or combine.
+// Sign-in is the last setup step; after it, check what is already shared
+// and land somewhere sensible. Nothing uploads until the user confirms
+// sharing this phone's money, keeping both, or using this phone's.
 async function beginSetupCheck() {
   const view = familyView;
   if (!view) return;
   view.step = 'checking';
   render();
   await refreshSessionState();
+  if (familyView !== view) return;
   if (sessionState === 'unavailable') {
     view.step = 'error';
-    view.message = 'Family Sharing is not available in this build.';
+    view.message = 'Sharing is not available in this build.';
     render();
     return;
   }
@@ -1540,45 +1727,63 @@ async function beginSetupCheck() {
   makeFamily();
   family.setAccount(sessionUserId);
   family.setEnabled(true);
+  view.committed = true;
   initAuthListener();
   const result = await family.syncNow().catch(() => null);
+  if (familyView !== view) return;
   if (!result || result.status === 'error' || result.status === 'partial') {
     view.step = 'error';
-    view.message = 'The family copy could not be checked. Check your connection and try again. Your data on this phone is unchanged.';
+    view.message = 'We could not check the shared money. Check your connection and try again. The money on this phone is unchanged.';
     render();
     return;
   }
   family.subscribeRealtime(refreshAfterSync).catch(() => {});
 
+  // A parent phone is done: Home shows the switcher, and any kid who is
+  // not set up yet gets the start-here card instead of a dead end.
   if (role === 'parent' && !view.target) {
-    const hasCopy = ['levi', 'violet'].some(key => family.getWorkingCopy(key));
-    view.step = hasCopy ? 'parent-done' : 'empty-family';
-    render();
-    focusPageStart();
+    finishSetup('Sharing is on.', view);
     return;
   }
   const target = view.target || role;
   view.target = target;
   const copy = family.getWorkingCopy(target);
   const legacy = legacyBlob();
-  if (copy && legacy) {
-    const plan = family.planCombine(target, legacy);
+  const unhandled = unhandledLegacy(target);
+  if (copy && unhandled) {
+    const plan = family.planCombine(target, unhandled);
     view.plan = plan;
-    const nothingToMove = plan.additionIds.length === 0 && plan.conflicts.length === 0;
-    if (nothingToMove) {
+    if (plan.additionIds.length === 0 && plan.conflicts.length === 0) {
+      markLegacyHandled(target);
       if (role === 'parent') { familyUi.activeProfile = target; saveFamilyUi(); }
-      finishSetup('Family Sharing is on.');
+      finishSetup('Sharing is on.', view);
       return;
     }
     view.step = 'compare';
   } else if (copy) {
     if (role === 'parent') { familyUi.activeProfile = target; saveFamilyUi(); }
-    finishSetup('Family Sharing is on.');
+    finishSetup('Sharing is on.', view);
     return;
   } else if (legacy) {
+    view.allowFresh = Boolean(view.startKid || role === 'parent');
     view.step = 'seed';
   } else {
-    view.step = 'need-onboarding';
+    // Nothing saved here and nothing shared yet: start the kid fresh so
+    // a parent can add allowance right away.
+    try {
+      family.seedFromLocal(target, freshBlob(target));
+    } catch (error) {
+      view.step = 'error';
+      view.message = error.message;
+      render();
+      return;
+    }
+    if (role === 'parent') { familyUi.activeProfile = target; saveFamilyUi(); }
+    const syncResult = await runFamilySync().catch(() => null);
+    finishSetup(syncResult?.status === 'ok'
+      ? `Sharing is on. ${profileLabel(target)}’s money is started here.`
+      : 'Sharing is on. It will finish syncing when you are back online.', view);
+    return;
   }
   render();
   focusPageStart();

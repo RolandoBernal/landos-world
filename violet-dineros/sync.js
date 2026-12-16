@@ -1298,6 +1298,119 @@ export function createFamilySync({
     return plan;
   }
 
+  // What "use this phone's version" would do, for the confirm screen:
+  // shared-only entries/goals are removed (tombstoned, never hard-deleted),
+  // this phone's settings and Starting Balance win, and the resulting
+  // balance is simply this phone's balance.
+  function planReplace(profileKey, localBlob) {
+    assertProfileKey(profileKey);
+    validateBlob(localBlob);
+    const acct = account();
+    const cache = acct?.profiles[profileKey] || null;
+    const removed = { transactions: 0, goals: 0 };
+    const added = { transactions: 0, goals: 0 };
+    const changed = { transactions: 0, goals: 0 };
+    const classify = (entity, localItems, makeCandidate) => {
+      const localIds = new Set(localItems.map(item => item.id));
+      if (cache) {
+        for (const existing of collection(cache, entity)) {
+          if (!existing.deletedAt && !localIds.has(existing.id)) {
+            removed[entity === 'transaction' ? 'transactions' : 'goals'] += 1;
+          }
+        }
+      }
+      localItems.forEach((item, index) => {
+        const existing = cache ? getEntity(cache, entity, item.id) : null;
+        if (!existing) {
+          added[entity === 'transaction' ? 'transactions' : 'goals'] += 1;
+        } else if (existing.deletedAt || !contentEqual(entity, existing, makeCandidate(item, existing, index))) {
+          changed[entity === 'transaction' ? 'transactions' : 'goals'] += 1;
+        }
+      });
+    };
+    classify('transaction', localBlob.transactions || [], candidateTransaction);
+    classify('goal', localBlob.goals || [], candidateGoal);
+    return {
+      removed,
+      added,
+      changed,
+      resultingBalanceCents: currentBalance(localBlob),
+      counts: {
+        localTransactions: (localBlob.transactions || []).length,
+        familyTransactions: cache ? cache.transactions.filter(tx => !tx.deletedAt).length : 0,
+        localGoals: (localBlob.goals || []).length,
+        familyGoals: cache ? cache.goals.filter(goal => !goal.deletedAt).length : 0,
+      },
+    };
+  }
+
+  // Replace the shared version with this phone's version. Built only from
+  // the existing primitives: every entity moves through mutateEntity as a
+  // version-checked op, so a change landing on another phone in the
+  // meantime conflicts for review instead of being silently overwritten,
+  // and shared-only records are tombstoned — never hard-deleted. A backup
+  // of both versions is saved first (beginMigration keeps this phone's
+  // blob; the replaced shared copy rides along until verified). Refused
+  // while same-item conflicts are waiting, so a replace can never fold
+  // into a conflict's local side and half-apply.
+  function replaceFromLocal(profileKey, localBlob, { accountId } = {}) {
+    assertProfileKey(profileKey);
+    assertRoleAllows(profileKey);
+    const id = resolveAccountId(accountId);
+    validateBlob(localBlob);
+    const acct = ensureAccount(id);
+    if (acct.conflicts.some(c => c.profileKey === profileKey)) {
+      throw Error('Review the changes that need attention first, then try again.');
+    }
+    const plan = planReplace(profileKey, localBlob);
+    const replacedBlob = workingCopyFromCache(acct, profileKey);
+    beginMigration(acct, profileKey, localBlob, 'replace');
+    if (acct.backup && replacedBlob) acct.backup.replacedBlob = replacedBlob;
+    const cache = acct.profiles[profileKey];
+
+    const nextProfile = {
+      firstName: localBlob.firstName,
+      balanceCents: localBlob.balanceCents,
+      payday: localBlob.payday || '',
+      frequency: localBlob.frequency || '',
+      version: cache.profile?.version ?? 0,
+      enteredBy: cache.profile?.enteredBy || identity,
+      lastEditedBy: identity,
+      deletedAt: null,
+      deletedBy: null,
+    };
+    if (!cache.profile || cache.profile.deletedAt || !contentEqual('profile', cache.profile, nextProfile)) {
+      mutateEntity(acct, id, profileKey, 'profile', profileKey, nextProfile, nextProfile.version);
+    }
+
+    const replaceCollection = (entity, localItems, makeCandidate) => {
+      const localIds = new Set(localItems.map(item => item.id));
+      localItems.forEach((item, index) => {
+        const existing = getEntity(cache, entity, item.id);
+        const candidate = makeCandidate(item, existing, index);
+        // This phone's goal order wins too (candidateGoal otherwise keeps
+        // the shared sort order, which is combine semantics, not replace).
+        if (entity === 'goal') candidate.sortOrder = index;
+        if (!existing || existing.deletedAt || !contentEqual(entity, existing, candidate)) {
+          mutateEntity(acct, id, profileKey, entity, item.id, candidate, existing?.version ?? 0);
+        }
+      });
+      for (const existing of [...collection(cache, entity)]) {
+        if (existing.deletedAt || localIds.has(existing.id)) continue;
+        mutateEntity(acct, id, profileKey, entity, existing.id, {
+          ...existing,
+          lastEditedBy: identity,
+          deletedAt: now(),
+          deletedBy: identity,
+        }, existing.version ?? 0);
+      }
+    };
+    replaceCollection('transaction', localBlob.transactions || [], candidateTransaction);
+    replaceCollection('goal', localBlob.goals || [], candidateGoal);
+    save();
+    return plan;
+  }
+
   // The pre-migration backup is cleared only after every backed-up entity is
   // verified present in the cloud (or explicitly tombstoned/conflicted).
   async function verifyMigration() {
@@ -1450,8 +1563,10 @@ export function createFamilySync({
     getConflicts,
     resolveConflict,
     planCombine,
+    planReplace,
     seedFromLocal,
     combineFromLocal,
+    replaceFromLocal,
     verifyMigration,
     getBackup,
     subscribeRealtime,

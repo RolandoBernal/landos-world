@@ -105,17 +105,18 @@ const txRow = (profileKey, item, overrides = {}) => ({
   deleted_at: null, deleted_by: null, ...overrides,
 });
 
-async function openLwvd(page, { legacy = null, db = null, signedIn = true } = {}) {
+async function openLwvd(page, { legacy = null, db = null, signedIn = true, familyDoc = null } = {}) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/js/landos-world-supabase-client.js*', route =>
     route.fulfill({ contentType: 'text/javascript', body: STUB }));
-  await page.addInitScript(({ legacy, db, signedIn, LEGACY_KEY }) => {
+  await page.addInitScript(({ legacy, db, signedIn, familyDoc, LEGACY_KEY, FAMILY_KEY }) => {
     if (sessionStorage.getItem('lwvd-family-seeded')) return;
     sessionStorage.setItem('lwvd-family-seeded', 'yes');
     if (legacy) localStorage.setItem(LEGACY_KEY, JSON.stringify(legacy));
     if (db) localStorage.setItem('fake-lwvd-db', JSON.stringify(db));
     if (signedIn) localStorage.setItem('fake-lwvd-session', 'family-user');
-  }, { legacy, db, signedIn, LEGACY_KEY });
+    if (familyDoc) localStorage.setItem(FAMILY_KEY, JSON.stringify(familyDoc));
+  }, { legacy, db, signedIn, familyDoc, LEGACY_KEY, FAMILY_KEY });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/#/violet-dineros');
@@ -132,24 +133,22 @@ test('local-only LWVD is unchanged: no client calls, no family doc, no switcher'
   assert.equal(await page.locator('.family-status').count(), 0);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).waitFor();
-  assert.match(await page.locator('.family-card').innerText(), /Off · This device only/);
+  assert.match(await page.locator('.family-card').innerText(), /Off · This phone only/);
   assert.deepEqual(errors, []);
 });
 
-test('kid setup seeds the family copy, keeps the local backup, then syncs edits', async ({ page }) => {
+test('kid setup shares this phone money, keeps the local backup, then syncs edits', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('heading', { name: 'Family Sharing' }).waitFor();
-  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('heading', { name: 'Whose Phone Is This?' }).waitFor();
-  await page.getByRole('button', { name: /Levi Only Levi/ }).click();
-  await page.getByRole('heading', { name: 'Move Levi’s Money' }).waitFor();
+  await page.getByRole('heading', { name: 'Share Levi’s and Violet’s Money' }).waitFor();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('heading', { name: 'Share Levi’s Money' }).waitFor();
   await expect(page.getByRole('button', { name: 'Export Backup' })).toBeVisible();
-  await page.getByRole('button', { name: 'Move to Family Copy' }).click();
+  await page.getByRole('button', { name: 'Share This Money' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await expect(page.locator('.family-status')).toContainText('Family Sync Active');
+  await expect(page.locator('.family-status')).toContainText('Sharing is on');
   assert.equal(await page.locator('.family-switcher').count(), 0); // kid: no switcher
   const db = await page.evaluate(() => window.__fakeDb());
   assert.equal(db.lwvd_profiles.length, 1);
@@ -168,7 +167,7 @@ test('kid setup seeds the family copy, keeps the local backup, then syncs edits'
   assert.deepEqual(errors, []);
 });
 
-test('parent setup: switcher, import compare, review combine with conflict choice', async ({ page }) => {
+test('parent setup: switcher, two versions, keep both with conflict choice', async ({ page }) => {
   const db = {
     lwvd_profiles: [profileRow('violet')],
     lwvd_transactions: [txRow('violet', tx('tx-food', 'expense', 500, 'Food', 'Snack'))],
@@ -186,46 +185,51 @@ test('parent setup: switcher, import compare, review combine with conflict choic
   await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: /Parent See and edit/ }).click();
-  await page.getByRole('heading', { name: 'Who Is This?' }).waitFor();
+  await page.getByRole('button', { name: /A parent’s phone/ }).click();
+  await page.getByRole('heading', { name: 'Who’s Adding Money on This Phone?' }).waitFor();
   await page.getByRole('button', { name: 'Rolando' }).click();
-  await page.getByRole('heading', { name: 'Family Sharing Is On' }).waitFor();
-  await page.getByRole('button', { name: 'Import This Phone’s Data' }).click();
-  await page.getByRole('heading', { name: 'Import This Phone’s Data' }).waitFor();
+  await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).click();
+  await page.getByRole('heading', { name: 'Whose Money Is Saved Here?' }).waitFor();
   await page.locator('[data-target="violet"]').click();
-  await page.getByRole('heading', { name: 'Compare Copies' }).waitFor();
-  await expect(page.locator('.family-compare')).toContainText('Family copy');
-  await page.getByRole('button', { name: 'Review Combining Data' }).click();
-  await page.getByRole('heading', { name: 'Review Combining Data' }).waitFor();
+  await page.getByRole('heading', { name: 'Violet’s Money Is in Two Places' }).waitFor();
+  await expect(page.locator('.family-compare')).toContainText('Already shared');
+  await expect(page.locator('.family-compare')).toContainText('On this phone');
+  await page.getByRole('button', { name: 'Keep Both', exact: true }).click();
+  await page.getByRole('heading', { name: 'Keep Both Versions?' }).waitFor();
   const review = await page.locator('.family-screen').innerText();
   assert.match(review, /1 entry from this phone will be added/);
   assert.match(review, /Resulting balance: \$65\.00/); // 5000 family start - 500 family snack + 2000 gift
-  assert.match(review, /Family \$5\.00 · This phone \$7\.00/);
-  await page.getByRole('button', { name: 'Use Mine' }).click();
-  await page.getByRole('button', { name: 'Combine Data' }).click();
+  assert.match(review, /Already shared \$5\.00 · This phone \$7\.00/);
+  await page.getByRole('button', { name: 'Use This Phone’s' }).click();
+  await page.getByRole('button', { name: 'Keep Both', exact: true }).click();
   await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
   await expect(page.locator('.family-switcher')).toBeVisible();
   await expect.poll(async () => {
     const rows = (await page.evaluate(() => window.__fakeDb())).lwvd_transactions;
     return rows.map(row => `${row.id}:${row.amount_cents}`).sort().join(',');
   }).toBe('tx-food:700,tx-gift:2000');
-  // Switching to Levi (no family copy) shows the empty-profile screen.
+  // Switching to Levi (not set up yet) is a normal Home, never a dead end:
+  // gear, nav, and switcher present, no + button, a way to start Levi here.
   await page.locator('.family-switcher [data-profile="levi"]').click();
-  await page.getByRole('heading', { name: 'Levi’s Family Copy' }).waitFor();
+  await page.getByRole('heading', { name: 'Levi isn’t set up yet' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Start Levi’s Money Here' })).toBeVisible();
   await page.locator('.family-switcher [data-profile="violet"]').click();
   await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
   assert.deepEqual(errors, []);
 });
 
-test('conflicting edit surfaces a review card; keep family copy wins', async ({ page }) => {
+test('conflicting edit surfaces a review card; keep the shared one wins', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: /Levi Only Levi/ }).click();
-  await page.getByRole('button', { name: 'Move to Family Copy' }).click();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('button', { name: 'Share This Money' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   // Another phone edits the same expense in the family copy.
   await page.evaluate(() => {
@@ -245,10 +249,10 @@ test('conflicting edit surfaces a review card; keep family copy wins', async ({ 
   await expect(page.locator('#family-conflicts-banner')).toContainText('1 change needs your review');
   await page.locator('#family-conflicts-banner').click();
   await page.getByRole('heading', { name: 'Review Changes' }).waitFor();
-  await expect(page.locator('.family-conflict')).toContainText('Family $9.00 · This phone $7.00');
-  await page.getByRole('button', { name: 'Keep Family Copy' }).click();
+  await expect(page.locator('.family-conflict')).toContainText('Already shared $9.00 · This phone $7.00');
+  await page.getByRole('button', { name: 'Keep the Shared One' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await expect(page.locator('.family-status')).toContainText('Family Sync Active');
+  await expect(page.locator('.family-status')).toContainText('Sharing is on');
   assert.deepEqual(errors, []);
 });
 
@@ -257,9 +261,8 @@ test('turning sharing off keeps the working copy; turning it on reconciles and u
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: /Levi Only Levi/ }).click();
-  await page.getByRole('button', { name: 'Move to Family Copy' }).click();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('button', { name: 'Share This Money' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Turn Off Sharing' }).click();
@@ -284,16 +287,15 @@ test('sign-in is offered when there is no session; wrong password stays put', as
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: /Levi Only Levi/ }).click();
-  await page.getByRole('heading', { name: 'Sign In' }).waitFor();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('heading', { name: 'Sign in to share' }).waitFor();
   await page.locator('#fam-email').fill('family@example.com');
   await page.locator('#fam-password').fill('wrong');
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign In and Turn On Sharing' }).click();
   await expect(page.locator('.family-screen .error')).toContainText('wasn’t accepted');
   await page.locator('#fam-password').fill('correct-horse');
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-  await page.getByRole('heading', { name: 'Move Levi’s Money' }).waitFor();
+  await page.getByRole('button', { name: 'Sign In and Turn On Sharing' }).click();
+  await page.getByRole('heading', { name: 'Share Levi’s Money' }).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -302,11 +304,10 @@ async function setupKid(page) {
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
-  await page.getByRole('button', { name: /Levi Only Levi/ }).click();
-  await page.getByRole('button', { name: 'Move to Family Copy' }).click();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('button', { name: 'Share This Money' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await expect(page.locator('.family-status')).toContainText('Family Sync Active');
+  await expect(page.locator('.family-status')).toContainText('Sharing is on');
   return errors;
 }
 
@@ -405,5 +406,228 @@ test('stale transaction editor cannot overwrite a remote change to the same item
     db = await page.evaluate(() => window.__fakeDb());
     return db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents;
   }).toBe(800);
+  assert.deepEqual(errors, []);
+});
+
+test('parent first, kids not set up: normal Home, turn off exits, start each kid here', async ({ page }) => {
+  const errors = await openLwvd(page, { legacy: legacyBlob() });
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('button', { name: /A parent’s phone/ }).click();
+  await page.getByRole('button', { name: 'Rolando' }).click();
+  // The old dead end is now a normal Home: gear, nav, switcher, status,
+  // no + button, and start-here paths for both kids.
+  await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
+  await expect(page.locator('.family-status')).toContainText('Sharing is on');
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Start Levi’s Money Here' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start Violet’s Money Here' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'I’ll Set Up Their Phones' })).toBeVisible();
+
+  // Chief's exact loop: Turn Off Sharing returns to this phone's own
+  // money and stays there.
+  await page.getByRole('button', { name: 'Turn Off Sharing' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeVisible();
+  assert.equal(await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).count(), 0);
+
+  // Turning it back on lands on the same sensible Home card.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Turn On Sharing' }).click();
+  await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
+
+  // Start Levi from the money saved on this phone.
+  await page.getByRole('button', { name: 'Start Levi’s Money Here' }).click();
+  await page.getByRole('heading', { name: 'Share Levi’s Money' }).waitFor();
+  await expect(page.locator('.family-compare')).toContainText('On this phone');
+  await expect(page.locator('.family-compare')).toContainText('$55.00');
+  await page.getByRole('button', { name: 'Share This Money' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeVisible();
+
+  // Violet is still not set up; starting her fresh works from here too.
+  await page.locator('.family-switcher [data-profile="violet"]').click();
+  await page.getByRole('heading', { name: 'Violet isn’t set up yet' }).waitFor();
+  await page.getByRole('button', { name: 'Start Violet’s Money Here' }).click();
+  await page.getByRole('heading', { name: 'Share Violet’s Money' }).waitFor();
+  await page.getByRole('button', { name: 'Start Violet Fresh Instead' }).click();
+  await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
+  await expect(page.locator('.balance')).toContainText('$0.00');
+  const db = await page.evaluate(() => window.__fakeDb());
+  assert.deepEqual(db.lwvd_profiles.map(row => row.profile_key).sort(), ['levi', 'violet']);
+  assert.deepEqual(errors, []);
+});
+
+const chiefFamilyDoc = () => ({
+  schemaVersion: 1,
+  enabled: false,
+  role: 'parent',
+  activeAccountId: USER,
+  accounts: {
+    [USER]: {
+      profiles: { levi: null, violet: null },
+      queue: [],
+      conflicts: [],
+      migration: null,
+      backup: null,
+      moneyProgress: { levi: null, violet: null },
+      lastSyncedAt: null,
+      needsReconcile: true,
+    },
+  },
+});
+
+test('upgrade state parent + sharing off + nothing shared yet, with local money', async ({ page }) => {
+  const errors = await openLwvd(page, { legacy: legacyBlob(), familyDoc: chiefFamilyDoc() });
+  // Home is this phone's own money, not the dead end.
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.locator('.family-card')).toContainText('A parent’s phone');
+  await page.getByRole('button', { name: 'Turn On Sharing' }).click();
+  await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
+  await page.getByRole('button', { name: 'Turn Off Sharing' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('upgrade state parent + sharing off + nothing shared yet, no local money', async ({ page }) => {
+  const errors = await openLwvd(page, { familyDoc: chiefFamilyDoc() });
+  await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
+  await expect(page.locator('.family-status')).toContainText('Sharing off');
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeHidden();
+  await page.getByRole('button', { name: 'Turn On Sharing' }).click();
+  await expect(page.getByRole('button', { name: 'Start Levi’s Money Here' })).toBeVisible();
+  await expect(page.locator('.family-status')).toContainText('Sharing is on');
+  // Settings is reachable and shows only the sharing controls.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('heading', { name: 'Settings' }).waitFor();
+  await expect(page.getByRole('button', { name: 'Turn Off Sharing' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close Settings' }).click();
+  await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('two versions: decide later is safe, then use this phone version', async ({ page }) => {
+  const db = {
+    lwvd_profiles: [profileRow('levi')],
+    lwvd_transactions: [
+      txRow('levi', tx('tx-allowance', 'income', 1000, 'Allowance')),
+      txRow('levi', tx('tx-food', 'expense', 500, 'Food', 'Snack')),
+    ],
+    lwvd_goals: [],
+  };
+  const legacy = legacyBlob({
+    transactions: [
+      tx('tx-food', 'expense', 700, 'Food', 'Snack'),
+      tx('tx-gift', 'income', 2000, 'Gift', 'Birthday'),
+    ],
+    goals: [],
+  });
+  const errors = await openLwvd(page, { legacy, db });
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('heading', { name: 'Levi’s Money Is in Two Places' }).waitFor();
+  await expect(page.locator('.family-compare')).toContainText('$63.00'); // on this phone
+  await expect(page.locator('.family-compare')).toContainText('$55.00'); // already shared
+  await expect(page.locator('.family-compare')).toContainText('2 entries');
+
+  // Decide Later: nothing moves, Home shows the shared money, and the
+  // choice can be revisited from Settings.
+  await page.getByRole('button', { name: 'Decide Later' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.locator('.balance')).toContainText('$55.00');
+  let rows = (await page.evaluate(() => window.__fakeDb())).lwvd_transactions;
+  assert.equal(rows.find(row => row.id === 'tx-food').amount_cents, 500);
+  assert.ok(!rows.some(row => row.id === 'tx-gift'));
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).click();
+  await page.getByRole('heading', { name: 'Levi’s Money Is in Two Places' }).waitFor();
+  await page.getByRole('button', { name: 'Use This Phone’s' }).click();
+  await page.getByRole('heading', { name: 'Use This Phone’s Version?' }).waitFor();
+  const confirm = await page.locator('.family-screen').innerText();
+  assert.match(confirm, /Balance becomes \$63\.00/);
+  assert.match(confirm, /1 entry only in the shared version will be removed/);
+  await expect(page.getByRole('button', { name: 'Export Backup of the Shared One' })).toBeVisible();
+  await page.getByRole('button', { name: 'Use This Phone’s', exact: true }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.locator('.balance')).toContainText('$63.00');
+  await expect.poll(async () => {
+    rows = (await page.evaluate(() => window.__fakeDb())).lwvd_transactions;
+    const allowance = rows.find(row => row.id === 'tx-allowance');
+    return Boolean(allowance?.deleted_at)
+      && rows.find(row => row.id === 'tx-food').amount_cents === 700
+      && rows.some(row => row.id === 'tx-gift' && !row.deleted_at);
+  }).toBe(true);
+  // Decided: the same saved money is not offered again.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('change whose phone this is never traps', async ({ page }) => {
+  const errors = await setupKid(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Whose Phone Is This?' }).click();
+  await page.getByRole('heading', { name: 'Whose Phone Is This?' }).waitFor();
+  await expect(page.getByRole('button', { name: '← Home' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Not Now' }).click();
+  await page.getByRole('heading', { name: 'Settings' }).waitFor();
+  // Parent path with a back-out at the identity step.
+  await page.getByRole('button', { name: 'Whose Phone Is This?' }).click();
+  await page.getByRole('button', { name: /A parent’s phone/ }).click();
+  await page.getByRole('heading', { name: 'Who’s Adding Money on This Phone?' }).waitFor();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Not Now' }).click();
+  await page.getByRole('heading', { name: 'Settings' }).waitFor();
+  // Completing the change lands on a sensible Home with the switcher.
+  await page.getByRole('button', { name: 'Whose Phone Is This?' }).click();
+  await page.getByRole('button', { name: /A parent’s phone/ }).click();
+  await page.getByRole('button', { name: 'Rolando' }).click();
+  await page.getByRole('heading', { name: 'Violet isn’t set up yet' }).waitFor();
+  await page.locator('.family-switcher [data-profile="levi"]').click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('kid first with nothing saved starts fresh from onboarding', async ({ page }) => {
+  const errors = await openLwvd(page, {});
+  await page.getByRole('button', { name: 'Set up Family Sharing instead' }).click();
+  await page.getByRole('heading', { name: 'Share Levi’s and Violet’s Money' }).waitFor();
+  await page.getByRole('button', { name: /Levi’s phone/ }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await expect(page.locator('.balance')).toContainText('$0.00');
+  await expect(page.getByRole('button', { name: 'Quick actions' })).toBeVisible();
+  const db = await page.evaluate(() => window.__fakeDb());
+  assert.deepEqual(db.lwvd_profiles.map(row => row.profile_key), ['levi']);
+  assert.deepEqual(errors, []);
+});
+
+test('leaving setup by nav or Home link changes nothing', async ({ page }) => {
+  const errors = await openLwvd(page, { legacy: legacyBlob() });
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('heading', { name: 'Share Levi’s and Violet’s Money' }).waitFor();
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.getByRole('heading', { name: 'Activity' }).waitFor();
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.locator('.family-card')).toContainText('Off · This phone only');
+  await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
+  await page.getByRole('button', { name: '← Home' }).click();
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   assert.deepEqual(errors, []);
 });

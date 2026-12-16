@@ -1051,3 +1051,86 @@ test('in-flight sync disposed mid-flight does not persist on resume', async () =
     'resumed sync never writes the obsolete doc back',
   );
 });
+
+test('replace: this phone wins, shared-only records tombstone, backup saved first', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // This phone's version: different starting balance, snack edited, the
+  // shared allowance and bike goal missing, one new gift entry.
+  const local = blob({
+    balanceCents: 4200,
+    transactions: [
+      tx('tx-food', 'expense', 700, 'Food'),
+      tx('tx-gift', 'income', 2000, 'Gift'),
+    ],
+    goals: [],
+  });
+  const plan = kid.sync.planReplace('levi', local);
+  assert.deepEqual(plan.removed, { transactions: 1, goals: 1 });
+  assert.deepEqual(plan.added, { transactions: 1, goals: 0 });
+  assert.deepEqual(plan.changed, { transactions: 1, goals: 0 });
+  assert.equal(plan.resultingBalanceCents, 4200 - 700 + 2000);
+
+  kid.sync.replaceFromLocal('levi', local);
+  const backup = kid.sync.getBackup();
+  assert.ok(backup, 'backup saved before replacing');
+  assert.equal(backup.blob.balanceCents, 4200, 'this phone version backed up');
+  assert.equal(backup.replacedBlob.balanceCents, 5000, 'replaced shared version backed up');
+  assert.equal(currentBalance(kid.sync.getWorkingCopy('levi')), 5500);
+
+  const result = await kid.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  // Shared-only records are tombstoned in the cloud, never hard-deleted.
+  const allowance = db.lwvd_transactions.find(row => row.id === 'tx-allowance');
+  assert.ok(allowance.deleted_at, 'shared-only entry tombstoned');
+  const bike = db.lwvd_goals.find(row => row.id === 'goal-bike');
+  assert.ok(bike.deleted_at, 'shared-only goal tombstoned');
+  assert.equal(db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 700);
+  assert.equal(db.lwvd_profiles[0].starting_balance_cents, 4200);
+
+  // The parent phone converges on this phone's version.
+  await parent.sync.syncNow();
+  const copy = parent.sync.getWorkingCopy('levi');
+  assert.equal(currentBalance(copy), 5500);
+  assert.deepEqual(copy.transactions.map(item => item.id).sort(), ['tx-food', 'tx-gift']);
+  assert.equal(copy.goals.length, 0);
+});
+
+test('replace: a change landing meanwhile conflicts instead of being overwritten', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // Parent edits the snack after the kid phone last synced.
+  parent.sync.applyLocalChange('levi', editTx(parent.sync.getWorkingCopy('levi'), 'tx-food', 900));
+  await parent.sync.syncNow();
+
+  kid.sync.replaceFromLocal('levi', blob({
+    transactions: [tx('tx-allowance', 'income', 1000, 'Allowance'), tx('tx-food', 'expense', 700, 'Food')],
+  }));
+  await kid.sync.syncNow();
+  const conflicts = kid.sync.getConflicts();
+  assert.equal(conflicts.length, 1, 'stale replace surfaces a conflict');
+  assert.equal(conflicts[0].entityId, 'tx-food');
+  assert.equal(
+    db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 900,
+    'newer shared change not silently overwritten',
+  );
+});
+
+test('replace: refused while same-item conflicts are waiting', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db);
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+  parent.sync.applyLocalChange('levi', editTx(parent.sync.getWorkingCopy('levi'), 'tx-food', 900));
+  await parent.sync.syncNow();
+  kid.sync.applyLocalChange('levi', editTx(kid.sync.getWorkingCopy('levi'), 'tx-food', 700));
+  await kid.sync.syncNow();
+  assert.equal(kid.sync.getConflicts().length, 1);
+  assert.throws(() => kid.sync.replaceFromLocal('levi', blob()), /Review the changes/);
+});

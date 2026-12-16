@@ -541,10 +541,14 @@ div.lwvd-scope[data-screen=sheet]{padding-bottom:25px}
 .lwvd-scope .family-banner--static{margin:0}
 .lwvd-scope .family-card{display:grid;gap:12px;background:#fff;border-radius:16px;padding:16px;box-shadow:0 2px 8px #42308d08}
 .lwvd-scope .family-card p{font-size:.92rem;line-height:1.5;margin:0}
-.lwvd-scope .family-compare{display:grid;gap:10px}
-.lwvd-scope .family-compare>div{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#f4f0fc;border-radius:16px;padding:14px 16px}
+.lwvd-scope .family-home-link{justify-self:start;background:transparent;border:0;padding:0 12px 0 0;min-height:48px;color:#5820c8;font-weight:700}
+.lwvd-scope .family-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lwvd-scope .family-compare--single{grid-template-columns:1fr}
+.lwvd-scope .family-compare>div{display:grid;gap:2px;align-content:start;background:#f4f0fc;border-radius:16px;padding:14px 16px;min-width:0}
 .lwvd-scope .family-compare span{font-size:.85rem;color:#48428a}
-.lwvd-scope .family-compare strong{font-size:.95rem;text-align:right}
+.lwvd-scope .family-compare strong{font-size:1.15rem;overflow-wrap:anywhere}
+.lwvd-scope .family-compare small{font-size:.85rem;color:#48428a}
+.lwvd-scope .family-card h2{margin:0;font-size:1.05rem}
 .lwvd-scope .family-conflict{display:grid;gap:8px;background:#fff;border:1px solid #e5dff4;border-radius:16px;padding:16px}
 .lwvd-scope .family-conflict h2{margin:0;font-size:1rem}
 .lwvd-scope .family-conflict p{font-size:.9rem;margin:0}
@@ -561,7 +565,8 @@ div.lwvd-scope[data-screen=sheet]{padding-bottom:25px}
 :root[data-theme=dark] .lwvd-scope .family-status--attention{color:#ff9fb9}
 :root[data-theme=dark] .lwvd-scope .family-banner{background:#342443;border-color:#84629e;color:#f0e7fa}
 :root[data-theme=dark] .lwvd-scope .family-card{background:#272031;box-shadow:none}
+:root[data-theme=dark] .lwvd-scope .family-home-link{color:#c19aff}
 :root[data-theme=dark] .lwvd-scope .family-compare>div{background:#2a203e}
-:root[data-theme=dark] .lwvd-scope .family-compare span{color:#c1b8d9}
+:root[data-theme=dark] .lwvd-scope .family-compare span,:root[data-theme=dark] .lwvd-scope .family-compare small{color:#c1b8d9}
 :root[data-theme=dark] .lwvd-scope .family-conflict{background:#272031;border-color:#51405f}
 :root[data-theme=dark] .lwvd-scope .family-conflict p span{color:#c1b8d9}
