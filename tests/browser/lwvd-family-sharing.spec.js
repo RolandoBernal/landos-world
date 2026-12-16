@@ -653,7 +653,7 @@ test('starting balance difference alone still offers the two-versions choice', a
   assert.deepEqual(errors, []);
 });
 
-test('family buttons share one standard: 16px radius, choices read as buttons', async ({ page }) => {
+test('family buttons share one standard: base pill, choices read as buttons', async ({ page }) => {
   const buttonStyle = locator => locator.evaluate(el => {
     const style = getComputedStyle(el);
     const chevron = getComputedStyle(el, '::after');
@@ -665,10 +665,11 @@ test('family buttons share one standard: 16px radius, choices read as buttons', 
       height: el.getBoundingClientRect().height,
       chevronContent: chevron.content,
       chevronBorder: chevron.borderRightWidth,
+      chevronTop: parseFloat(chevron.top),
     };
   });
-  // Settings panel: action buttons stack full-width as rounded
-  // rectangles, not pills, labels on one line, full-size tap target.
+  // Settings panel: action buttons stack full-width as base pills,
+  // labels on one line, full-size tap target, no balloon rows.
   const errors = await openLwvd(page, { legacy: legacyBlob(), familyDoc: chiefFamilyDoc() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -677,7 +678,7 @@ test('family buttons share one standard: 16px radius, choices read as buttons', 
   assert.ok(await actions.count() >= 4);
   for (let i = 0; i < await actions.count(); i += 1) {
     const style = await buttonStyle(actions.nth(i));
-    assert.equal(style.radius, '16px', `settings action ${i} radius`);
+    assert.ok(parseFloat(style.radius) >= 100, `settings action ${i} pill radius ${style.radius}`);
     assert.ok(style.height >= 48 && style.height <= 56,
       `settings action ${i} height ${style.height}`);
   }
@@ -686,25 +687,27 @@ test('family buttons share one standard: 16px radius, choices read as buttons', 
   await page.getByRole('button', { name: 'Whose Phone Is This?' }).click();
   await page.getByRole('heading', { name: 'Whose Phone Is This?' }).waitFor();
   const notNow = await buttonStyle(page.locator('#fam-role-not-now'));
-  assert.equal(notNow.radius, '16px');
+  assert.ok(parseFloat(notNow.radius) >= 100, `Not Now pill radius ${notNow.radius}`);
   const choices = page.locator('.family-choice');
   assert.equal(await choices.count(), 3);
   for (let i = 0; i < 3; i += 1) {
     const style = await buttonStyle(choices.nth(i));
-    assert.equal(style.radius, '16px', `choice ${i} radius`);
+    assert.ok(parseFloat(style.radius) >= 100, `choice ${i} pill radius ${style.radius}`);
     assert.equal(style.background, notNow.background, `choice ${i} background`);
     assert.equal(style.color, notNow.color, `choice ${i} color`);
     assert.equal(style.borderColor, notNow.borderColor, `choice ${i} border`);
     assert.notEqual(style.chevronContent, 'none', `choice ${i} chevron`);
     assert.equal(style.chevronBorder, '2px', `choice ${i} chevron stroke`);
+    assert.ok(Math.abs(style.chevronTop - style.height / 2) <= 1,
+      `choice ${i} chevron centered: top ${style.chevronTop} of ${style.height}`);
   }
   // Empty Home: switcher and the primary wide button match the standard.
   const emptyContext = await page.context().browser().newContext();
   const emptyPage = await emptyContext.newPage();
   const emptyErrors = await openLwvd(emptyPage, { familyDoc: chiefFamilyDoc() });
   await emptyPage.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
-  assert.equal((await buttonStyle(emptyPage.locator('.family-switcher button').first())).radius, '16px');
-  assert.equal((await buttonStyle(emptyPage.locator('#fam-empty-on'))).radius, '16px');
+  assert.ok(parseFloat((await buttonStyle(emptyPage.locator('.family-switcher button').first())).radius) >= 100);
+  assert.ok(parseFloat((await buttonStyle(emptyPage.locator('#fam-empty-on'))).radius) >= 100);
   assert.deepEqual(errors, []);
   assert.deepEqual(emptyErrors, []);
   await emptyContext.close();
