@@ -280,7 +280,15 @@ export function createFamilySync({
   }
   // Creating an instance and reading status writes nothing (local-only LWVD
   // must be byte-for-byte unchanged until sharing is set up).
-  const save = () => storage?.setItem(FAMILY_STORAGE_KEY, JSON.stringify(doc));
+  // A disposed instance (replaced by a newer one) must never persist its
+  // obsolete doc again — not from a stale realtime trigger, and not when
+  // an in-flight sync resumes after disposal. The guard lives here, at
+  // persist time, so every save() call site is covered by construction.
+  let disposed = false;
+  const save = () => {
+    if (disposed) return;
+    storage?.setItem(FAMILY_STORAGE_KEY, JSON.stringify(doc));
+  };
   // Ops currently being pushed. An edit that lands while its entity's op is
   // in flight must never mutate that op — the payload already sent is the
   // one the cloud will hold — so it queues as a separate follow-up op.
@@ -938,6 +946,7 @@ export function createFamilySync({
 
   let syncPromise = null;
   function syncNow() {
+    if (disposed) return Promise.resolve({ status: 'disposed', ...getStatus() });
     if (syncPromise) return syncPromise;
     syncPromise = (async () => {
       try {
@@ -1349,21 +1358,17 @@ export function createFamilySync({
   let realtimeDirty = false;
 
   async function subscribeRealtime(onChange) {
-    if (!doc.enabled || channels.length) return false;
+    if (disposed || !doc.enabled || channels.length) return false;
     let connection;
     try {
       connection = await getConnection();
     } catch {
       return false;
     }
-    if (!connection?.client?.channel || !connection.userId) return false;
+    // Disposed while connecting: never leave live channels behind.
+    if (disposed || !connection?.client?.channel || !connection.userId) return false;
     const { client, userId } = connection;
     const trigger = () => {
-      try {
-        onChange?.();
-      } catch {
-        // A UI callback failure must not break sync.
-      }
       if (realtimeRunning) {
         realtimeDirty = true;
         return;
@@ -1376,6 +1381,13 @@ export function createFamilySync({
             await syncNow();
           } catch {
             // syncNow reports failures in its result; nothing to do here.
+          }
+          // Notify after the sync so the UI refresh sees the pulled data,
+          // not the state from before it. A disposed instance stays silent.
+          try {
+            if (!disposed) onChange?.();
+          } catch {
+            // A UI callback failure must not break sync.
           }
         } while (realtimeDirty);
         realtimeRunning = false;
@@ -1414,6 +1426,17 @@ export function createFamilySync({
     return open.length > 0;
   }
 
+  // Retire this instance when a newer one replaces it: drop realtime
+  // channels and bar every later persist (see save()). Requests already
+  // sent may finish server-side, but their responses can never write
+  // this obsolete doc back over the replacement's state.
+  function dispose() {
+    if (disposed) return false;
+    disposed = true;
+    unsubscribeRealtime();
+    return true;
+  }
+
   return {
     getStatus,
     setRole,
@@ -1433,5 +1456,6 @@ export function createFamilySync({
     getBackup,
     subscribeRealtime,
     unsubscribeRealtime,
+    dispose,
   };
 }
