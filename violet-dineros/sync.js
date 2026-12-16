@@ -1478,16 +1478,21 @@ export function createFamilySync({
     return { verified, missingIds };
   }
 
+  // Backups follow the same rule as profiles: a kid phone only ever sees
+  // its own money, sibling included. The backup stays stored either way —
+  // a parent phone can still export it — it is just not returned (and so
+  // not offered in Settings) while this phone's role excludes that child.
+  const visibleBackup = backup =>
+    backup && allowedProfiles().includes(backup.profileKey) ? clone(backup) : null;
+
   function getBackup() {
-    const acct = account();
-    return acct?.backup ? clone(acct.backup) : null;
+    return visibleBackup(account()?.backup);
   }
 
   // The shared version a replace overwrote. Durable: survives sync
   // verification and reloads, so it can be exported from Settings.
   function getReplacementBackup() {
-    const acct = account();
-    return acct?.replacementBackup ? clone(acct.replacementBackup) : null;
+    return visibleBackup(account()?.replacementBackup);
   }
 
   // --- Realtime (enhancement over reconcile; PR B wires the triggers) -------

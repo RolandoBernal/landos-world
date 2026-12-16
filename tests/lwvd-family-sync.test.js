@@ -1174,3 +1174,29 @@ test('planCombine: Starting Balance difference alone is a choice, not a silent s
   const same = kid.sync.planCombine('levi', blob({ balanceCents: 5000, transactions: [], goals: [] }));
   assert.equal(same.profileDiffers, false, 'identical profile may skip');
 });
+
+test('replacement backup is filtered by role: sibling hidden, parent retains access', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'violet', blob({ firstName: 'Violet' }));
+  await parent.sync.syncNow();
+  parent.sync.replaceFromLocal('violet', blob({ firstName: 'Violet', balanceCents: 4200 }));
+  assert.equal(parent.sync.getReplacementBackup().profileKey, 'violet', 'parent can export it');
+
+  // Same phone becomes Levi's: Violet's backup is neither returned nor
+  // offered for export, but it is retained, not deleted.
+  parent.sync.setRole('levi');
+  assert.equal(parent.sync.getReplacementBackup(), null, 'sibling backup hidden on a kid phone');
+  assert.equal(parent.sync.getBackup(), null, 'migration backup filtered the same way');
+
+  parent.sync.setRole('violet');
+  assert.equal(parent.sync.getReplacementBackup().profileKey, 'violet', 'own backup visible');
+
+  parent.sync.setRole('parent');
+  assert.equal(
+    parent.sync.getReplacementBackup().blob.balanceCents, 5000,
+    'parent access retained after role round trip',
+  );
+
+  parent.sync.setRole(null);
+  assert.equal(parent.sync.getReplacementBackup(), null, 'no role, no backup');
+});
