@@ -47,6 +47,39 @@ const IDENTITIES = new Set(['Rolando', 'Emily', 'Levi', 'Violet', 'Unknown']);
 const ROLES = new Set(['parent', 'levi', 'violet']);
 
 const clone = value => (value == null ? value : JSON.parse(JSON.stringify(value)));
+// Transactional snapshot/rollback that preserves object identity. A
+// running sync holds references to the account, its queue ops, and the
+// profile caches; replacing the doc with a clone on rollback would
+// detach it — its acknowledgments would update dead objects while
+// save() persists the replacement, leaving uploaded ops queued with
+// stale local versions. So the snapshot remembers which live object
+// each cloned node came from, and restore rewrites those same objects
+// in place (re-inserting any the failed change removed).
+function snapshotWithIdentity(value, originals = new Map()) {
+  if (value === null || typeof value !== 'object') return value;
+  const copy = Array.isArray(value) ? [] : {};
+  originals.set(copy, value);
+  for (const [key, item] of Object.entries(value)) copy[key] = snapshotWithIdentity(item, originals);
+  return copy;
+}
+function restoreSnapshot(target, snapshot, originals) {
+  if (snapshot === null || typeof snapshot !== 'object') return snapshot;
+  const original = originals.get(snapshot);
+  if (Array.isArray(snapshot)) {
+    const base = original || (Array.isArray(target) ? target : []);
+    const items = snapshot.map(item => restoreSnapshot(originals.get(item), item, originals));
+    base.length = 0;
+    base.push(...items);
+    return base;
+  }
+  const base = original || (target !== null && typeof target === 'object' && !Array.isArray(target) ? target : {});
+  for (const key of Object.keys(base)) if (!(key in snapshot)) delete base[key];
+  for (const [key, item] of Object.entries(snapshot)) {
+    base[key] = restoreSnapshot(base[key], item, originals);
+  }
+  return base;
+}
+
 export const validIdentity = value => (IDENTITIES.has(value) ? value : 'Unknown');
 
 // --- Money rule ------------------------------------------------------------
@@ -716,18 +749,14 @@ export function createFamilySync({
     // the last persisted state — otherwise the change would live on in
     // memory, retries would find nothing to do, and a later unrelated
     // save could persist it despite the error the user was shown.
-    const snapshot = clone(doc);
+    // Synchronous from snapshot to save: no sync ack can interleave, so
+    // restoring the snapshot can never undo a concurrent acknowledgment.
+    const originals = new Map();
+    const snapshot = snapshotWithIdentity(doc, originals);
     try {
       return applyLocalChangeInner(profileKey, nextBlob, options);
     } catch (error) {
-      const inFlightIds = new Set([...inFlightOps].map(op => op.id));
-      doc = snapshot;
-      // The snapshot's queue ops are clones; rebind in-flight tracking to
-      // them so an edit still cannot mutate an op being pushed.
-      inFlightOps.clear();
-      for (const acct of Object.values(doc.accounts)) {
-        for (const op of acct.queue) if (inFlightIds.has(op.id)) inFlightOps.add(op);
-      }
+      restoreSnapshot(doc, snapshot, originals);
       throw error;
     }
   }

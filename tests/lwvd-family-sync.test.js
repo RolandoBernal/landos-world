@@ -1489,3 +1489,59 @@ test('failed storage write rolls back: allowance not left in memory, retry posts
   assert.deepEqual(postDue(parent, 'levi', '2026-12-20'), ['2026-12-20']);
   assert.equal(parent.sync.getWorkingCopy('levi').transactions.length, 1);
 });
+
+test('failed save during an active sync does not detach it from the doc', async () => {
+  const db = makeDb();
+  let parent;
+  let armed = false;
+  const hooks = {
+    onRpc() {
+      if (!armed) return;
+      armed = false;
+      // A rejected edit lands while the first op is on the wire: storage
+      // throws, so applyLocalChange rolls back. The rollback must not
+      // swap the doc out from under the running sync — its acks would
+      // update detached objects while save() persists the replacement,
+      // leaving uploaded ops queued with stale local versions.
+      const realSetItem = parent.storage.setItem;
+      parent.storage.setItem = () => { throw Error('QuotaExceededError'); };
+      const copy = parent.sync.getWorkingCopy('levi');
+      assert.throws(() => parent.sync.applyLocalChange('levi', {
+        ...copy,
+        transactions: copy.transactions.map(item =>
+          item.id === 'tx-food' ? { ...item, amountCents: 999 } : item),
+        goals: copy.goals.map(item => ({ ...item, reservedCents: 999 })),
+      }), /QuotaExceededError/);
+      parent.storage.setItem = realSetItem;
+    },
+  };
+  parent = makeDevice(db, { hooks });
+  parent.sync.seedFromLocal('levi', blob());
+  assert.equal((await parent.sync.syncNow()).status, 'ok');
+
+  const copy = parent.sync.getWorkingCopy('levi');
+  parent.sync.applyLocalChange('levi', {
+    ...copy,
+    transactions: copy.transactions.map(item =>
+      item.id === 'tx-food' ? { ...item, amountCents: 600 } : item),
+    goals: copy.goals.map(item => ({ ...item, reservedCents: 1500 })),
+  });
+  assert.equal(parent.sync.getStatus().pendingCount, 2);
+
+  armed = true;
+  const result = await parent.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  assert.equal(parent.sync.getStatus().pendingCount, 0, 'uploaded ops acked out of the live queue');
+  assert.deepEqual(queueOf(parent), [], 'persisted queue empty after sync');
+  const after = parent.sync.getWorkingCopy('levi');
+  assert.equal(after.transactions.find(item => item.id === 'tx-food').amountCents, 600,
+    'uploaded edit kept, rejected edit rolled back');
+  assert.equal(after.goals[0].reservedCents, 1500);
+  assert.equal(db.lwvd_transactions.find(row => row.id === 'tx-food').amount_cents, 600);
+  assert.equal(db.lwvd_goals[0].reserved_cents, 1500);
+  // Local versions acked to the cloud versions, not stale.
+  const cache = docOf(parent).accounts[USER].profiles.levi;
+  assert.equal(cache.transactions.find(item => item.id === 'tx-food').version,
+    db.lwvd_transactions.find(row => row.id === 'tx-food').version);
+  assert.equal(cache.goals[0].version, db.lwvd_goals[0].version);
+});
