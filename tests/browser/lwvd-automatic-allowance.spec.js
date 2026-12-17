@@ -370,3 +370,21 @@ test('Home on payday shows the next payday and daily guide, no update nag', asyn
   await expect(page.locator('.money-story')).not.toContainText('Update your payday');
   assert.deepEqual(errors, []);
 });
+
+test('midnight rollover posts from Activity, not just Home/Insights', async ({ page }) => {
+  // Sharing off, payday tomorrow, allowance starts tomorrow: nothing due
+  // tonight. Leaving Activity open across midnight must still post.
+  const tonight = new Date();
+  tonight.setHours(23, 59, 50, 0);
+  await page.clock.install({ time: tonight });
+  const errors = await openLwvd(page, {
+    legacy: localBlob({ payday: day(1), allowanceStartsOn: day(1) }),
+  });
+  await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
+  assert.deepEqual((await savedLocal(page)).transactions, [], 'nothing due before midnight');
+  await page.getByRole('button', { name: 'Activity', exact: true }).click();
+  await page.clock.fastForward(40_000); // past midnight + the 30s rollover tick
+  await expect(page.locator('#notice')).toContainText('Allowance added: $15.00');
+  assert.deepEqual((await savedLocal(page)).transactions.map(t => t.id), [`allowance-${day(1)}`]);
+  assert.deepEqual(errors, []);
+});

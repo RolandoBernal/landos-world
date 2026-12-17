@@ -1266,8 +1266,16 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', () => { if (appActive && familyStatus().role) runFamilySync().catch(() => {}); });
 setInterval(() => { if (appActive && !document.hidden && familyStatus().enabled) runFamilySync().catch(() => {}); }, 300000);
-// Refresh calendar-day guidance while Home remains open across midnight.
-setInterval(() => { if (appActive && state && ['Home', 'Insights'].includes(tab) && !document.hidden && !document.querySelector('#transaction-sheet')?.open && !sheetPage && localToday() !== renderedDay) { renderedDay = localToday(); render(); requestAllowanceCheck(); } }, 30000);
+// Midnight rollover, on every tab: refresh calendar-day guidance where it
+// is shown (Home/Insights) and run the allowance check, so leaving
+// Activity or Goals open across payday still posts. The check's editor
+// guard defers posting while a sheet/editor is open; it runs on close.
+setInterval(() => {
+  if (!appActive || !state || document.hidden || localToday() === renderedDay) return;
+  renderedDay = localToday();
+  if (['Home', 'Insights'].includes(tab) && !document.querySelector('#transaction-sheet')?.open && !sheetPage) render();
+  requestAllowanceCheck();
+}, 30000);
 let renderedDay = localToday();
 render();
 // First entry: with sharing on, the sync pull above posts after it lands

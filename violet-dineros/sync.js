@@ -710,7 +710,29 @@ export function createFamilySync({
   // Diff a whole next blob (the app's existing save shape) against the cache
   // and enqueue per-entity ops. Works while disabled or signed out: edits
   // stay visible in the working copy and bound to their account + profile.
-  function applyLocalChange(profileKey, nextBlob, { accountId } = {}) {
+  function applyLocalChange(profileKey, nextBlob, options) {
+    // Transactional: the diff mutates cache + queue before save() writes
+    // storage. If that write fails (quota), roll the whole doc back to
+    // the last persisted state — otherwise the change would live on in
+    // memory, retries would find nothing to do, and a later unrelated
+    // save could persist it despite the error the user was shown.
+    const snapshot = clone(doc);
+    try {
+      return applyLocalChangeInner(profileKey, nextBlob, options);
+    } catch (error) {
+      const inFlightIds = new Set([...inFlightOps].map(op => op.id));
+      doc = snapshot;
+      // The snapshot's queue ops are clones; rebind in-flight tracking to
+      // them so an edit still cannot mutate an op being pushed.
+      inFlightOps.clear();
+      for (const acct of Object.values(doc.accounts)) {
+        for (const op of acct.queue) if (inFlightIds.has(op.id)) inFlightOps.add(op);
+      }
+      throw error;
+    }
+  }
+
+  function applyLocalChangeInner(profileKey, nextBlob, { accountId } = {}) {
     assertProfileKey(profileKey);
     assertRoleAllows(profileKey);
     const id = resolveAccountId(accountId);

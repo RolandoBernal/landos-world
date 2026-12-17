@@ -1464,3 +1464,28 @@ test('parent deletes a never-synced deposit: skip survives sync, never re-posts'
   assert.deepEqual(postDue(kid, 'levi', '2026-12-20'), [], 'kid phone honors the skip');
   assert.deepEqual(postDue(kid, 'levi', '2026-12-27'), ['2026-12-27'], 'later payday still posts');
 });
+
+test('failed storage write rolls back: allowance not left in memory, retry posts', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const persistedBefore = parent.storage.getItem(FAMILY_STORAGE_KEY);
+
+  // Storage quota failure on the posting save: applyLocalChange mutates
+  // cache + queue before writing, so without rollback the deposit would
+  // stay in memory, retries would find nothing due, and a later unrelated
+  // save could persist it despite the "money is unchanged" error.
+  const realSetItem = parent.storage.setItem;
+  parent.storage.setItem = () => { throw Error('QuotaExceededError'); };
+  assert.throws(() => postDue(parent, 'levi', '2026-12-20'), /QuotaExceededError/);
+  parent.storage.setItem = realSetItem;
+
+  const copy = parent.sync.getWorkingCopy('levi');
+  assert.deepEqual(copy.transactions, [], 'deposit rolled back from the working copy');
+  assert.equal(parent.sync.getStatus().pendingCount, 0, 'no queued op left behind');
+  assert.equal(parent.storage.getItem(FAMILY_STORAGE_KEY), persistedBefore,
+    'persisted doc untouched by the failed save');
+
+  // Retry on next open finds the payday still due and posts it for real.
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-20'), ['2026-12-20']);
+  assert.equal(parent.sync.getWorkingCopy('levi').transactions.length, 1);
+});
