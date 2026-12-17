@@ -626,3 +626,10 @@ div.lwvd-scope[data-screen=sheet]{padding-bottom:25px}
 :root[data-theme=dark] .lwvd-scope .allowance-toggle[aria-checked=true] .switch-track{background:#2e7d4f}
 :root[data-theme=dark] .lwvd-scope .allowance-summary{color:#c1b8d9}
 :root[data-theme=dark] .lwvd-scope .setting-readonly{border-color:#453257;background:#241b33;color:#c1b8d9}
+
+/* Settings tabs: viewed profile's name | Family Sharing. */
+.lwvd-scope .settings-tabs{margin-bottom:6px}
+.lwvd-scope .settings-tabs button{position:relative;min-width:0}
+.lwvd-scope .settings-tabs button span:first-child{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lwvd-scope .settings-tab-dot{position:absolute;top:8px;right:14px;width:10px;height:10px;border-radius:50%;background:#c0392b}
+.lwvd-scope #settings-family-panel[hidden],.lwvd-scope #settings-profile-panel[hidden]{display:none}

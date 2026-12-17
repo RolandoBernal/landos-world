@@ -388,3 +388,30 @@ test('midnight rollover posts from Activity, not just Home/Insights', async ({ p
   assert.deepEqual((await savedLocal(page)).transactions.map(t => t.id), [`allowance-${day(1)}`]);
   assert.deepEqual(errors, []);
 });
+
+for (const theme of ['light', 'dark']) {
+  test(`${theme}: Settings tabs — name tab holds the form, Family Sharing its own tab`, async ({ page }, testInfo) => {
+    const errors = await openLwvd(page, { theme, legacy: localBlob() });
+    await expect(page.locator('#notice')).toContainText('allowances added');
+    await expect(page.locator('#notice')).toBeEmpty({ timeout: 5000 });
+    await page.locator('#settings').click();
+    // The first tab is the viewed profile's name, not "General".
+    const nameTab = page.getByRole('button', { name: 'Levi', exact: true });
+    const familyTab = page.getByRole('button', { name: 'Family Sharing', exact: true });
+    await expect(nameTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Save Settings' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Set Up Family Sharing' })).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`${theme}-settings-name-tab.png`), fullPage: true });
+
+    // Unsaved edits survive switching to Family Sharing and back.
+    await page.locator('#allowance-amount').fill('20');
+    await familyTab.click();
+    await expect(familyTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Set Up Family Sharing' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save Settings' })).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath(`${theme}-settings-family-tab.png`), fullPage: true });
+    await nameTab.click();
+    await expect(page.locator('#allowance-amount')).toHaveValue('20');
+    assert.deepEqual(errors, []);
+  });
+}

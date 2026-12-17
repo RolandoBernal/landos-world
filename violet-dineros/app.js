@@ -520,6 +520,10 @@ function onboarding() {
 }
 const FREQUENCIES = [['', 'Not set'], ['weekly', 'Weekly'], ['biweekly', 'Every Two Weeks'], ['monthly', 'Monthly']];
 const frequencyLabel = value => (FREQUENCIES.find(([v]) => v === value) || FREQUENCIES[0])[1];
+// Settings is two tabs: the viewed profile's name (the Save-applied
+// form) and Family Sharing (immediate-action buttons). Panels hide/show
+// in place, so unsaved form edits survive switching tabs and back.
+let settingsTab = 'profile';
 function settings() {
   // No kid set up on this phone yet: Settings is the sharing controls
   // only. The money form would edit whoever `state` last held — the
@@ -551,7 +555,19 @@ function settings() {
     : kidLocked
       ? `<h2>Automatic Allowance</h2><div class="family-card allowance-readonly"><p><strong>${state.allowanceAmountCents != null ? `${money(state.allowanceAmountCents)} ` : ''}${escape(allowanceScheduleText(state))}</strong>${allowanceNext ? `<br>Next: <strong>${escape(formatPaydayLong(allowanceNext))}</strong>` : ''}</p><p class="hint">Mom and Dad set your allowance.</p></div>`
       : '';
-  content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div><form><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button>${paydayRow}${frequencyRow}${allowanceSection}<p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Automatic allowance is added when Violet Dineros is opened on or after payday.</p>${familySettingsSection()}<p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form></section>`;
+  const famStatus = familyStatus();
+  const famAttention = famStatus.conflictCount || famStatus.needsAttentionCount;
+  const tabsHtml = `<div class="family-switcher settings-tabs" role="group" aria-label="Settings sections"><button type="button" id="settings-tab-profile" aria-pressed="${settingsTab === 'profile'}"><span>${escape(state.firstName)}</span></button><button type="button" id="settings-tab-family" aria-pressed="${settingsTab === 'family'}"${famAttention ? ' aria-label="Family Sharing, needs attention"' : ''}>Family Sharing${famAttention ? '<span class="settings-tab-dot" aria-hidden="true"></span>' : ''}</button></div>`;
+  content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div>${tabsHtml}<form id="settings-profile-panel"${settingsTab === 'family' ? ' hidden' : ''}><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button>${paydayRow}${frequencyRow}${allowanceSection}<p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Automatic allowance is added when Violet Dineros is opened on or after payday.</p><p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form><div id="settings-family-panel"${settingsTab === 'family' ? '' : ' hidden'}>${familySettingsSection()}</div></section>`;
+  const showSettingsTab = which => {
+    settingsTab = which;
+    content.querySelector('#settings-tab-profile').setAttribute('aria-pressed', String(which === 'profile'));
+    content.querySelector('#settings-tab-family').setAttribute('aria-pressed', String(which === 'family'));
+    content.querySelector('#settings-profile-panel').hidden = which !== 'profile';
+    content.querySelector('#settings-family-panel').hidden = which !== 'family';
+  };
+  content.querySelector('#settings-tab-profile').onclick = () => showSettingsTab('profile');
+  content.querySelector('#settings-tab-family').onclick = () => showSettingsTab('family');
   // The switch is part of the Settings form: flipping it updates the
   // summary live and takes effect on Save Settings, so Cancel still
   // means cancel. One save model per screen.
@@ -1241,7 +1257,7 @@ window.addEventListener('storage', event => {
     requestAllowanceCheck();
   } catch { if (appActive) showSaveError('Your saved information changed in another tab. Reload before making changes.'); }
 });
-function openSettings() { tab = 'Settings'; render(); focusPageStart(); }
+function openSettings() { tab = 'Settings'; settingsTab = 'profile'; render(); focusPageStart(); }
 gear.onclick = () => {
   if (familyView) {
     // The gear always reaches Settings, even mid-setup. Leaving before

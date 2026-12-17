@@ -123,6 +123,13 @@ async function openLwvd(page, { legacy = null, db = null, signedIn = true, famil
   return errors;
 }
 
+// Settings opens on the viewed profile's name tab; Family Sharing is
+// its own tab now.
+async function openFamilySettings(page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('#settings-tab-family').click();
+}
+
 test('local-only LWVD is unchanged: no client calls, no family doc, no switcher', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
@@ -131,7 +138,7 @@ test('local-only LWVD is unchanged: no client calls, no family doc, no switcher'
   assert.equal(await page.evaluate(key => localStorage.getItem(key), FAMILY_KEY), null);
   assert.equal(await page.locator('.family-switcher').count(), 0);
   assert.equal(await page.locator('.family-status').count(), 0);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).waitFor();
   assert.match(await page.locator('.family-card').innerText(), /Off · This phone only/);
   assert.deepEqual(errors, []);
@@ -140,7 +147,7 @@ test('local-only LWVD is unchanged: no client calls, no family doc, no switcher'
 test('kid setup shares this phone money, keeps the local backup, then syncs edits', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('heading', { name: 'Share Levi’s and Violet’s Money' }).waitFor();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
@@ -183,13 +190,13 @@ test('parent setup: switcher, two versions, keep both with conflict choice', asy
   });
   const errors = await openLwvd(page, { legacy, db });
   await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /A parent’s phone/ }).click();
   await page.getByRole('heading', { name: 'Who’s Adding Money on This Phone?' }).waitFor();
   await page.getByRole('button', { name: 'Rolando' }).click();
   await page.getByRole('heading', { name: 'Hey, Violet!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).click();
   await page.getByRole('heading', { name: 'Whose Money Is Saved Here?' }).waitFor();
   await page.locator('[data-target="violet"]').click();
@@ -226,7 +233,7 @@ test('parent setup: switcher, two versions, keep both with conflict choice', asy
 test('conflicting edit surfaces a review card; keep the shared one wins', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
   await page.getByRole('button', { name: 'Share This Money' }).click();
@@ -259,12 +266,12 @@ test('conflicting edit surfaces a review card; keep the shared one wins', async 
 test('turning sharing off keeps the working copy; turning it on reconciles and uploads', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
   await page.getByRole('button', { name: 'Share This Money' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Turn Off Sharing' }).click();
   await expect(page.locator('.family-status')).toContainText('Sharing off');
   await page.getByRole('button', { name: 'Close Settings' }).click();
@@ -275,7 +282,7 @@ test('turning sharing off keeps the working copy; turning it on reconciles and u
   await page.getByRole('button', { name: 'Add Money', exact: true }).last().click();
   await page.waitForTimeout(300);
   assert.equal((await page.evaluate(() => window.__fakeDb())).lwvd_transactions.length, 2);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await expect(page.locator('.family-status')).toContainText('1 change waiting');
   await page.getByRole('button', { name: 'Turn On Sharing' }).click();
   await expect.poll(async () => (await page.evaluate(() => window.__fakeDb())).lwvd_transactions.length).toBe(3);
@@ -285,7 +292,7 @@ test('turning sharing off keeps the working copy; turning it on reconciles and u
 test('sign-in is offered when there is no session; wrong password stays put', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob(), signedIn: false });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
   await page.getByRole('heading', { name: 'Sign in to share' }).waitFor();
@@ -302,7 +309,7 @@ test('sign-in is offered when there is no session; wrong password stays put', as
 async function setupKid(page) {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
   await page.getByRole('button', { name: 'Share This Money' }).click();
@@ -412,7 +419,7 @@ test('stale transaction editor cannot overwrite a remote change to the same item
 test('parent first, kids not set up: normal Home, turn off exits, start each kid here', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /A parent’s phone/ }).click();
   await page.getByRole('button', { name: 'Rolando' }).click();
@@ -436,7 +443,7 @@ test('parent first, kids not set up: normal Home, turn off exits, start each kid
   assert.equal(await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).count(), 0);
 
   // Turning it back on lands on the same sensible Home card.
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Turn On Sharing' }).click();
   await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
 
@@ -487,7 +494,7 @@ test('upgrade state parent + sharing off + nothing shared yet, with local money'
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Quick actions' })).toBeVisible();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await expect(page.locator('.family-card')).toContainText('A parent’s phone');
   await page.getByRole('button', { name: 'Turn On Sharing' }).click();
   await page.getByRole('heading', { name: 'Levi and Violet aren’t set up yet' }).waitFor();
@@ -533,7 +540,7 @@ test('two versions: decide later is safe, then use this phone version', async ({
   });
   const errors = await openLwvd(page, { legacy, db });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
   await page.getByRole('heading', { name: 'Levi’s Money Is in Two Places' }).waitFor();
@@ -550,7 +557,7 @@ test('two versions: decide later is safe, then use this phone version', async ({
   assert.equal(rows.find(row => row.id === 'tx-food').amount_cents, 500);
   assert.ok(!rows.some(row => row.id === 'tx-gift'));
 
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).click();
   await page.getByRole('heading', { name: 'Levi’s Money Is in Two Places' }).waitFor();
   await page.getByRole('button', { name: 'Use This Phone’s' }).click();
@@ -571,7 +578,7 @@ test('two versions: decide later is safe, then use this phone version', async ({
   }).toBe(true);
   // Decided: the same saved money is not offered again. The replaced
   // shared version stays exportable from Settings after syncing.
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   assert.equal(await page.getByRole('button', { name: 'Use Money Saved on This Phone' }).count(), 0);
   await expect(page.getByRole('button', { name: 'Export Backup of What Was Replaced' })).toBeVisible();
   assert.deepEqual(errors, []);
@@ -579,7 +586,7 @@ test('two versions: decide later is safe, then use this phone version', async ({
 
 test('change whose phone this is never traps', async ({ page }) => {
   const errors = await setupKid(page);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Whose Phone Is This?' }).click();
   await page.getByRole('heading', { name: 'Whose Phone Is This?' }).waitFor();
   await expect(page.getByRole('button', { name: '← Home' })).toBeVisible();
@@ -619,14 +626,14 @@ test('kid first with nothing saved starts fresh from onboarding', async ({ page 
 test('leaving setup by nav or Home link changes nothing', async ({ page }) => {
   const errors = await openLwvd(page, { legacy: legacyBlob() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('heading', { name: 'Share Levi’s and Violet’s Money' }).waitFor();
   await page.getByRole('button', { name: 'Activity', exact: true }).click();
   await page.getByRole('heading', { name: 'Activity' }).waitFor();
   await page.getByRole('button', { name: 'Home', exact: true }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await expect(page.locator('.family-card')).toContainText('Off · This phone only');
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: '← Home' }).click();
@@ -639,7 +646,7 @@ test('starting balance difference alone still offers the two-versions choice', a
   const legacy = legacyBlob({ balanceCents: 9000, transactions: [], goals: [] });
   const errors = await openLwvd(page, { legacy, db });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await page.getByRole('button', { name: 'Set Up Family Sharing' }).click();
   await page.getByRole('button', { name: /Levi’s phone/ }).click();
   // $90 here vs $50 shared, no entries: not silently decided.
@@ -648,7 +655,7 @@ test('starting balance difference alone still offers the two-versions choice', a
   await expect(page.locator('.family-compare')).toContainText('$50.00');
   await page.getByRole('button', { name: 'Decide Later' }).click();
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   await expect(page.getByRole('button', { name: 'Use Money Saved on This Phone' })).toBeVisible();
   assert.deepEqual(errors, []);
 });
@@ -673,7 +680,7 @@ test('family buttons share one standard: base pill, choices read as buttons', as
   // labels on one line, full-size tap target, no balloon rows.
   const errors = await openLwvd(page, { legacy: legacyBlob(), familyDoc: chiefFamilyDoc() });
   await page.getByRole('heading', { name: 'Hey, Levi!' }).waitFor();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await openFamilySettings(page);
   const actions = page.locator('.family-card .family-actions button');
   await actions.first().waitFor();
   assert.ok(await actions.count() >= 4);
