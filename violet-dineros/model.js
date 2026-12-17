@@ -22,27 +22,126 @@ export function localToday(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 export const daysUntil = (payday, today = localToday()) => dateParts(payday) ? Math.round((dateParts(payday).stamp - dateParts(today).stamp) / 86400000) : null;
-export function effectivePayday(anchor, frequency, today = localToday()) {
-  if (!dateParts(anchor) || !['weekly', 'biweekly', 'monthly'].includes(frequency) || daysUntil(anchor, today) >= 0) return anchor;
+// Payday occurrences run forward from the anchor date. Monthly keeps the
+// anchor day, clamped to the last day of shorter months, then back to the
+// chosen day (Jan 31 -> Feb 28 -> Mar 31).
+function monthlyOccurrence(anchor, offset) {
   const start = dateParts(anchor);
-  let stamp;
+  const date = new Date(start.stamp); date.setUTCDate(1); date.setUTCMonth(start.m - 1 + offset);
+  const last = new Date(date.getTime()); last.setUTCMonth(last.getUTCMonth() + 1); last.setUTCDate(0);
+  date.setUTCDate(Math.min(start.d, last.getUTCDate()));
+  return date.toISOString().slice(0, 10);
+}
+function paydayOccurrence(anchor, frequency, target, strictlyAfter) {
+  if (!dateParts(anchor) || !dateParts(target) || !['weekly', 'biweekly', 'monthly'].includes(frequency)) return null;
+  if (anchor > target || (!strictlyAfter && anchor === target)) return anchor;
   if (frequency !== 'monthly') {
     const interval = frequency === 'weekly' ? 7 : 14;
-    stamp = start.stamp + Math.ceil(-daysUntil(anchor, today) / interval) * interval * 86400000;
-  } else {
-    const end = dateParts(today);
-    let months = (end.y - start.y) * 12 + end.m - start.m;
-    const candidate = offset => {
-      const date = new Date(start.stamp); date.setUTCDate(1); date.setUTCMonth(start.m - 1 + offset);
-      const last = new Date(date.getTime()); last.setUTCMonth(last.getUTCMonth() + 1); last.setUTCDate(0);
-      date.setUTCDate(Math.min(start.d, last.getUTCDate())); return date.getTime();
-    };
-    stamp = candidate(months); if (stamp < end.stamp) stamp = candidate(++months);
+    const elapsed = -daysUntil(anchor, target); // days from anchor to target, >= 0 here
+    const steps = strictlyAfter ? Math.floor(elapsed / interval) + 1 : Math.ceil(elapsed / interval);
+    return new Date(dateParts(anchor).stamp + steps * interval * 86400000).toISOString().slice(0, 10);
   }
-  return new Date(stamp).toISOString().slice(0, 10);
+  const start = dateParts(anchor), end = dateParts(target);
+  let months = Math.max(0, (end.y - start.y) * 12 + end.m - start.m);
+  let candidate = monthlyOccurrence(anchor, months);
+  while (candidate < target || (strictlyAfter && candidate === target)) candidate = monthlyOccurrence(anchor, ++months);
+  while (months > 0) {
+    const previous = monthlyOccurrence(anchor, months - 1);
+    if (previous < target || (strictlyAfter && previous === target)) break;
+    candidate = previous; months--;
+  }
+  return candidate;
+}
+// With a frequency set, the next payday is the first occurrence strictly
+// after today: on payday itself Home and Settings show the following
+// payday, not "update your payday" (spec D5). Without a frequency the
+// anchor is shown exactly as entered, as before.
+export function effectivePayday(anchor, frequency, today = localToday()) {
+  if (!dateParts(anchor) || !['weekly', 'biweekly', 'monthly'].includes(frequency)) return anchor;
+  return paydayOccurrence(anchor, frequency, today, true);
+}
+// First payday strictly after `today` under the schedule: the first
+// automatic allowance date when it is turned on or the schedule changes,
+// so setup day itself never posts (spec D3).
+export function firstPaydayAfter(anchor, frequency, today = localToday()) {
+  return paydayOccurrence(anchor, frequency, today, true);
+}
+
+// --- Automatic Allowance ---------------------------------------------------
+// The payday + frequency are the schedule. A deposit is an ordinary income
+// row with a deterministic ID and timestamp, so two phones posting the
+// same payday produce identical content and sync dedupes to one deposit.
+export const allowanceDepositId = payday => `allowance-${payday}`;
+export const isAutomaticAllowance = transaction =>
+  typeof transaction?.id === 'string' && transaction.id.startsWith('allowance-') &&
+  Boolean(dateParts(transaction.id.slice('allowance-'.length)));
+export const automaticAllowancePayday = transaction =>
+  isAutomaticAllowance(transaction) ? transaction.id.slice('allowance-'.length) : null;
+export function allowanceDeposit(payday, amountCents) {
+  return {
+    id: allowanceDepositId(payday),
+    type: 'income',
+    amountCents,
+    label: 'Allowance',
+    description: '',
+    // Deterministic noon UTC: sync content-equality compares createdAt, so
+    // every phone must produce the identical instant for the same payday.
+    createdAt: `${payday}T12:00:00.000Z`,
+  };
+}
+export function allowanceIsOn(profile) {
+  return Boolean(profile?.allowanceEnabled) &&
+    Number.isSafeInteger(profile.allowanceAmountCents) && profile.allowanceAmountCents > 0 &&
+    ['weekly', 'biweekly', 'monthly'].includes(profile.frequency) &&
+    Boolean(dateParts(profile.payday)) && Boolean(dateParts(profile.allowanceStartsOn));
+}
+// Every payday from allowanceStartsOn through today with no existing
+// transaction or tombstone of that ID, oldest first. `existingIds` must
+// include deleted (tombstoned) IDs so a parent-skipped allowance stays
+// skipped. Catch-up has no artificial cap.
+export function dueAllowancePaydays(profile, existingIds = [], today = localToday()) {
+  if (!allowanceIsOn(profile) || !dateParts(today)) return [];
+  const existing = existingIds instanceof Set ? existingIds : new Set(existingIds);
+  const due = [];
+  let payday = paydayOccurrence(profile.payday, profile.frequency, profile.allowanceStartsOn, false);
+  while (payday && payday <= today) {
+    if (!existing.has(allowanceDepositId(payday))) due.push(payday);
+    payday = paydayOccurrence(profile.payday, profile.frequency, payday, true);
+  }
+  return due;
+}
+// Plain-words schedule: "every Sunday", "every other Sunday", "every month".
+export function allowanceScheduleText(profile) {
+  if (!dateParts(profile?.payday)) return '';
+  const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' })
+    .format(new Date(`${profile.payday}T12:00:00.000Z`));
+  if (profile.frequency === 'weekly') return `every ${weekday}`;
+  if (profile.frequency === 'biweekly') return `every other ${weekday}`;
+  if (profile.frequency === 'monthly') return 'every month';
+  return '';
+}
+// The next deposit date to show in Settings/Home: an overdue unposted
+// payday if one is waiting, otherwise the first occurrence after today
+// (never before allowanceStartsOn).
+export function nextAllowancePayday(profile, existingIds = [], today = localToday()) {
+  if (!allowanceIsOn(profile)) return null;
+  const due = dueAllowancePaydays(profile, existingIds, today);
+  if (due.length) return due[0];
+  const afterToday = firstPaydayAfter(profile.payday, profile.frequency, today);
+  return afterToday && afterToday >= profile.allowanceStartsOn
+    ? afterToday
+    : paydayOccurrence(profile.payday, profile.frequency, profile.allowanceStartsOn, false);
+}
+// Automatic Allowance fields are optional: blobs saved before the feature
+// (no allowance fields at all) stay valid with the feature off.
+export function validAllowanceFields(data) {
+  return (data.allowanceAmountCents === undefined || data.allowanceAmountCents === null ||
+      (Number.isSafeInteger(data.allowanceAmountCents) && data.allowanceAmountCents > 0)) &&
+    (data.allowanceEnabled === undefined || typeof data.allowanceEnabled === 'boolean') &&
+    (!data.allowanceStartsOn || Boolean(dateParts(data.allowanceStartsOn)));
 }
 export function validState(data) {
-  return data && data.onboarded === true && typeof data.firstName === 'string' && data.firstName.trim().length > 0 && data.firstName.length <= 40 && Number.isSafeInteger(data.balanceCents) && data.balanceCents >= 0 && (!data.payday || dateParts(data.payday)) && ['', 'weekly', 'biweekly', 'monthly'].includes(data.frequency) && (data.transactions === undefined || validTransactions(data.transactions)) && currentBalance(data) !== null && (data.goals === undefined || validGoals(data.goals)) && fundedReservations(data);
+  return data && data.onboarded === true && typeof data.firstName === 'string' && data.firstName.trim().length > 0 && data.firstName.length <= 40 && Number.isSafeInteger(data.balanceCents) && data.balanceCents >= 0 && (!data.payday || dateParts(data.payday)) && ['', 'weekly', 'biweekly', 'monthly'].includes(data.frequency) && validAllowanceFields(data) && (data.transactions === undefined || validTransactions(data.transactions)) && currentBalance(data) !== null && (data.goals === undefined || validGoals(data.goals)) && fundedReservations(data);
 }
 
 export const TRANSACTION_LABELS = Object.freeze({

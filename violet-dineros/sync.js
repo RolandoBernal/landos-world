@@ -20,6 +20,7 @@ import {
   currentBalance,
   dateParts,
   reservedBalance,
+  validAllowanceFields,
   validGoals,
   validTransactions,
 } from './model.js';
@@ -81,6 +82,7 @@ export function validSyncedState(data) {
       data.balanceCents >= 0 &&
       (!data.payday || dateParts(data.payday)) &&
       ['', 'weekly', 'biweekly', 'monthly'].includes(data.frequency ?? '') &&
+      validAllowanceFields(data) &&
       validTransactions(data.transactions || []) &&
       validGoals(data.goals || []) &&
       currentBalance(data) !== null,
@@ -97,6 +99,9 @@ export function profileToRow(profile, { userId, profileKey }) {
     starting_balance_cents: profile.balanceCents,
     payday: profile.payday || null,
     frequency: profile.frequency || '',
+    allowance_amount_cents: profile.allowanceAmountCents ?? null,
+    allowance_enabled: Boolean(profile.allowanceEnabled),
+    allowance_starts_on: profile.allowanceStartsOn || null,
     version: profile.version ?? 0,
     entered_by: validIdentity(profile.enteredBy),
     last_edited_by: validIdentity(profile.lastEditedBy),
@@ -110,6 +115,9 @@ export function rowToProfile(row) {
     balanceCents: row.starting_balance_cents,
     payday: row.payday || '',
     frequency: row.frequency || '',
+    allowanceAmountCents: row.allowance_amount_cents ?? null,
+    allowanceEnabled: Boolean(row.allowance_enabled),
+    allowanceStartsOn: row.allowance_starts_on || '',
     version: row.version ?? 0,
     enteredBy: validIdentity(row.entered_by),
     lastEditedBy: validIdentity(row.last_edited_by),
@@ -184,6 +192,27 @@ export function rowToGoal(row) {
   };
 }
 
+// One place builds a profile entity from a blob, so the Automatic
+// Allowance fields ride along in every flow (normal save, migration seed,
+// replace) and no flow can silently drop or reset them. Blobs saved
+// before the feature have no allowance fields: amount null, off, no start.
+export function profileFromBlob(blob, existing, identity) {
+  return {
+    firstName: blob.firstName,
+    balanceCents: blob.balanceCents,
+    payday: blob.payday || '',
+    frequency: blob.frequency || '',
+    allowanceAmountCents: blob.allowanceAmountCents ?? null,
+    allowanceEnabled: Boolean(blob.allowanceEnabled),
+    allowanceStartsOn: blob.allowanceStartsOn || '',
+    version: existing?.version ?? 0,
+    enteredBy: existing?.enteredBy || identity,
+    lastEditedBy: identity,
+    deletedAt: null,
+    deletedBy: null,
+  };
+}
+
 const TO_ROW = { profile: profileToRow, transaction: transactionToRow, goal: goalToRow };
 const FROM_ROW = { profile: rowToProfile, transaction: rowToTransaction, goal: rowToGoal };
 
@@ -198,7 +227,10 @@ function contentEqual(entity, a, b) {
       a.firstName === b.firstName &&
       a.balanceCents === b.balanceCents &&
       (a.payday || '') === (b.payday || '') &&
-      (a.frequency || '') === (b.frequency || '')
+      (a.frequency || '') === (b.frequency || '') &&
+      (a.allowanceAmountCents ?? null) === (b.allowanceAmountCents ?? null) &&
+      Boolean(a.allowanceEnabled) === Boolean(b.allowanceEnabled) &&
+      (a.allowanceStartsOn || '') === (b.allowanceStartsOn || '')
     );
   }
   if (entity === 'transaction') {
@@ -487,6 +519,9 @@ export function createFamilySync({
       balanceCents: cache.profile.balanceCents,
       payday: cache.profile.payday || '',
       frequency: cache.profile.frequency || '',
+      allowanceAmountCents: cache.profile.allowanceAmountCents ?? null,
+      allowanceEnabled: Boolean(cache.profile.allowanceEnabled),
+      allowanceStartsOn: cache.profile.allowanceStartsOn || '',
       transactions: cache.transactions
         .filter(tx => !tx.deletedAt)
         .map(tx => ({
@@ -584,6 +619,16 @@ export function createFamilySync({
     return acct ? workingCopyFromCache(acct, profileKey) : null;
   }
 
+  // Tombstoned transaction IDs for a profile. The working copy strips
+  // tombstones, so the Automatic Allowance posting check consults this
+  // list too: a parent-deleted (skipped) allowance must never re-post.
+  function getDeletedTransactionIds(profileKey) {
+    assertProfileKey(profileKey);
+    if (doc.role && doc.role !== 'parent' && doc.role !== profileKey) return [];
+    const cache = account()?.profiles[profileKey];
+    return cache ? cache.transactions.filter(tx => tx.deletedAt).map(tx => tx.id) : [];
+  }
+
   const candidateTransaction = (tx, existing) => ({
     id: tx.id,
     type: tx.type,
@@ -641,17 +686,7 @@ export function createFamilySync({
     }
 
     // Profile settings (incl. Starting Balance) are one versioned entity.
-    const nextProfile = {
-      firstName: nextBlob.firstName,
-      balanceCents: nextBlob.balanceCents,
-      payday: nextBlob.payday || '',
-      frequency: nextBlob.frequency || '',
-      version: cache.profile?.version ?? 0,
-      enteredBy: cache.profile?.enteredBy || identity,
-      lastEditedBy: identity,
-      deletedAt: null,
-      deletedBy: null,
-    };
+    const nextProfile = profileFromBlob(nextBlob, cache.profile, identity);
     if (!cache.profile || !contentEqual('profile', cache.profile, nextProfile)) {
       mutateEntity(acct, id, profileKey, 'profile', profileKey, nextProfile, nextProfile.version);
     }
@@ -1054,6 +1089,9 @@ export function createFamilySync({
           balanceCents: chosen.balanceCents,
           payday: chosen.payday || '',
           frequency: chosen.frequency || '',
+          allowanceAmountCents: chosen.allowanceAmountCents ?? null,
+          allowanceEnabled: Boolean(chosen.allowanceEnabled),
+          allowanceStartsOn: chosen.allowanceStartsOn || '',
         });
       } else if (entity === 'transaction') {
         resulting.transactions = resulting.transactions.filter(tx => tx.id !== entityId);
@@ -1163,7 +1201,10 @@ export function createFamilySync({
       cache.profile.balanceCents !== localBlob.balanceCents ||
       cache.profile.firstName !== localBlob.firstName ||
       (cache.profile.payday || '') !== (localBlob.payday || '') ||
-      (cache.profile.frequency || '') !== (localBlob.frequency || '')
+      (cache.profile.frequency || '') !== (localBlob.frequency || '') ||
+      (cache.profile.allowanceAmountCents ?? null) !== (localBlob.allowanceAmountCents ?? null) ||
+      Boolean(cache.profile.allowanceEnabled) !== Boolean(localBlob.allowanceEnabled) ||
+      (cache.profile.allowanceStartsOn || '') !== (localBlob.allowanceStartsOn || '')
     );
     return {
       familyExists,
@@ -1215,17 +1256,7 @@ export function createFamilySync({
     const cache = acct.profiles[profileKey];
 
     if (!cache.profile) {
-      const profile = {
-        firstName: localBlob.firstName,
-        balanceCents: localBlob.balanceCents,
-        payday: localBlob.payday || '',
-        frequency: localBlob.frequency || '',
-        version: 0,
-        enteredBy: identity,
-        lastEditedBy: identity,
-        deletedAt: null,
-        deletedBy: null,
-      };
+      const profile = profileFromBlob(localBlob, null, identity);
       setEntity(cache, 'profile', profileKey, profile);
       enqueue(acct, id, profileKey, 'profile', profileKey, 'insert', profile, 0);
     } else if (cache.profile.version === 0 && !findOp(acct, profileKey, 'profile', profileKey)
@@ -1387,17 +1418,7 @@ export function createFamilySync({
     }
     const cache = acct.profiles[profileKey];
 
-    const nextProfile = {
-      firstName: localBlob.firstName,
-      balanceCents: localBlob.balanceCents,
-      payday: localBlob.payday || '',
-      frequency: localBlob.frequency || '',
-      version: cache.profile?.version ?? 0,
-      enteredBy: cache.profile?.enteredBy || identity,
-      lastEditedBy: identity,
-      deletedAt: null,
-      deletedBy: null,
-    };
+    const nextProfile = profileFromBlob(localBlob, cache.profile, identity);
     if (!cache.profile || cache.profile.deletedAt || !contentEqual('profile', cache.profile, nextProfile)) {
       mutateEntity(acct, id, profileKey, 'profile', profileKey, nextProfile, nextProfile.version);
     }
@@ -1587,6 +1608,7 @@ export function createFamilySync({
     setEnabled,
     setAccount,
     getWorkingCopy,
+    getDeletedTransactionIds,
     applyLocalChange,
     createDraft,
     saveDraft,

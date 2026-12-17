@@ -1,3 +1,5 @@
+import { allowanceScheduleText } from './model.js';
+
 // Pure presentation helpers for LWVD Family Sharing (PR B).
 //
 // Kept separate from app.js so the status wording and conflict
@@ -74,6 +76,17 @@ export function shortfallBannerText(shortfallCents, money) {
 
 const showValue = value => (value === '' || value == null ? '—' : String(value));
 
+// Plain words for the allowance settings on a profile conflict card:
+// "$15.00 every Sunday, on" vs "off" (amount shown while off too, so an
+// amount-only difference still reads as a difference).
+export function allowanceConflictText(profile, money) {
+  if (!profile) return 'off';
+  const amount = profile.allowanceAmountCents != null ? money(profile.allowanceAmountCents) : null;
+  if (!profile.allowanceEnabled) return amount ? `${amount}, off` : 'off';
+  const schedule = allowanceScheduleText(profile);
+  return [amount, schedule].filter(Boolean).join(' ') + ', on';
+}
+
 // Field-by-field differences for one conflict, shared version vs this phone.
 // Only fields that actually differ are listed, so the card answers
 // "what changed?" before asking which copy to keep.
@@ -109,6 +122,7 @@ export function conflictDifferences(conflict, money) {
     add('Starting Balance', money(remote.balanceCents), money(local?.balanceCents ?? 0));
     add('Next payday', remote.payday, local?.payday);
     add('Pay frequency', remote.frequency, local?.frequency);
+    add('Automatic Allowance', allowanceConflictText(remote, money), allowanceConflictText(local, money));
   }
   if (!lines.length) {
     lines.push({ label: 'Details', family: 'Same amounts', mine: 'Same amounts' });

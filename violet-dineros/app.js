@@ -1,11 +1,11 @@
-import { STORAGE_KEY, money, parseMoney, dateParts, localToday, daysUntil, effectivePayday, validState, validGoals, validTransactions, TRANSACTION_LABELS, currentBalance, dailyGuide, activityGroups, availableBalance, reservedBalance, fundedReservations, updateGoal, purchaseGoal, affordability, spendingSummary, smallPurchaseCost, moneyProgress, awardMoneyProgress, progressLevel } from './model.js';
+import { STORAGE_KEY, money, parseMoney, dateParts, localToday, daysUntil, effectivePayday, firstPaydayAfter, allowanceIsOn, allowanceScheduleText, dueAllowancePaydays, nextAllowancePayday, allowanceDeposit, isAutomaticAllowance, automaticAllowancePayday, validState, validGoals, validTransactions, TRANSACTION_LABELS, currentBalance, dailyGuide, activityGroups, availableBalance, reservedBalance, fundedReservations, updateGoal, purchaseGoal, affordability, spendingSummary, smallPurchaseCost, moneyProgress, awardMoneyProgress, progressLevel } from './model.js';
 import { createFamilySync, canApplyChange, shortfallCents, validSyncedState, FAMILY_STORAGE_KEY } from './sync.js';
 import { profileLabel, roleLabel, familyStatusLine, shortfallBannerText, conflictDifferences, conflictTitle } from './family-ui.js';
 const root = document.querySelector('.shell.lwvd-scope');
 const content = root.querySelector('main'), nav = root.querySelector('nav'), gear = root.querySelector('#settings');
 let appActive = true;
 let pendingRaw = null;
-let state = null, draft = { firstName: '', balanceCents: 0, payday: '', frequency: '', onboarded: true }, step = 1, tab = 'Home', storageBlocked = false, lastRaw = null;
+let state = null, draft = { firstName: '', balanceCents: 0, payday: '', frequency: '', allowanceAmountCents: null, allowanceEnabled: false, allowanceStartsOn: '', onboarded: true }, step = 1, tab = 'Home', storageBlocked = false, lastRaw = null;
 let noticeTimer = null, sheetOpener = null, sheetScroll = null, sheetExitDismissal = false;
 let sheetPage = null, pageOpener = null, pageScroll = null, sheetMountId = 0, sheetReturnFocus = null;
 let activitySearch = '', activityFilter = 'all', affordabilityInput = '';
@@ -160,10 +160,14 @@ async function refreshSessionState() {
 function refreshAfterSync() {
   if (sheetPage || transactionSheet.open || familyView || ['Settings', 'Balance'].includes(tab)) {
     pendingFamilyRefresh = true;
+    allowanceCheckPending = true;
     return;
   }
   refreshStateFromFamily();
   if (appActive) render();
+  // A successful pull is a posting trigger: another phone's deposit (or a
+  // parent's amount change) is seen before this phone posts anything.
+  requestAllowanceCheck();
 }
 async function runFamilySync() {
   const status = familyStatus();
@@ -313,6 +317,109 @@ function save(next) {
     return false;
   }
 }
+
+// --- Automatic Allowance ---------------------------------------------------
+// Parents are the bank: amount/frequency/on-off are parent controls (a
+// local-only phone has no roles, so whoever holds it is the bank). The
+// deposit itself posts on whichever phone opens LWVD first on/after
+// payday. Role checks go through these helpers so a future parent PIN
+// gates the role switch in one place.
+const isParentPhone = () => !sharingSetup() || familyStatus().role === 'parent';
+const isKidPhone = () => sharingSetup() && familyStatus().role !== 'parent';
+let allowanceCheckScheduled = false;
+let allowanceCheckPending = false;
+// The posting success card must survive the renders that follow it
+// (sync refresh, pageshow, route activation) for its brief lifetime;
+// render() checks this before dismissing notices.
+let allowanceNoticeUntil = 0;
+const allowanceEditorOpen = () => Boolean(sheetPage || familyView
+  || document.querySelector('#transaction-sheet[open]')
+  || ['Settings', 'Balance'].includes(tab));
+function requestAllowanceCheck() {
+  if (allowanceCheckScheduled) { allowanceCheckPending = true; return; }
+  allowanceCheckScheduled = true;
+  setTimeout(() => { allowanceCheckScheduled = false; checkAutomaticAllowance(); }, 0);
+}
+function checkAutomaticAllowance() {
+  // Never while an editor/sheet is open or LWVD is inactive: the check
+  // runs when the editor closes or the app is entered again.
+  if (!appActive || allowanceEditorOpen()) { allowanceCheckPending = true; return; }
+  allowanceCheckPending = false;
+  if (pendingFamilyRefresh) applyFamilyRefresh();
+  const today = localToday();
+  const posted = [];
+  let failed = false;
+  if (sharingSetup() && (family.getWorkingCopy('levi') || family.getWorkingCopy('violet'))) {
+    // A parent phone checks both kids, whichever kid is on screen; a kid
+    // phone checks only its own money. Each kid saves in one blob, so a
+    // catch-up never posts partially.
+    const keys = familyStatus().role === 'parent' ? ['levi', 'violet'] : [familyStatus().role];
+    for (const key of keys) {
+      const blob = family.getWorkingCopy(key);
+      if (!blob) continue;
+      // Tombstoned IDs count as existing: a parent-skipped allowance
+      // stays skipped and never triggers the success card.
+      const existing = new Set([
+        ...(blob.transactions || []).map(t => t.id),
+        ...family.getDeletedTransactionIds(key),
+      ]);
+      const due = dueAllowancePaydays(blob, existing, today);
+      if (!due.length) continue;
+      const next = {
+        ...blob,
+        transactions: [...(blob.transactions || []),
+          ...due.map(payday => allowanceDeposit(payday, blob.allowanceAmountCents))],
+      };
+      if (!validSyncedState(next) || !canApplyChange(blob, next)) { failed = true; continue; }
+      try { family.applyLocalChange(key, next); } catch { failed = true; continue; }
+      posted.push({ name: blob.firstName, count: due.length, total: due.length * blob.allowanceAmountCents });
+    }
+    if (posted.length) { refreshStateFromFamily(); queueFamilySync(); }
+  } else if (state && (!sharingSetup() || isKidPhone())) {
+    // Local-only (or a kid phone still on its pre-sharing blob): post
+    // into this phone's own saved money. Deletes here are hard deletes,
+    // so a deleted auto-deposit re-posts while the feature is on; the
+    // delete confirmation says so.
+    const existing = new Set((state.transactions || []).map(t => t.id));
+    const due = dueAllowancePaydays(state, existing, today);
+    if (due.length) {
+      const next = {
+        ...state,
+        transactions: [...(state.transactions || []),
+          ...due.map(payday => allowanceDeposit(payday, state.allowanceAmountCents))],
+      };
+      if (!validState(next) || !save(next)) failed = true;
+      else posted.push({ name: state.firstName, count: due.length, total: due.length * state.allowanceAmountCents });
+    }
+  }
+  if (posted.length) render();
+  if (failed) {
+    // Nothing partial was saved for the kid that failed; it retries on
+    // the next open. The error wins over the success card so a failure
+    // is never hidden behind a celebration.
+    showSaveError('Automatic allowance couldn’t be added. Your money is unchanged; it will try again next time you open Violet Dineros.');
+  } else if (posted.length) {
+    // One card on the phone that posted, naming the kid on a parent
+    // phone (both kids = one line each). A deposit that arrives by sync
+    // from another phone shows no card; it is simply there.
+    allowanceNoticeUntil = Date.now() + 2400;
+    const parent = sharingSetup() && familyStatus().role === 'parent';
+    announce(posted.map(({ name, count, total }) => parent
+      ? (count === 1 ? `${name}’s allowance added: ${money(total)}`
+        : `${count} allowances added for ${name}: ${money(total)}`)
+      : (count === 1 ? `Allowance added: ${money(total)}`
+        : `${count} allowances added: ${money(total)}`)).join('\n'));
+  }
+}
+const formatPaydayLong = payday => dateParts(payday)
+  ? new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${payday}T12:00:00.000Z`))
+  : '';
+const formatPaydayFull = payday => dateParts(payday)
+  ? new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${payday}T12:00:00.000Z`))
+  : '';
+
 function focusFirstField(root) {
   const field = root.querySelector('form input:enabled:not([type=hidden]):not([readonly]), form select:enabled, form textarea:enabled:not([readonly])');
   if (!field) return false;
@@ -326,23 +433,89 @@ function onboarding() {
   gear.hidden = nav.hidden = true;
   if (storageBlocked) { content.innerHTML = '<section class="card"><h1>Your saved information needs attention</h1><p>We couldn’t read your local data. Please check browser storage and reload. Your saved information has not been replaced.</p></section>'; return; }
   root.dataset.screen = 'onboarding';
-  const fields = step === 1 ? `<div class="welcome-brand">${plant}<h2>Violet Dineros</h2><p>Your money. Your goals.</p></div><h1>Hey!</h1><p class="onboarding-question">Let’s make money<br>a little easier. 💜</p><label for="name">What’s your first name?</label><input id="name" name="firstName" autocomplete="given-name" maxlength="40" required value="${escape(draft.firstName)}">` : step === 2 ? `<h1>Your Money</h1><p class="onboarding-question">How much money<br>do you have right now?</p><p>This will be your starting balance.<br>It isn’t recorded as income.</p><label for="balance">Your money ($)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="balance" name="balance" inputmode="decimal" required placeholder="0.00" value="${escape(draft.balanceInput || '')}"></div>` : `<h1>Next Payday</h1><p class="onboarding-question">When do you get<br>paid again?</p><p>This step is optional.<br>You can set or change it later<br>in Settings.</p><label for="payday">Next payday (optional)</label><input id="payday" name="payday" type="date" value="${draft.payday}">`;
+  const fields = step === 1 ? `<div class="welcome-brand">${plant}<h2>Violet Dineros</h2><p>Your money. Your goals.</p></div><h1>Hey!</h1><p class="onboarding-question">Let’s make money<br>a little easier. 💜</p><label for="name">What’s your first name?</label><input id="name" name="firstName" autocomplete="given-name" maxlength="40" required value="${escape(draft.firstName)}">` : step === 2 ? `<h1>Your Money</h1><p class="onboarding-question">How much money<br>do you have right now?</p><p>This will be your starting balance.<br>It isn’t recorded as income.</p><label for="balance">Your money ($)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="balance" name="balance" inputmode="decimal" required placeholder="0.00" value="${escape(draft.balanceInput || '')}"></div>` : `<h1>Next Payday</h1><p class="onboarding-question">When do you get<br>paid again?</p><p>This step is optional.<br>You can set or change it later<br>in Settings.</p><label for="payday">Next payday (optional)</label><input id="payday" name="payday" type="date" value="${draft.payday}"><span class="onboarding-label" id="onboarding-frequency-label">How often?</span><input type="hidden" name="frequency" value="${draft.frequency}"><button type="button" id="onboarding-frequency" class="frequency-toggle" aria-expanded="false" aria-controls="onboarding-frequency-options" aria-labelledby="onboarding-frequency-label onboarding-frequency-value"><span id="onboarding-frequency-value">${frequencyLabel(draft.frequency)}</span></button><div class="frequency-options" id="onboarding-frequency-options" hidden>${FREQUENCIES.map(([value, label]) => `<button type="button" data-frequency="${value}" aria-pressed="${draft.frequency === value}">${label}</button>`).join('')}</div><label for="allowance-amount">Allowance amount ($) (optional)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="allowance-amount" name="allowanceAmount" inputmode="decimal" placeholder="0.00" value="${escape(draft.allowanceAmountInput || '')}"></div><p class="hint" id="allowance-onboarding-hint"></p>`;
   content.innerHTML = `<section class="welcome">${step > 1 ? `<div class="steps" aria-label="Step ${step} of 3">${[1, 2, 3].map(n => `<span class="${n === step ? 'active' : ''}">${n}</span>`).join('<i></i>')}</div>` : ''}<form>${fields}<p class="error" role="alert"></p>${step === 3 ? '<button class="text-button" type="button" id="skip">Skip for now</button>' : ''}<div class="form-actions">${step > 1 ? '<button class="text-button" type="button" id="back">Back</button>' : ''}<button class="primary">Continue</button></div>${step === 1 ? '<button class="text-button family-setup-link" type="button" id="family-setup">Set up Family Sharing instead</button>' : ''}</form></section>`;
   content.querySelector('#family-setup')?.addEventListener('click', () => openFamilyView({ step: 'role', returnTo: 'onboarding' }));
+  if (step === 3) {
+    // How often reuses the Settings tappable panel (no dropdown). The
+    // hint names the first automatic allowance date live: the first
+    // payday strictly after today, so setup day never posts.
+    const toggle = content.querySelector('#onboarding-frequency');
+    const options = content.querySelector('#onboarding-frequency-options');
+    const frequencyInput = content.querySelector('input[name=frequency]');
+    const paydayInput = content.querySelector('#payday');
+    const amountInput = content.querySelector('#allowance-amount');
+    const hint = content.querySelector('#allowance-onboarding-hint');
+    const updateHint = () => {
+      const amount = amountInput.value.trim() ? parseMoney(amountInput.value) : null;
+      const first = amount > 0 && dateParts(paydayInput.value) && frequencyInput.value
+        ? firstPaydayAfter(paydayInput.value, frequencyInput.value) : null;
+      if (first || !amountInput.value.trim()) content.querySelector('.welcome .error').textContent = '';
+      hint.textContent = first
+        ? `Set an amount and Violet Dineros adds it automatically every payday, starting ${formatPaydayLong(first)}. A parent can change this later in Settings.`
+        : 'Optional. Set an amount and Violet Dineros adds it automatically every payday. A parent can change this later in Settings.';
+    };
+    const setOpen = open => { toggle.setAttribute('aria-expanded', String(open)); options.hidden = !open; };
+    toggle.onclick = () => setOpen(options.hidden);
+    options.querySelectorAll('button').forEach(option => option.onclick = () => {
+      frequencyInput.value = option.dataset.frequency;
+      content.querySelector('#onboarding-frequency-value').textContent = option.textContent;
+      options.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === option)));
+      setOpen(false); toggle.focus({ preventScroll: true }); updateHint();
+    });
+    options.addEventListener('keydown', event => { if (event.key === 'Escape') { setOpen(false); toggle.focus({ preventScroll: true }); } });
+    paydayInput.addEventListener('input', updateHint);
+    paydayInput.addEventListener('change', updateHint);
+    amountInput.addEventListener('input', updateHint);
+    updateHint();
+  }
   const finish = () => {
     content.innerHTML = `<section class="welcome complete">${plant}<h1>You’re all set!</h1><p>Your money journey<br>starts now.<br>Let’s do this! ✨</p><button class="primary" id="dashboard">Go to My Dashboard</button></section>`;
-    content.querySelector('#dashboard').onclick = () => { if (save({ ...draft, balanceInput: undefined })) { render(); focusPageStart(); } };
+    content.querySelector('#dashboard').onclick = () => { if (save({ ...draft, balanceInput: undefined, allowanceAmountInput: undefined })) { render(); focusPageStart(); requestAllowanceCheck(); } };
     focusPageStart();
   };
   content.querySelector('form').onsubmit = event => {
     event.preventDefault(); const data = new FormData(event.target);
     if (step === 1) { draft.firstName = data.get('firstName').trim(); if (!draft.firstName) { content.querySelector('.error').textContent = 'Please enter your first name.'; return; } }
     if (step === 2) { const amount = parseMoney(data.get('balance')); if (amount === null) { content.querySelector('.error').textContent = 'Enter a nonnegative dollar amount with up to two decimal places.'; return; } draft.balanceCents = amount; draft.balanceInput = data.get('balance'); }
-    if (step === 3) { draft.payday = data.get('payday'); if (draft.payday && !dateParts(draft.payday)) return; finish(); return; }
+    if (step === 3) {
+      const payday = data.get('payday'), frequency = data.get('frequency');
+      const amountRaw = data.get('allowanceAmount').trim();
+      draft.payday = payday; draft.frequency = frequency; draft.allowanceAmountInput = amountRaw;
+      if (payday && !dateParts(payday)) { content.querySelector('.error').textContent = 'Enter a valid payday date.'; return; }
+      // Amount + payday + frequency are required together: an amount
+      // without the schedule is an inline error and onboarding does not
+      // finish. A blank amount keeps automatic allowance off, while
+      // payday/frequency alone still save for the daily guide.
+      if (amountRaw) {
+        const amount = parseMoney(amountRaw);
+        if (amount === null || amount <= 0) { content.querySelector('.error').textContent = 'Enter an allowance amount greater than zero, or clear the amount.'; content.querySelector('#allowance-amount').focus(); return; }
+        if (!payday || !frequency) { content.querySelector('.error').textContent = 'Add a payday and how often to turn on automatic allowance, or clear the amount.'; return; }
+        draft.allowanceAmountCents = amount;
+        draft.allowanceEnabled = true;
+        draft.allowanceStartsOn = firstPaydayAfter(payday, frequency);
+      } else {
+        draft.allowanceAmountCents = null;
+        draft.allowanceEnabled = false;
+        draft.allowanceStartsOn = '';
+      }
+      finish(); return;
+    }
     step++; onboarding(); focusPageStart();
   };
-  content.querySelector('#back')?.addEventListener('click', () => { step--; onboarding(); focusPageStart(); });
-  content.querySelector('#skip')?.addEventListener('click', () => { draft.payday = ''; finish(); });
+  content.querySelector('#back')?.addEventListener('click', () => {
+    if (step === 3) {
+      const data = new FormData(content.querySelector('form'));
+      draft.payday = data.get('payday'); draft.frequency = data.get('frequency');
+      draft.allowanceAmountInput = data.get('allowanceAmount');
+    }
+    step--; onboarding(); focusPageStart();
+  });
+  content.querySelector('#skip')?.addEventListener('click', () => {
+    draft.payday = ''; draft.frequency = ''; draft.allowanceAmountInput = '';
+    draft.allowanceAmountCents = null; draft.allowanceEnabled = false; draft.allowanceStartsOn = '';
+    finish();
+  });
   focusPageStart();
 }
 const FREQUENCIES = [['', 'Not set'], ['weekly', 'Weekly'], ['biweekly', 'Every Two Weeks'], ['monthly', 'Monthly']];
@@ -356,28 +529,144 @@ function settings() {
     bindFamilySettings();
     return;
   }
-  content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div><form><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button><div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="payday">Next payday</label><input id="payday" class="payday-control" name="payday" type="date" value="${effectivePayday(state.payday, state.frequency)}"></div></div><div class="setting-row frequency-row"><div class="setting-icon">${icon('calendar')}</div><div><span class="setting-label" id="frequency-label">Pay frequency (optional)</span><input type="hidden" name="frequency" value="${state.frequency}"><button type="button" id="frequency" class="frequency-toggle" aria-expanded="false" aria-controls="frequency-options" aria-labelledby="frequency-label frequency-value"><span id="frequency-value">${frequencyLabel(state.frequency)}</span></button><div class="frequency-options" id="frequency-options" hidden>${FREQUENCIES.map(([value, label]) => `<button type="button" data-frequency="${value}" aria-pressed="${state.frequency === value}">${label}</button>`).join('')}</div></div></div><p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Money is never added automatically.</p>${familySettingsSection()}<p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form></section>`;
-  content.querySelector('form').onsubmit = event => { event.preventDefault(); const data = new FormData(event.target), firstName = data.get('firstName').trim(), payday = data.get('payday'), frequency = data.get('frequency'); if (!firstName) { content.querySelector('.error').textContent = 'Please enter your first name.'; return; }
+  // Automatic Allowance controls belong to a parent phone (or a local-only
+  // phone, where there are no roles). On a kid phone with it on, payday
+  // and frequency lock too — they are the schedule — and the section is
+  // read-only. With it off a kid sees no allowance section at all and
+  // payday/frequency stay editable exactly as before.
+  const controls = isParentPhone();
+  const kidLocked = isKidPhone() && Boolean(state.allowanceEnabled);
+  const paydayRow = kidLocked
+    ? `<div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><span class="setting-label">Next payday</span><span class="setting-readonly">${escape(formatPaydayFull(effectivePayday(state.payday, state.frequency)))}</span></div></div>`
+    : `<div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><label for="payday">Next payday</label><input id="payday" class="payday-control" name="payday" type="date" value="${effectivePayday(state.payday, state.frequency)}"></div></div>`;
+  const frequencyRow = kidLocked
+    ? `<div class="setting-row"><div class="setting-icon">${icon('calendar')}</div><div><span class="setting-label">Pay frequency</span><span class="setting-readonly">${escape(frequencyLabel(state.frequency))}</span></div></div>`
+    : `<div class="setting-row frequency-row"><div class="setting-icon">${icon('calendar')}</div><div><span class="setting-label" id="frequency-label">Pay frequency (optional)</span><input type="hidden" name="frequency" value="${state.frequency}"><button type="button" id="frequency" class="frequency-toggle" aria-expanded="false" aria-controls="frequency-options" aria-labelledby="frequency-label frequency-value"><span id="frequency-value">${frequencyLabel(state.frequency)}</span></button><div class="frequency-options" id="frequency-options" hidden>${FREQUENCIES.map(([value, label]) => `<button type="button" data-frequency="${value}" aria-pressed="${state.frequency === value}">${label}</button>`).join('')}</div></div></div>`;
+  const allowanceNext = kidLocked ? nextAllowancePayday(state, [
+    ...(state.transactions || []).map(t => t.id),
+    ...(usingFamily() ? family.getDeletedTransactionIds(activeProfile()) : []),
+  ]) : null;
+  const allowanceSection = controls
+    ? `<div class="setting-row allowance-setting"><div class="setting-icon">${icon('calendar')}</div><div><button type="button" id="allowance-toggle" class="allowance-toggle" role="switch" aria-checked="${Boolean(state.allowanceEnabled)}" aria-label="Automatic Allowance"><span class="setting-label">Automatic Allowance</span><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></button><input type="hidden" name="allowanceEnabled" value="${state.allowanceEnabled ? 'on' : 'off'}"><label for="allowance-amount">Allowance amount ($)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="allowance-amount" name="allowanceAmount" inputmode="decimal" placeholder="0.00" value="${state.allowanceAmountCents != null ? (state.allowanceAmountCents / 100).toFixed(2) : ''}"></div><p class="allowance-summary" id="allowance-summary" aria-live="polite"></p></div></div>`
+    : kidLocked
+      ? `<h2>Automatic Allowance</h2><div class="family-card allowance-readonly"><p><strong>${state.allowanceAmountCents != null ? `${money(state.allowanceAmountCents)} ` : ''}${escape(allowanceScheduleText(state))}</strong>${allowanceNext ? `<br>Next: <strong>${escape(formatPaydayLong(allowanceNext))}</strong>` : ''}</p><p class="hint">Mom and Dad set your allowance.</p></div>`
+      : '';
+  content.innerHTML = `<section class="settings-panel"><div class="settings-title"><h1>Settings</h1></div><form><h2>Personalization</h2><div class="setting-row"><div class="setting-icon">${icon('user')}</div><div><label for="name">First name</label><input id="name" name="firstName" required maxlength="40" autocomplete="given-name" value="${escape(state.firstName)}"></div></div><h2>Your Money</h2><button type="button" id="edit-starting-balance" class="setting-row balance-setting"><span class="setting-icon"><img src="icons/violet-dineros.svg" alt=""></span><div><span class="setting-label">Starting Balance</span><strong>${money(state.balanceCents)}</strong></div><span class="navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button>${paydayRow}${frequencyRow}${allowanceSection}<p class="hint">Recurring dates move forward after payday. Monthly dates use the last day of shorter months, then return to your chosen day. Automatic allowance is added when Violet Dineros is opened on or after payday.</p>${familySettingsSection()}<p class="error" role="alert"></p><div class="settings-actions"><button class="primary">Save Settings</button><button type="button" id="settings-cancel">Cancel</button></div></form></section>`;
+  // The switch is part of the Settings form: flipping it updates the
+  // summary live and takes effect on Save Settings, so Cancel still
+  // means cancel. One save model per screen.
+  const updateAllowanceSummary = () => {
+    const summary = content.querySelector('#allowance-summary');
+    if (!summary) return;
+    const enabled = content.querySelector('input[name=allowanceEnabled]').value === 'on';
+    if (!enabled) { summary.textContent = 'Automatic allowance is off. Money is added by hand.'; return; }
+    const amountRaw = content.querySelector('#allowance-amount').value.trim();
+    const amount = amountRaw ? parseMoney(amountRaw) : null;
+    const payday = content.querySelector('#payday').value;
+    const frequency = content.querySelector('input[name=frequency]').value;
+    const missing = [
+      ...(!amount || amount <= 0 ? ['an allowance amount'] : []),
+      ...(!dateParts(payday) ? ['a payday'] : []),
+      ...(!frequency ? ['how often'] : []),
+    ];
+    if (missing.length) {
+      summary.textContent = `Add ${missing.join(' and ')} to turn on automatic allowance.`;
+      return;
+    }
+    const anchor = payday === effectivePayday(state.payday, state.frequency) && frequency === state.frequency ? state.payday : payday;
+    const restart = !state.allowanceEnabled || anchor !== state.payday || frequency !== state.frequency || !dateParts(state.allowanceStartsOn);
+    const next = restart
+      ? firstPaydayAfter(anchor, frequency)
+      : nextAllowancePayday({ ...state, allowanceAmountCents: amount }, [
+        ...(state.transactions || []).map(t => t.id),
+        ...(usingFamily() ? family.getDeletedTransactionIds(activeProfile()) : []),
+      ]);
+    content.querySelector('.settings-panel .error').textContent = '';
+    const who = sharingSetup() ? `${state.firstName} gets` : 'You get';
+    const schedule = allowanceScheduleText({ payday: anchor, frequency });
+    summary.textContent = restart
+      ? `${who} ${money(amount)} ${schedule}. First automatic allowance: ${formatPaydayLong(next)}.`
+      : `${who} ${money(amount)} ${schedule}. Next: ${formatPaydayLong(next)}.`;
+  };
+  if (controls) {
+    const toggle = content.querySelector('#allowance-toggle');
+    const enabledInput = content.querySelector('input[name=allowanceEnabled]');
+    toggle.onclick = () => {
+      const on = enabledInput.value !== 'on';
+      enabledInput.value = on ? 'on' : 'off';
+      toggle.setAttribute('aria-checked', String(on));
+      updateAllowanceSummary();
+    };
+    content.querySelector('#allowance-amount').addEventListener('input', updateAllowanceSummary);
+    content.querySelector('#payday').addEventListener('input', updateAllowanceSummary);
+    content.querySelector('#payday').addEventListener('change', updateAllowanceSummary);
+    updateAllowanceSummary();
+  }
+  content.querySelector('form').onsubmit = event => { event.preventDefault(); const data = new FormData(event.target), firstName = data.get('firstName').trim(); if (!firstName) { content.querySelector('.error').textContent = 'Please enter your first name.'; return; }
+    if (kidLocked) {
+      // Payday, frequency, and allowance stay exactly as Mom and Dad set
+      // them; only the name (and Starting Balance, separately) can change.
+      if (save({ ...state, firstName })) { tab = 'Home'; render(); announce('Settings saved.'); focusPageStart(); requestAllowanceCheck(); }
+      return;
+    }
+    const payday = data.get('payday'), frequency = data.get('frequency');
     // Keep the original monthly anchor when the displayed recurring date is unchanged.
     const anchor = payday === effectivePayday(state.payday, state.frequency) && frequency === state.frequency ? state.payday : payday;
-    if (save({ ...state, firstName, payday: anchor, frequency })) { tab = 'Home'; render(); announce('Settings saved.'); focusPageStart(); }
+    let next = { ...state, firstName, payday: anchor, frequency };
+    if (controls) {
+      const enabled = data.get('allowanceEnabled') === 'on';
+      const amountRaw = data.get('allowanceAmount').trim();
+      const amount = amountRaw ? parseMoney(amountRaw) : null;
+      if (amountRaw && (amount === null || amount <= 0)) {
+        content.querySelector('.error').textContent = 'Enter an allowance amount greater than zero, or clear the amount.';
+        content.querySelector('#allowance-amount').focus();
+        return;
+      }
+      if (enabled) {
+        const missing = [
+          ...(!amount ? ['an allowance amount'] : []),
+          ...(!dateParts(anchor) ? ['a payday'] : []),
+          ...(!frequency ? ['how often'] : []),
+        ];
+        if (missing.length) {
+          content.querySelector('.error').textContent = `Add ${missing.join(' and ')} to turn on automatic allowance.`;
+          return;
+        }
+      }
+      // Turning on, turning back on, or changing the schedule while on
+      // restarts from the first payday strictly after today: no catch-up
+      // for the off period, nothing retroactive. The amount is
+      // remembered while off.
+      const restart = enabled && (!state.allowanceEnabled
+        || anchor !== state.payday || frequency !== state.frequency
+        || !dateParts(state.allowanceStartsOn));
+      next = {
+        ...next,
+        allowanceAmountCents: amount,
+        allowanceEnabled: enabled,
+        allowanceStartsOn: restart ? firstPaydayAfter(anchor, frequency) : (state.allowanceStartsOn || ''),
+      };
+    }
+    if (save(next)) { tab = 'Home'; render(); announce('Settings saved.'); focusPageStart(); requestAllowanceCheck(); }
   };
   // Cancel leaves Settings exactly like the header Close control: edits
   // are discarded (nothing is written until Save) and Home is shown.
-  content.querySelector('#settings-cancel').onclick = () => { tab = 'Home'; render(); focusPageStart(); };
+  content.querySelector('#settings-cancel').onclick = () => { tab = 'Home'; render(); focusPageStart(); requestAllowanceCheck(); };
   // Pay frequency: TPC/LLT collapsible tappable-button panel instead of a
   // native select. The hidden input carries the value, so the submit,
   // anchor and Cancel behavior above is untouched.
   const frequencyToggle = content.querySelector('#frequency'), frequencyOptions = content.querySelector('#frequency-options'), frequencyInput = content.querySelector('input[name=frequency]');
-  const setFrequencyOpen = open => { frequencyToggle.setAttribute('aria-expanded', String(open)); frequencyOptions.hidden = !open; };
-  frequencyToggle.onclick = () => setFrequencyOpen(frequencyOptions.hidden);
-  frequencyOptions.querySelectorAll('button').forEach(option => option.onclick = () => {
-    frequencyInput.value = option.dataset.frequency;
-    content.querySelector('#frequency-value').textContent = option.textContent;
-    frequencyOptions.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === option)));
-    setFrequencyOpen(false); frequencyToggle.focus({ preventScroll: true });
-  });
-  frequencyOptions.addEventListener('keydown', event => { if (event.key === 'Escape') { setFrequencyOpen(false); frequencyToggle.focus({ preventScroll: true }); } });
+  if (frequencyToggle) {
+    const setFrequencyOpen = open => { frequencyToggle.setAttribute('aria-expanded', String(open)); frequencyOptions.hidden = !open; };
+    frequencyToggle.onclick = () => setFrequencyOpen(frequencyOptions.hidden);
+    frequencyOptions.querySelectorAll('button').forEach(option => option.onclick = () => {
+      frequencyInput.value = option.dataset.frequency;
+      content.querySelector('#frequency-value').textContent = option.textContent;
+      frequencyOptions.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === option)));
+      setFrequencyOpen(false); frequencyToggle.focus({ preventScroll: true }); updateAllowanceSummary();
+    });
+    frequencyOptions.addEventListener('keydown', event => { if (event.key === 'Escape') { setFrequencyOpen(false); frequencyToggle.focus({ preventScroll: true }); } });
+  }
   // Navigating to Balance discards the Settings form anyway, so apply
   // any pending family refresh first: the Balance editor opens fresh.
   content.querySelector('#edit-starting-balance').onclick = () => { applyFamilyRefresh(); tab = 'Balance'; render(); focusPageStart(); };
@@ -454,7 +743,10 @@ window.LandoLWVD = {
   setActive(value) {
     appActive = Boolean(value);
     if (!appActive) { closeQuickActions(); dismissSheetForRouteExit(); family.unsubscribeRealtime(); return; }
-    if (familyStatus().role) runFamilySync().catch(() => {});
+    // Entering LWVD posts due allowance: after a sync pull when sharing
+    // is on, straight from the cached profile when it is off/local-only.
+    if (familyStatus().role && familyStatus().enabled) runFamilySync().catch(() => {});
+    else requestAllowanceCheck();
     // Pick up any cross-tab change deferred while inactive. If a draft
     // is open this is a no-op: the draft keeps its base revision (see
     // applyPendingSync), so its save still conflict-checks correctly.
@@ -484,7 +776,8 @@ document.addEventListener('focusin', event => {
 });
 function render() {
   applyPendingSync();
-  dismissNotice(); showFloatingNav();
+  if (Date.now() >= allowanceNoticeUntil) dismissNotice();
+  showFloatingNav();
   closeQuickActions();
   // Keep `state` on the money this phone should show: the shared working
   // copy when there is one, otherwise this phone's own saved money while
@@ -528,8 +821,9 @@ function render() {
   if (tab === 'Balance') { editStartingBalance(); return; }
   if (tab === 'Settings') { settings(); return; }
   const payday = effectivePayday(state.payday, state.frequency), days = daysUntil(payday), available = availableBalance(state);
+  const allowanceOn = allowanceIsOn(state);
   const paydayLabel = dateParts(payday) ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${payday}T12:00:00`)) : '';
-  content.innerHTML = `${familyHomeHeader()}<div class="greeting"><h1>Hey, ${escape(state.firstName)}!</h1><p>Your money. Your goals.</p></div>${familyHomeBanners()}<section class="money-story" aria-label="Available to spend"><div class="story"><p>You have</p><p class="balance">${money(available)}</p><p>available to spend right now.</p>${reservedBalance(state) > 0n ? `<p>Plus <span class="numeric">${money(Number(reservedBalance(state)))}</span> saved for your goals.</p>` : ''}</div>${days > 0 ? `<div class="payday-grid"><div class="payday-card"><span class="calendar-icon">${icon('calendar')}</span><div><p>Next paycheck in</p><strong><span class="numeric">${days}</span> ${days === 1 ? 'day' : 'days'}</strong><p class="numeric">${paydayLabel}</p></div></div><div class="daily-card"><p>Aim for about</p><p class="guide"><span class="numeric">${money(dailyGuide(available, days))}</span> a day</p><p>to make your money last.</p></div></div>` : `<div class="payday-prompt ${days !== null ? 'expired' : ''}"><div><span class="calendar-icon">${icon('calendar')}</span><p>${days === null ? 'Set your next payday<br>to see your daily guide.' : days === 0 ? 'Your payday is today.<br>Update your payday to see your daily guide.' : 'Your payday has passed.<br>Update your payday to see your daily guide.'}</p></div><button class="primary" id="set-payday">${days === null ? 'Set Payday' : 'Update Payday'}</button></div>`}</section>${featuredGoal()}${moneyProgressSection()}`;
+  content.innerHTML = `${familyHomeHeader()}<div class="greeting"><h1>Hey, ${escape(state.firstName)}!</h1><p>Your money. Your goals.</p></div>${familyHomeBanners()}<section class="money-story" aria-label="Available to spend"><div class="story"><p>You have</p><p class="balance">${money(available)}</p><p>available to spend right now.</p>${reservedBalance(state) > 0n ? `<p>Plus <span class="numeric">${money(Number(reservedBalance(state)))}</span> saved for your goals.</p>` : ''}</div>${days > 0 ? `<div class="payday-grid"><div class="payday-card"><span class="calendar-icon">${icon('calendar')}</span><div>${allowanceOn ? `<p>Next allowance</p><strong>${money(state.allowanceAmountCents)}</strong><p>${escape(formatPaydayLong(payday))}</p>` : `<p>Next paycheck in</p><strong><span class="numeric">${days}</span> ${days === 1 ? 'day' : 'days'}</strong><p class="numeric">${paydayLabel}</p>`}</div></div><div class="daily-card"><p>Aim for about</p><p class="guide"><span class="numeric">${money(dailyGuide(available, days))}</span> a day</p><p>to make your money last.</p></div></div>` : `<div class="payday-prompt ${days !== null ? 'expired' : ''}"><div><span class="calendar-icon">${icon('calendar')}</span><p>${days === null ? 'Set your next payday<br>to see your daily guide.' : days === 0 ? 'Your payday is today.<br>Update your payday to see your daily guide.' : 'Your payday has passed.<br>Update your payday to see your daily guide.'}</p></div><button class="primary" id="set-payday">${days === null ? 'Set Payday' : 'Update Payday'}</button></div>`}</section>${featuredGoal()}${moneyProgressSection()}`;
   content.querySelector('#featured-goal')?.addEventListener('click', () => { const goal = (state.goals || []).find(g => !g.archived); if (goal) showGoal(goal.id); else { tab = 'Goals'; render(); focusPageStart(); } });
   content.querySelector('#set-payday')?.addEventListener('click', openSettings);
   bindFamilyHome();
@@ -671,7 +965,7 @@ function renderActivityRows() {
   if (!groups.length) {
     list.innerHTML = `<div class="activity-empty"><div class="empty-icon">${icon('activity')}</div><h2>${transactions.length ? 'No matching activity yet.' : 'Your money activity starts here.'}</h2><p>${transactions.length ? 'Try another search or filter.' : 'Money you add and expenses you record will appear here.'}</p></div>`; return;
   }
-  list.innerHTML = groups.map(group => `<section class="activity-group"><h2>${escape(group.label)}</h2><ul>${group.transactions.map(t => `<li><button class="transaction-row" type="button" data-transaction-id="${escape(t.id)}" aria-label="${escape(`View transaction details: ${t.description || t.label}, ${t.type === 'income' ? 'Money In +' : 'Expense −'}${money(t.amountCents)}, ${t.label}`)}"><span class="transaction-icon ${t.type}">${icon(t.type === 'income' ? 'plus' : 'expense')}</span><span class="transaction-text"><strong>${escape(t.description || t.label)}</strong><small>${t.type === 'income' ? 'Money In' : 'Expense'} · ${escape(t.label)}</small></span><strong class="transaction-amount ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amountCents)}</strong><span class="transaction-chevron navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button></li>`).join('')}</ul></section>`).join('');
+  list.innerHTML = groups.map(group => `<section class="activity-group"><h2>${escape(group.label)}</h2><ul>${group.transactions.map(t => `<li><button class="transaction-row" type="button" data-transaction-id="${escape(t.id)}" aria-label="${escape(`View transaction details: ${t.description || t.label}, ${t.type === 'income' ? 'Money In +' : 'Expense −'}${money(t.amountCents)}, ${t.label}${isAutomaticAllowance(t) ? ', Automatic' : ''}`)}"><span class="transaction-icon ${t.type}">${icon(t.type === 'income' ? 'plus' : 'expense')}</span><span class="transaction-text"><strong>${escape(t.description || t.label)}</strong><small>${t.type === 'income' ? 'Money In' : 'Expense'} · ${escape(t.label)}${isAutomaticAllowance(t) ? ' · Automatic' : ''}</small></span><strong class="transaction-amount ${t.type}">${t.type === 'income' ? '+' : '−'}${money(t.amountCents)}</strong><span class="transaction-chevron navigation-chevron" aria-hidden="true">${icon('chevron')}</span></button></li>`).join('')}</ul></section>`).join('');
   list.querySelectorAll('[data-transaction-id]').forEach(button => button.onclick = () => { button.focus({preventScroll:true}); showTransaction(button.dataset.transactionId); });
 }
 function closeAffordability() {
@@ -737,6 +1031,9 @@ const sheetRoot = () => transactionSheet.open ? transactionSheet : (sheetPage ? 
 function bindSheetClose() { sheetRoot().querySelector('[data-sheet-close]').onclick = closeSheet; }
 function closeSheet() {
   dismissNotice();
+  // A posting check deferred while this editor/sheet was open runs once
+  // it has closed (requestAllowanceCheck re-defers if another is open).
+  if (allowanceCheckPending) requestAllowanceCheck();
   if (sheetPage) {
     sheetPage = null;
     applyPendingSync();
@@ -809,10 +1106,23 @@ function openTransactionForm(type, id = null, affordabilityPrice = null) {
 function showTransaction(id) {
   const transaction = (state.transactions || []).find(t => t.id === id); if (!transaction) return;
   const isIncome = transaction.type === 'income';
-  openSheet(`${sheetHeading(isIncome ? 'Money In' : 'Expense')}<div class="sheet-body details-body"><div class="details-centered"><p class="detail-amount ${transaction.type}">${isIncome ? '+' : '−'}${money(transaction.amountCents)}</p><dl class="transaction-details"><dt>Type</dt><dd>${isIncome ? 'Money In' : 'Expense'}</dd><dt>${isIncome ? 'Source' : 'Category'}</dt><dd>${escape(transaction.label)}</dd>${transaction.description ? `<dt>Description</dt><dd>${escape(transaction.description)}</dd>` : ''}<dt>Date</dt><dd class="numeric">${escape(new Intl.DateTimeFormat('en-US', {dateStyle:'medium', timeStyle:'short'}).format(new Date(transaction.createdAt)))}</dd></dl><div class="sheet-actions"><button type="button" class="danger" id="transaction-delete">Delete</button><button type="button" class="primary" id="transaction-edit">Edit</button></div></div></div>`, '#sheet-title', 'details');
-  bindSheetClose(); document.querySelector('#transaction-edit').onclick = () => openTransactionForm(transaction.type, id);
+  const automatic = isAutomaticAllowance(transaction);
+  // A kid phone cannot edit or delete an automatic allowance; a parent
+  // phone keeps Edit/Delete (delete = skip that period for good, the
+  // tombstone blocks re-posting). Local-only keeps Edit/Delete too.
+  const kidLocked = automatic && isKidPhone();
+  const payday = automaticAllowancePayday(transaction);
+  openSheet(`${sheetHeading(isIncome ? 'Money In' : 'Expense')}<div class="sheet-body details-body"><div class="details-centered"><p class="detail-amount ${transaction.type}">${isIncome ? '+' : '−'}${money(transaction.amountCents)}</p><dl class="transaction-details"><dt>Type</dt><dd>${isIncome ? 'Money In' : 'Expense'}</dd><dt>${isIncome ? 'Source' : 'Category'}</dt><dd>${escape(transaction.label)}</dd>${transaction.description ? `<dt>Description</dt><dd>${escape(transaction.description)}</dd>` : ''}${automatic ? `<dt>Payday</dt><dd>${escape(formatPaydayFull(payday))}</dd>` : `<dt>Date</dt><dd class="numeric">${escape(new Intl.DateTimeFormat('en-US', {dateStyle:'medium', timeStyle:'short'}).format(new Date(transaction.createdAt)))}</dd>`}</dl>${automatic ? `<p class="hint automatic-note">Added automatically for payday ${escape(formatPaydayLong(payday))}.</p>` : ''}${kidLocked ? '<p class="hint automatic-note">Mom and Dad set your allowance.</p>' : `<div class="sheet-actions"><button type="button" class="danger" id="transaction-delete">Delete</button><button type="button" class="primary" id="transaction-edit">Edit</button></div>`}</div></div>`, '#sheet-title', 'details');
+  bindSheetClose();
+  if (kidLocked) return;
+  document.querySelector('#transaction-edit').onclick = () => openTransactionForm(transaction.type, id);
   document.querySelector('#transaction-delete').onclick = () => {
-    openSheet(`${sheetHeading('Delete activity?')}<div class="sheet-body"><p>Delete this ${isIncome ? 'money entry' : 'expense'}? Your balance will be updated.</p></div><div class="sheet-actions"><button type="button" id="cancel-delete">Cancel</button><button class="primary danger" type="button" id="confirm-delete">Delete</button></div>`, '#sheet-title', 'confirm', 'goal');
+    const warning = automatic && !usingFamily() && state.allowanceEnabled
+      ? '<p>This allowance will be added again next time you open Violet Dineros, because automatic allowance is on.</p>'
+      : automatic && usingFamily()
+        ? '<p>This allowance will be skipped and will not be added again.</p>'
+        : '';
+    openSheet(`${sheetHeading('Delete activity?')}<div class="sheet-body"><p>Delete this ${isIncome ? 'money entry' : 'expense'}? Your balance will be updated.</p>${warning}</div><div class="sheet-actions"><button type="button" id="cancel-delete">Cancel</button><button class="primary danger" type="button" id="confirm-delete">Delete</button></div>`, '#sheet-title', 'confirm', 'goal');
     bindSheetClose(); document.querySelector('#cancel-delete').onclick = () => showTransaction(id);
     let deleted = false;
     document.querySelector('#confirm-delete').onclick = () => {
@@ -916,7 +1226,7 @@ window.addEventListener('storage', event => {
     if (!familyStatus().role) return;
     pendingFamilyRefresh = true;
     familyDocStale = true;
-    if (appActive && applyPendingSync()) render();
+    if (appActive && applyPendingSync()) { render(); requestAllowanceCheck(); }
     return;
   }
   if (usingFamily()) return;
@@ -928,6 +1238,7 @@ window.addEventListener('storage', event => {
     state = next; lastRaw = raw; pendingRaw = null;
     if (transactionSheet.open || sheetPage) closeSheet();
     render(); announce('Your money information was updated in another tab.');
+    requestAllowanceCheck();
   } catch { if (appActive) showSaveError('Your saved information changed in another tab. Reload before making changes.'); }
 });
 function openSettings() { tab = 'Settings'; render(); focusPageStart(); }
@@ -939,24 +1250,29 @@ gear.onclick = () => {
     exitFamilyView('Settings');
     return;
   }
-  if (tab === 'Settings') { tab = 'Home'; render(); focusPageStart(); } else openSettings();
+  if (tab === 'Settings') { tab = 'Home'; render(); focusPageStart(); requestAllowanceCheck(); } else openSettings();
 };
 window.addEventListener('pageshow', event => {
   if (!appActive) return;
   if (event.persisted) window.LandosTheme?.init();
   render();
+  if (!(familyStatus().role && familyStatus().enabled)) requestAllowanceCheck();
 });
 document.addEventListener('visibilitychange', () => {
   if (!appActive || document.hidden) return;
-  if (familyStatus().role) runFamilySync().catch(() => {});
+  if (familyStatus().role && familyStatus().enabled) runFamilySync().catch(() => {});
+  else requestAllowanceCheck();
   if (state && !familyView && !['Settings', 'Balance'].includes(tab) && !document.querySelector('#transaction-sheet')?.open && !sheetPage) render();
 });
 window.addEventListener('online', () => { if (appActive && familyStatus().role) runFamilySync().catch(() => {}); });
 setInterval(() => { if (appActive && !document.hidden && familyStatus().enabled) runFamilySync().catch(() => {}); }, 300000);
 // Refresh calendar-day guidance while Home remains open across midnight.
-setInterval(() => { if (appActive && state && ['Home', 'Insights'].includes(tab) && !document.hidden && !document.querySelector('#transaction-sheet')?.open && !sheetPage && localToday() !== renderedDay) { renderedDay = localToday(); render(); } }, 30000);
+setInterval(() => { if (appActive && state && ['Home', 'Insights'].includes(tab) && !document.hidden && !document.querySelector('#transaction-sheet')?.open && !sheetPage && localToday() !== renderedDay) { renderedDay = localToday(); render(); requestAllowanceCheck(); } }, 30000);
 let renderedDay = localToday();
 render();
+// First entry: with sharing on, the sync pull above posts after it lands
+// (refreshAfterSync); local-only and sharing-off post from cache now.
+if (!(familyStatus().role && familyStatus().enabled)) requestAllowanceCheck();
 
 function renderInsights() {
   content.innerHTML = `${launcherBack}<section class="insights"><h1>Insights</h1><div class="activity-filters insight-filters" role="group" aria-label="Spending period">${[['budget','Budget Period'],['month','This Month'],['all','All Time']].map(([value,label]) => `<button type="button" data-period="${value}" aria-pressed="${insightFilter === value}">${label}</button>`).join('')}</div><div id="spending-report" aria-live="polite"></div><section class="insight-card small-purchases"><h2>Small Purchases, Big Impact</h2><p>A little purchase can add up. Try a what-if.</p><form id="small-purchase-form"><label for="small-amount">Purchase amount ($)</label><div class="currency-input"><span aria-hidden="true">$</span><input id="small-amount" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${escape(smallAmount)}" aria-describedby="small-result small-hint"></div><label for="small-frequency">How often?</label><select id="small-frequency">${[['daily','Every day'],['weekly','Every week'],['monthly','Every month']].map(([value,label]) => `<option value="${value}" ${smallFrequency === value ? 'selected' : ''}>${label}</option>`).join('')}</select><div id="small-result" aria-live="polite"></div><p id="small-hint" class="hint">Just exploring. Nothing here is saved or changes your money. Yearly estimates use 365 days, 52 weeks, or 12 months.</p></form></section></section>`;
@@ -1045,6 +1361,7 @@ function finishSetup(message = 'Sharing is on.', view = null) {
   render();
   announce(message);
   focusPageStart();
+  requestAllowanceCheck();
 }
 // The ← Home link on every sharing screen.
 content.addEventListener('click', event => {
@@ -1069,6 +1386,9 @@ const freshBlob = profileKey => ({
   balanceCents: 0,
   payday: '',
   frequency: '',
+  allowanceAmountCents: null,
+  allowanceEnabled: false,
+  allowanceStartsOn: '',
   transactions: [],
   goals: [],
 });

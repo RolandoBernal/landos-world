@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { currentBalance } from '../violet-dineros/model.js';
+import { allowanceDeposit, currentBalance, dueAllowancePaydays } from '../violet-dineros/model.js';
 import {
   FAMILY_STORAGE_KEY,
   canApplyChange,
@@ -1199,4 +1199,241 @@ test('replacement backup is filtered by role: sibling hidden, parent retains acc
 
   parent.sync.setRole(null);
   assert.equal(parent.sync.getReplacementBackup(), null, 'no role, no backup');
+});
+
+// --- Automatic Allowance ---------------------------------------------------
+const allowanceBlob = (overrides = {}) => blob({
+  payday: '2026-12-20',
+  frequency: 'weekly',
+  allowanceAmountCents: 1500,
+  allowanceEnabled: true,
+  allowanceStartsOn: '2026-12-20',
+  transactions: [],
+  goals: [],
+  ...overrides,
+});
+const postDue = (device, profileKey, today) => {
+  const copy = device.sync.getWorkingCopy(profileKey);
+  const existing = new Set([
+    ...copy.transactions.map(item => item.id),
+    ...device.sync.getDeletedTransactionIds(profileKey),
+  ]);
+  const due = dueAllowancePaydays(copy, existing, today);
+  if (due.length) {
+    device.sync.applyLocalChange(profileKey, {
+      ...copy,
+      transactions: [...copy.transactions, ...due.map(payday => allowanceDeposit(payday, copy.allowanceAmountCents))],
+    });
+  }
+  return due;
+};
+
+test('allowance profile fields round-trip through row mappers and RPC params', async () => {
+  const row = profileToRow(
+    { firstName: 'Levi', balanceCents: 5000, payday: '2026-12-20', frequency: 'weekly', allowanceAmountCents: 1500, allowanceEnabled: true, allowanceStartsOn: '2026-12-20', version: 1, enteredBy: 'Rolando', lastEditedBy: 'Rolando' },
+    { userId: USER, profileKey: 'levi' },
+  );
+  assert.equal(row.allowance_amount_cents, 1500);
+  assert.equal(row.allowance_enabled, true);
+  assert.equal(row.allowance_starts_on, '2026-12-20');
+  const profile = rowToProfile(row);
+  assert.equal(profile.allowanceAmountCents, 1500);
+  assert.equal(profile.allowanceEnabled, true);
+  assert.equal(profile.allowanceStartsOn, '2026-12-20');
+  // A row from before the migration has no allowance columns: off.
+  const legacy = rowToProfile({ first_name: 'Levi', starting_balance_cents: 5000, payday: null, frequency: '', version: 1 });
+  assert.equal(legacy.allowanceAmountCents, null);
+  assert.equal(legacy.allowanceEnabled, false);
+  assert.equal(legacy.allowanceStartsOn, '');
+
+  const rpcCalls = [];
+  const db = makeDb();
+  const parent = makeDevice(db, { hooks: { onRpc: (name, params) => rpcCalls.push([name, params]) } });
+  parent.sync.seedFromLocal('levi', allowanceBlob());
+  await parent.sync.syncNow();
+  assert.equal(db.lwvd_profiles[0].allowance_amount_cents, 1500, 'seed insert carries the fields');
+  parent.sync.applyLocalChange('levi', { ...parent.sync.getWorkingCopy('levi'), allowanceAmountCents: 2000 });
+  await parent.sync.syncNow();
+  const profileRpc = rpcCalls.filter(([name]) => name.includes('_profile_')).at(-1);
+  assert.equal(profileRpc[1].p_allowance_amount_cents, 2000);
+  assert.equal(profileRpc[1].p_allowance_enabled, true);
+  assert.equal(profileRpc[1].p_allowance_starts_on, '2026-12-20');
+  assert.equal(db.lwvd_profiles[0].allowance_amount_cents, 2000);
+});
+
+test('old blob without allowance fields seeds with the feature off', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', blob({ transactions: [], goals: [] }));
+  const copy = parent.sync.getWorkingCopy('levi');
+  assert.equal(copy.allowanceAmountCents, null);
+  assert.equal(copy.allowanceEnabled, false);
+  assert.equal(copy.allowanceStartsOn, '');
+  assert.equal(db.lwvd_profiles[0].allowance_enabled, false);
+  assert.deepEqual(postDue(parent, 'levi', '2027-01-10'), []);
+});
+
+test('parent and kid phones posting the same payday dedupe to one deposit', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // Both open on payday before either syncs: identical deterministic rows.
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-20'), ['2026-12-20']);
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-20'), ['2026-12-20']);
+  await parent.sync.syncNow();
+  await kid.sync.syncNow();
+  await parent.sync.syncNow();
+
+  const rows = db.lwvd_transactions.filter(row => row.id === 'allowance-2026-12-20');
+  assert.equal(rows.length, 1, 'exactly one deposit in the cloud');
+  assert.equal(rows[0].amount_cents, 1500);
+  assert.equal(kid.sync.getConflicts().length, 0, 'identical content is not a conflict');
+  assert.equal(parent.sync.getConflicts().length, 0);
+  assert.equal(currentBalance(kid.sync.getWorkingCopy('levi')), 6500);
+  assert.equal(currentBalance(parent.sync.getWorkingCopy('levi')), 6500);
+  // Catch-up after a month closed posts each missed Sunday once.
+  assert.deepEqual(postDue(kid, 'levi', '2027-01-10'), ['2026-12-27', '2027-01-03', '2027-01-10']);
+  await kid.sync.syncNow();
+  assert.deepEqual(postDue(kid, 'levi', '2027-01-10'), [], 'nothing re-posts');
+});
+
+test('amount changed while a phone was offline becomes a conflict, never a double', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // Kid phone posts offline at the old amount; parent raises the amount
+  // and posts the same payday at the new amount, syncing first.
+  postDue(kid, 'levi', '2026-12-20');
+  parent.sync.applyLocalChange('levi', { ...parent.sync.getWorkingCopy('levi'), allowanceAmountCents: 2000 });
+  postDue(parent, 'levi', '2026-12-20');
+  await parent.sync.syncNow();
+  await kid.sync.syncNow();
+
+  const rows = db.lwvd_transactions.filter(row => row.id === 'allowance-2026-12-20');
+  assert.equal(rows.length, 1, 'still one deposit');
+  assert.equal(rows[0].amount_cents, 2000);
+  const conflicts = kid.sync.getConflicts();
+  assert.equal(conflicts.length, 1, 'a human chooses, nothing silently doubles');
+  assert.equal(conflicts[0].entity, 'transaction');
+  assert.equal(conflicts[0].local.amountCents, 1500);
+  assert.equal(conflicts[0].remote.amountCents, 2000);
+});
+
+test('parent-deleted allowance stays skipped on every phone', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+  postDue(parent, 'levi', '2026-12-20');
+  await parent.sync.syncNow();
+  await kid.sync.syncNow();
+
+  // Parent deletes the deposit: skip this period for good.
+  const parentCopy = parent.sync.getWorkingCopy('levi');
+  parent.sync.applyLocalChange('levi', {
+    ...parentCopy,
+    transactions: parentCopy.transactions.filter(item => item.id !== 'allowance-2026-12-20'),
+  });
+  await parent.sync.syncNow();
+  await kid.sync.syncNow();
+
+  assert.deepEqual(kid.sync.getDeletedTransactionIds('levi'), ['allowance-2026-12-20']);
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-26'), [], 'skipped payday never re-posts');
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-26'), []);
+  assert.equal(currentBalance(kid.sync.getWorkingCopy('levi')), 5000);
+  // Later paydays still post normally.
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-27'), ['2026-12-27']);
+});
+
+test('known limitation: schedule changed while a phone is offline posts two visible deposits', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // Parent moves payday Sunday -> Monday (restart: first Monday after
+  // today) while the kid phone is offline on the old Sunday schedule.
+  parent.sync.applyLocalChange('levi', {
+    ...parent.sync.getWorkingCopy('levi'),
+    payday: '2026-12-21',
+    allowanceStartsOn: '2026-12-21',
+  });
+  await parent.sync.syncNow();
+  // Kid phone opens Sunday offline and posts; parent phone posts Monday.
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-20'), ['2026-12-20']);
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-21'), ['2026-12-21']);
+  await parent.sync.syncNow();
+  await kid.sync.syncNow();
+  await parent.sync.syncNow();
+
+  // Two deposits for one week, both visible: dedupe cannot merge
+  // different IDs. This is the documented limitation, not a silent loss.
+  const ids = parent.sync.getWorkingCopy('levi').transactions.map(item => item.id).sort();
+  assert.deepEqual(ids, ['allowance-2026-12-20', 'allowance-2026-12-21']);
+  // Parent deletes the extra; the tombstone keeps it deleted everywhere.
+  const copy = parent.sync.getWorkingCopy('levi');
+  parent.sync.applyLocalChange('levi', {
+    ...copy,
+    transactions: copy.transactions.filter(item => item.id !== 'allowance-2026-12-20'),
+  });
+  await parent.sync.syncNow();
+  await kid.sync.syncNow();
+  assert.deepEqual(
+    kid.sync.getWorkingCopy('levi').transactions.map(item => item.id),
+    ['allowance-2026-12-21'],
+  );
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-27'), [], 'deleted extra never re-posts');
+});
+
+test('allowance fields survive combine (family wins) and replace (this phone wins)', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  const localDifferent = allowanceBlob({ allowanceAmountCents: 999, allowanceEnabled: false, allowanceStartsOn: '' });
+  const plan = kid.sync.planCombine('levi', localDifferent);
+  assert.equal(plan.profileDiffers, true, 'allowance difference surfaces the choice');
+  kid.sync.combineFromLocal('levi', localDifferent);
+  let copy = kid.sync.getWorkingCopy('levi');
+  assert.equal(copy.allowanceAmountCents, 1500, 'combine keeps the family allowance');
+  assert.equal(copy.allowanceEnabled, true);
+  assert.equal(copy.allowanceStartsOn, '2026-12-20');
+
+  kid.sync.replaceFromLocal('levi', allowanceBlob({ allowanceAmountCents: 2500, allowanceStartsOn: '2026-12-27' }));
+  copy = kid.sync.getWorkingCopy('levi');
+  assert.equal(copy.allowanceAmountCents, 2500, 'replace carries this phone allowance');
+  assert.equal(copy.allowanceStartsOn, '2026-12-27');
+  await kid.sync.syncNow();
+  assert.equal(db.lwvd_profiles[0].allowance_amount_cents, 2500);
+  assert.equal(db.lwvd_profiles[0].allowance_starts_on, '2026-12-27');
+  await parent.sync.syncNow();
+  assert.equal(parent.sync.getWorkingCopy('levi').allowanceAmountCents, 2500);
+});
+
+test('profile conflict carries allowance fields on both sides', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  parent.sync.applyLocalChange('levi', { ...parent.sync.getWorkingCopy('levi'), allowanceAmountCents: 2000 });
+  await parent.sync.syncNow();
+  // Kid phone, still on the old profile version, edits the name.
+  kid.sync.applyLocalChange('levi', { ...kid.sync.getWorkingCopy('levi'), firstName: 'Levi B' });
+  await kid.sync.syncNow();
+
+  const conflicts = kid.sync.getConflicts();
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].entity, 'profile');
+  assert.equal(conflicts[0].remote.allowanceAmountCents, 2000);
+  assert.equal(conflicts[0].local.allowanceAmountCents, 1500);
+  assert.equal(conflicts[0].local.allowanceEnabled, true);
+  kid.sync.resolveConflict(conflicts[0].id, 'family');
+  const copy = kid.sync.getWorkingCopy('levi');
+  assert.equal(copy.allowanceAmountCents, 2000, 'family allowance kept after resolution');
+  assert.equal(copy.allowanceStartsOn, '2026-12-20');
 });

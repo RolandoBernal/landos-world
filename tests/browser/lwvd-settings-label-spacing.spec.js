@@ -2,7 +2,8 @@ import { test, expect } from '@playwright/test';
 
 // Chief, 2026-12-16: LWVD Settings labels sat ~2px above their field
 // boxes and looked awful. Every Settings row label (First name,
-// Starting Balance, Next payday, Pay frequency) keeps a measured 8px
+// Starting Balance, Next payday, Pay frequency, Allowance amount)
+// keeps a measured 8px
 // of breathing room above its field, with the row icon still centered.
 const key = 'lando-world:lwvd:v1';
 const seed = { firstName: 'Violet', balanceCents: 10000, payday: '2026-12-27', frequency: 'biweekly', onboarded: true };
@@ -12,6 +13,7 @@ const rows = [
   ['Starting Balance', '.balance-setting .setting-label', '.balance-setting strong'],
   ['Next payday', 'label[for="payday"]', '#payday'],
   ['Pay frequency', '#frequency-label', '#frequency'],
+  ['Allowance amount', 'label[for="allowance-amount"]', '#allowance-amount'],
 ];
 
 for (const theme of ['light', 'dark']) {
@@ -43,7 +45,7 @@ for (const theme of ['light', 'dark']) {
         return Math.abs((icon.top + icon.height / 2) - (r.top + r.height / 2));
       }),
     );
-    expect(iconOffsets).toHaveLength(4);
+    expect(iconOffsets).toHaveLength(5);
     for (const offset of iconOffsets) expect(offset).toBeLessThanOrEqual(1);
   });
 }
