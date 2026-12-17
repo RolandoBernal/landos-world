@@ -117,7 +117,9 @@ test('shipped surface: family-ui precached, allowlisted, privacy updated', () =>
   assert.match(privacy, /Violet Dineros Family Sharing/);
   assert.match(privacy, /off unless it is turned on/);
   assert.match(privacy, /Money Progress \(points and levels\) stays on the device/);
-  assert.match(privacy, /Effective date: December 15, 2026/);
+  assert.match(privacy, /Effective date: December 17, 2026/);
+  assert.match(privacy, /allowance amount and schedule/);
+  assert.match(privacy, /allowance entries added automatically on payday/);
 });
 
 test('app wiring: opt-in gates, no dropdown role choice, triggers present', () => {
@@ -159,4 +161,45 @@ test('conflict choices: rounded buttons stack full-width, never side by side', (
   const css = read('violet-dineros/styles.css');
   assert.match(css, /\.family-switcher--stack\{flex-direction:column\}/);
   assert.match(css, /\.family-switcher--stack button\{flex:none;width:100%\}/);
+});
+
+test('conflict differences name automatic allowance in plain words', () => {
+  const profile = {
+    profileKey: 'levi', entity: 'profile', entityId: 'levi',
+    local: { firstName: 'Levi', balanceCents: 5000, payday: '2026-12-20', frequency: 'weekly', allowanceAmountCents: null, allowanceEnabled: false, allowanceStartsOn: '' },
+    remote: { firstName: 'Levi', balanceCents: 5000, payday: '2026-12-20', frequency: 'weekly', allowanceAmountCents: 1500, allowanceEnabled: true, allowanceStartsOn: '2026-12-20', version: 2 },
+  };
+  assert.deepEqual(conflictDifferences(profile, money), [
+    { label: 'Automatic Allowance', family: '$15.00 every Sunday, on', mine: 'off' },
+  ]);
+  const amountOnly = {
+    ...profile,
+    local: { ...profile.remote, allowanceAmountCents: 2000 },
+    remote: { ...profile.remote },
+  };
+  assert.deepEqual(conflictDifferences(amountOnly, money), [
+    { label: 'Automatic Allowance', family: '$15.00 every Sunday, on', mine: '$20.00 every Sunday, on' },
+  ]);
+});
+
+test('automatic allowance migration: columns, overload, legacy guard, grants', () => {
+  const sql = read('supabase/migrations/202612170001_lwvd_automatic_allowance.sql');
+  assert.match(sql, /add column if not exists allowance_amount_cents bigint/);
+  assert.match(sql, /check \(allowance_amount_cents is null or allowance_amount_cents > 0\)/);
+  assert.match(sql, /add column if not exists allowance_enabled boolean not null default false/);
+  assert.match(sql, /add column if not exists allowance_starts_on date/);
+  // New overload carries the three parameters; the old signature remains.
+  assert.match(sql, /p_allowance_amount_cents bigint,\s+p_allowance_enabled boolean,\s+p_allowance_starts_on date/);
+  assert.equal((sql.match(/create or replace function public\.update_lwvd_profile_with_version/g) || []).length, 2);
+  // Legacy guard: schedule change while on raises the deterministic code.
+  assert.match(sql, /current_profile\.allowance_enabled/);
+  assert.match(sql, /is distinct from p_payday/);
+  assert.match(sql, /using errcode = '23514'/);
+  // Both overloads: security definer, empty search_path, authenticated only.
+  assert.equal((sql.match(/security definer/g) || []).length, 2);
+  assert.equal((sql.match(/set search_path = ''/g) || []).length, 2);
+  assert.equal((sql.match(/grant execute on function public\.update_lwvd_profile_with_version/g) || []).length, 2);
+  assert.doesNotMatch(sql, /grant execute[^;]*to (anon|public)/);
+  // No data is touched by the migration itself.
+  assert.doesNotMatch(sql, /^\s*(insert into|delete from)/im);
 });
