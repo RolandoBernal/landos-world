@@ -168,6 +168,11 @@ body.lwvd-document{min-height:100vh;min-height:100dvh;background:inherit}
 .lwvd-scope .setting-row .setting-icon{width:40px;height:40px;flex-shrink:0}
 .lwvd-scope .setting-row>div:not(.setting-icon){flex:1;min-width:0;display:grid;gap:2px}
 .lwvd-scope .setting-row label,.lwvd-scope .balance-setting .setting-label{margin:0;line-height:1.25;font-size:.82rem}
+/* Label breathing room: 6px margin + the row's 2px grid gap = 8px above
+   the field (Chief, 2026-12-16: labels sat on top of the field boxes).
+   Margin, not a bigger grid gap, so the frequency panel's
+   toggle-to-options spacing stays as shipped in PR #311. */
+.lwvd-scope .setting-row label,.lwvd-scope .setting-row .setting-label{margin-bottom:6px}
 .lwvd-scope .setting-row input,.lwvd-scope .setting-row select,.lwvd-scope .balance-setting strong{min-height:44px;padding:5px 0;font-size:.9rem}
 .lwvd-scope .balance-setting strong{display:flex;align-items:center}
 .lwvd-scope .balance-setting>span:last-child{flex-shrink:0}
