@@ -1437,3 +1437,30 @@ test('profile conflict carries allowance fields on both sides', async () => {
   assert.equal(copy.allowanceAmountCents, 2000, 'family allowance kept after resolution');
   assert.equal(copy.allowanceStartsOn, '2026-12-20');
 });
+
+test('parent deletes a never-synced deposit: skip survives sync, never re-posts', async () => {
+  const db = makeDb();
+  const parent = await seedFamily(db, 'levi', allowanceBlob());
+  const kid = makeDevice(db, { role: 'levi', identity: 'Levi' });
+  await kid.sync.syncNow();
+
+  // Payday deposit posts on the parent phone while offline (insert queued,
+  // never attempted), and the parent deletes it before any sync. A plain
+  // insert+delete would cancel out entirely and the allowance would
+  // re-post next open; a deterministic allowance ID must keep its skip.
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-20'), ['2026-12-20']);
+  const copy = parent.sync.getWorkingCopy('levi');
+  parent.sync.applyLocalChange('levi', { ...copy, transactions: [] });
+  assert.ok(parent.sync.getDeletedTransactionIds('levi').includes('allowance-2026-12-20'),
+    'deleted ID visible to the posting check before sync');
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-20'), [], 'no re-post before sync');
+
+  await parent.sync.syncNow();
+  const row = db.lwvd_transactions.find(item => item.id === 'allowance-2026-12-20');
+  assert.ok(row?.deleted_at, 'tombstone row lands in the cloud');
+  assert.deepEqual(postDue(parent, 'levi', '2026-12-20'), [], 'no re-post after sync');
+
+  await kid.sync.syncNow();
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-20'), [], 'kid phone honors the skip');
+  assert.deepEqual(postDue(kid, 'levi', '2026-12-27'), ['2026-12-27'], 'later payday still posts');
+});

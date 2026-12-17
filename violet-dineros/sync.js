@@ -19,6 +19,7 @@
 import {
   currentBalance,
   dateParts,
+  isAutomaticAllowance,
   reservedBalance,
   validAllowanceFields,
   validGoals,
@@ -413,7 +414,28 @@ export function createFamilySync({
         );
         acct.queue = acct.queue.filter(op => !entityOps.includes(op));
         if (!entityOps.some(op => op.attempted)) {
-          return null; // never sent: insert+delete cancels out entirely
+          // Never sent: insert+delete cancels out entirely — except a
+          // deterministic allowance deposit, where deleting means "skip
+          // this payday for good". Cancelling would erase the skip and
+          // the deposit would re-post next open, so the tombstone itself
+          // is inserted: every phone pulls it and honors the skip. (If
+          // another phone already posted that payday, the insert hits
+          // 23505 and surfaces as a conflict for the parent to resolve.)
+          if (entity !== 'transaction' || !isAutomaticAllowance({ id: entityId })) return null;
+          const skip = {
+            id: createId(),
+            accountId,
+            profileKey,
+            entity,
+            entityId,
+            type: 'insert',
+            payload: clone(payload),
+            baseVersion: 0,
+            state: 'pending',
+            createdAt: now(),
+          };
+          acct.queue.push(skip);
+          return skip;
         }
         // The insert was attempted and failed transiently: it may have
         // landed with the response lost. Preserve the deletion intent as
@@ -490,7 +512,11 @@ export function createFamilySync({
       const existing = findOp(acct, profileKey, entity, entityId);
       if (existing?.type === 'insert') {
         enqueue(acct, accountId, profileKey, entity, entityId, 'soft-delete', next, baseVersion);
-        setEntity(cache, entity, entityId, null); // queue reconciles: cancel, or tombstone if attempted
+        // Queue reconciles: cancel, or tombstone if attempted. An
+        // allowance skip keeps its cache tombstone so the posting check
+        // sees it before and after the tombstone row syncs.
+        const keepSkip = entity === 'transaction' && isAutomaticAllowance(next);
+        setEntity(cache, entity, entityId, keepSkip ? clone(next) : null);
         return;
       }
       setEntity(cache, entity, entityId, clone(next));
@@ -625,8 +651,23 @@ export function createFamilySync({
   function getDeletedTransactionIds(profileKey) {
     assertProfileKey(profileKey);
     if (doc.role && doc.role !== 'parent' && doc.role !== profileKey) return [];
-    const cache = account()?.profiles[profileKey];
-    return cache ? cache.transactions.filter(tx => tx.deletedAt).map(tx => tx.id) : [];
+    const acct = account();
+    if (!acct) return [];
+    const ids = new Set(
+      (acct.profiles[profileKey]?.transactions || []).filter(tx => tx.deletedAt).map(tx => tx.id),
+    );
+    // A deletion still in the queue (or held in a conflict) counts too:
+    // the posting check must not re-post what a parent already skipped.
+    for (const op of acct.queue) {
+      if (op.profileKey === profileKey && op.entity === 'transaction' && op.payload?.deletedAt) {
+        ids.add(op.entityId);
+      }
+    }
+    for (const conflict of acct.conflicts) {
+      if (conflict.profileKey !== profileKey || conflict.entity !== 'transaction') continue;
+      if (conflict.local?.deletedAt || conflict.remote?.deletedAt) ids.add(conflict.entityId);
+    }
+    return [...ids];
   }
 
   const candidateTransaction = (tx, existing) => ({
