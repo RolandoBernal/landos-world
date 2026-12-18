@@ -1,14 +1,15 @@
 (() => {
-  // LSA — Levi's School Agenda, Phase 2 shell + Settings.
+  // LSA — Levi's School Agenda, Phase 3 views + Settings.
   //
-  // Parent/setup-facing configuration on top of the Phase 1 engine
-  // (window.LandoLSA): the agenda source link and which parsed classes are
-  // Levi's (with teacher label and optional period), persisted locally on
-  // this device only. The link is user-entered configuration — it is never
-  // hardcoded here or anywhere in this repo (spec §4/§8). Class selection
-  // defaults to everything chosen and anything turned off stays listed in
-  // Settings with a visible count, so a subject never silently disappears
-  // (spec §6); agenda views arrive in a later phase.
+  // My week / Today / History / Settings on top of the Phase 1 engine
+  // (window.LandoLSA) and the Phase 2 settings: the agenda source link
+  // and which parsed classes are Levi's (with teacher label and optional
+  // period), persisted locally on this device only. The link is
+  // user-entered configuration — it is never hardcoded here or anywhere
+  // in this repo (spec §4/§8). Class selection defaults to everything
+  // chosen and anything turned off stays listed with a visible count, so
+  // a subject never silently disappears (spec §6). Guided review and
+  // Sunday notifications are later phases and are not implemented here.
 
   const SETTINGS_KEY = 'lando-world:levi-school-agenda:settings:v1';
   const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -205,12 +206,202 @@
     return next;
   }
 
+  // ------------------------------------------------------- view model --
+  // Pure helpers for the Phase 3 views (My week / Today / History), kept
+  // DOM-free so unit tests can pin the date and state logic. Teacher
+  // wording is always presented verbatim; nothing here invents a label,
+  // date, or deadline the document did not state.
+
+  const WEEKDAYS = [
+    { id: 'monday', label: 'Monday', short: 'Mon' },
+    { id: 'tuesday', label: 'Tuesday', short: 'Tue' },
+    { id: 'wednesday', label: 'Wednesday', short: 'Wed' },
+    { id: 'thursday', label: 'Thursday', short: 'Thu' },
+    { id: 'friday', label: 'Friday', short: 'Fri' },
+  ];
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function localIsoDate(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function addDaysIso(iso, days) {
+    const [year, month, day] = String(iso).split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day + days));
+    return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+  }
+
+  // Monday-Friday id for a local date, or null on the weekend.
+  function weekdayIdForDate(date) {
+    const day = (date instanceof Date ? date : new Date(date)).getDay();
+    return day >= 1 && day <= 5 ? WEEKDAYS[day - 1].id : null;
+  }
+
+  function dateFromIso(iso) {
+    const [year, month, day] = String(iso).split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+
+  function formatIsoDate(iso, options) {
+    if (!iso) return '';
+    return dateFromIso(iso).toLocaleDateString(undefined, options);
+  }
+
+  // "December 14–18, 2026" / "December 29, 2026 – January 2, 2027".
+  function formatWeekRange(week) {
+    const start = week?.mondayIso || week?.weekStartIso;
+    const end = week?.fridayIso || week?.weekEndIso;
+    if (!start) return '';
+    if (!end || end === start) {
+      return formatIsoDate(start, { month: 'long', day: 'numeric', year: 'numeric' });
+    }
+    const startDate = dateFromIso(start);
+    const endDate = dateFromIso(end);
+    if (startDate.getFullYear() === endDate.getFullYear()
+      && startDate.getMonth() === endDate.getMonth()) {
+      const month = startDate.toLocaleDateString(undefined, { month: 'long' });
+      return `${month} ${startDate.getDate()}–${endDate.getDate()}, ${startDate.getFullYear()}`;
+    }
+    if (startDate.getFullYear() === endDate.getFullYear()) {
+      const from = startDate.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+      const to = endDate.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+      return `${from} – ${to}, ${startDate.getFullYear()}`;
+    }
+    const from = formatIsoDate(start, { month: 'long', day: 'numeric', year: 'numeric' });
+    const to = formatIsoDate(end, { month: 'long', day: 'numeric', year: 'numeric' });
+    return `${from} – ${to}`;
+  }
+
+  // The five dated days of a week, or bare weekday names when the
+  // document's dates could not be read (never guessed dates).
+  function weekDays(week) {
+    return WEEKDAYS.map((weekday, index) => ({
+      ...weekday,
+      iso: week?.mondayIso ? addDaysIso(week.mondayIso, index) : null,
+    }));
+  }
+
+  // Subjects paired with their saved class choice. Chosen classes are the
+  // personalized views; turned-off classes are counted, never vanished.
+  function weekClasses(week, settings) {
+    const options = classOptions(week?.subjects || [], settings);
+    const byKey = new Map(options.map((option) => [option.key, option]));
+    const classes = [];
+    const seen = new Set();
+    (week?.subjects || []).forEach((subject) => {
+      const key = classKey(subject?.name);
+      if (!key || seen.has(key) || !byKey.has(key)) return;
+      seen.add(key);
+      classes.push({ subject, option: byKey.get(key) });
+    });
+    return {
+      classes,
+      chosen: classes.filter((entry) => entry.option.selected),
+      turnedOff: classes.filter((entry) => !entry.option.selected),
+    };
+  }
+
+  // Earlier weeks from the loaded document, newest first as published.
+  // The saved on-device copy keeps only the current week, so a cached
+  // outcome honestly has no past weeks to offer.
+  function pastWeeks(outcome) {
+    if (!outcome || outcome.sourceMatches === false) return [];
+    return (outcome.weeks || []).slice(1);
+  }
+
+  // Where "today" sits relative to a week: the Today view must never
+  // present another week's entries as today's.
+  function todayState(week, now) {
+    const iso = localIsoDate(now);
+    const weekdayId = weekdayIdForDate(now);
+    if (!weekdayId) return { kind: 'weekend', iso, weekdayId: null };
+    if (!week?.mondayIso) return { kind: 'unknown-dates', iso, weekdayId };
+    if (iso < week.mondayIso) return { kind: 'before-week', iso, weekdayId };
+    if (iso > (week.fridayIso || addDaysIso(week.mondayIso, 4))) {
+      return { kind: 'after-week', iso, weekdayId };
+    }
+    return { kind: 'in-week', iso, weekdayId };
+  }
+
+  // One honest state for the whole agenda, driving every view's banners.
+  // `assessment` comes from the engine when available.
+  function agendaState({ settings, outcome, loading, assessment }) {
+    if (!settings?.sourceUrl) return { kind: 'no-source' };
+    if (loading && !outcome) return { kind: 'loading' };
+    if (!outcome) return { kind: 'not-loaded' };
+    if (outcome.sourceMatches === false) return { kind: 'source-mismatch', outcome };
+    if (outcome.status === 'unavailable') return { kind: 'unavailable', outcome };
+    const week = outcome.currentWeek;
+    if (!week || !(week.subjects || []).length) {
+      return { kind: 'source-order', outcome };
+    }
+    return {
+      kind: 'ready',
+      outcome,
+      week,
+      fromCache: Boolean(outcome.fromCache),
+      freshness: assessment?.state || 'unknown-dates',
+    };
+  }
+
+  // Extractive highlights for the chosen classes only. The engine returns
+  // verbatim excerpts; the class display name is the only substitution.
+  function weekHighlights(engine, week, settings) {
+    if (!engine?.extractHighlights || !week) return [];
+    const { chosen } = weekClasses(week, settings);
+    const chosenByHeading = new Map(
+      chosen.map((entry) => [entry.subject.name, entry.option.className]),
+    );
+    return engine.extractHighlights(week).highlights
+      .filter((highlight) => chosenByHeading.has(highlight.subject))
+      .map((highlight) => ({
+        ...highlight,
+        className: chosenByHeading.get(highlight.subject),
+      }));
+  }
+
+  // Subject icon/color treatment from the approved reference, keyed by
+  // plain subject-name words. Presentation only.
+  function subjectVisual(className) {
+    const name = String(className || '').toLowerCase();
+    if (/\b(math|algebra|geometry|calculus|statistics)\b/.test(name)) return 'math';
+    if (/\b(science|biology|chemistry|physics|earth|life science)\b/.test(name)) return 'science';
+    if (/\b(english|ela|reading|writing|literature|language arts)\b/.test(name)) return 'ela';
+    if (/\b(social|history|geography|civics|government|economics)\b/.test(name)) return 'social';
+    if (/\b(spanish|french|german|latin|mandarin|español)\b/.test(name)) return 'spanish';
+    if (/\b(art|drawing|painting|ceramics)\b/.test(name)) return 'art';
+    if (/\b(music|band|choir|orchestra)\b/.test(name)) return 'music';
+    if (/\b(pe|gym|physical|health|fitness)\b/.test(name)) return 'pe';
+    if (/\b(tech|computer|coding|stem|robotics|engineering)\b/.test(name)) return 'tech';
+    return 'default';
+  }
+
   // ---------------------------------------------------------------- UI --
 
   function escapeHtml(value) {
     return String(value ?? '')
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Keyword emphasis is presentation only (spec §5): the teacher's words
+  // are unchanged, matched words are simply marked.
+  const KEYWORD_PATTERN = /\b(quiz|quizzes|test|tests|assessment|assessments|exam|exams|due|bring|pack|charge|charged|charging|deadline|project|presentation|field trip|permission slip|sign-up|signup)\b/gi;
+
+  function richText(value) {
+    return escapeHtml(value).replace(KEYWORD_PATTERN, '<mark>$1</mark>');
+  }
+
+  function paragraphsHtml(paragraphs, fallbackText) {
+    const texts = (paragraphs || [])
+      .map((paragraph) => (typeof paragraph === 'string' ? paragraph : paragraph?.text))
+      .filter(Boolean);
+    const list = texts.length ? texts : (fallbackText ? [fallbackText] : []);
+    return list.map((text) => `<p class="lsa_entry_text">${richText(text)}</p>`).join('');
   }
 
   function formatFetchedAt(iso) {
@@ -221,6 +412,38 @@
     const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     return `${day} ${time}`;
   }
+
+  const ICON_PATHS = {
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path>',
+    sun: '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>',
+    history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path>',
+    gear: '<circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>',
+    book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>',
+    calculator: '<rect x="4" y="2" width="16" height="20" rx="2"></rect><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h.01M16 19h.01"></path>',
+    flask: '<path d="M10 2v6L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 8V2"></path><path d="M8.5 2h7M7 15h10"></path>',
+    globe: '<circle cx="12" cy="12" r="10"></circle><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>',
+    palette: '<circle cx="12" cy="12" r="10"></circle><circle cx="8.5" cy="10.5" r="1"></circle><circle cx="12" cy="7.5" r="1"></circle><circle cx="15.5" cy="10.5" r="1"></circle><path d="M12 22a2.5 2.5 0 0 1 0-5h2a4 4 0 0 0 4-4"></path>',
+    music: '<path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle>',
+    activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>',
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"></path>',
+    flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><path d="M4 22v-7"></path>',
+    clock: '<circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path>',
+    check: '<path d="M20 6 9 17l-5-5"></path>',
+    alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><path d="M12 9v4M12 17h.01"></path>',
+    refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path>',
+    chevron: '<path d="m9 18 6-6-6-6"></path>',
+  };
+
+  function icon(name, className = '') {
+    return `<svg class="lsa_icon ${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ICON_PATHS.book}</svg>`;
+  }
+
+  const SUBJECT_ICONS = {
+    ela: 'book', math: 'calculator', science: 'flask', social: 'globe',
+    spanish: 'message', art: 'palette', music: 'music', pe: 'activity',
+    tech: 'cpu', default: 'book',
+  };
 
   function init() {
     const root = document.getElementById('levi-school-agenda-root');
@@ -235,11 +458,14 @@
     } catch {
       storageOk = false;
     }
-    let tab = 'agenda';
+    let tab = 'week';
     let outcome = null;
     let loading = false;
     let notice = '';
     let noticeKind = 'info';
+    let selectedDay = weekdayIdForDate(new Date()) || 'monday';
+    let historyIndex = null;
+    const expandedNotes = new Set();
 
     function persist() {
       try {
@@ -262,6 +488,15 @@
 
     function options() {
       return classOptions(subjects(), settings);
+    }
+
+    function assessment() {
+      if (!engine || !outcome?.currentWeek) return null;
+      return engine.assessWeek(outcome.currentWeek, engine.targetMondayFor(new Date()));
+    }
+
+    function state() {
+      return agendaState({ settings, outcome, loading, assessment: assessment() });
     }
 
     async function loadAgenda() {
@@ -297,95 +532,425 @@
       }
     }
 
-    function statusLines() {
-      const lines = [];
-      if (!settings.sourceUrl) {
-        return {
-          title: 'Not set up yet',
-          lines: ['A parent adds the school agenda link in Settings. '
-            + 'Then LSA loads the current week and Levi’s classes can be chosen.'],
-        };
-      }
-      if (loading) return { title: 'Loading the agenda…', lines: [] };
-      if (!outcome) {
-        return { title: 'Agenda not loaded yet', lines: ['Tap Refresh agenda to load it.'] };
-      }
-      if (outcome.status === 'unavailable') {
-        return {
-          title: 'The agenda could not be loaded',
-          lines: [
-            outcome.error?.message || 'Check the agenda link in Settings, then try again.',
-            'Ask Mom or Dad to check the agenda link if it keeps failing.',
-          ],
-        };
-      }
-      if (sourceMismatch()) {
-        return {
-          title: 'The agenda could not be loaded',
-          lines: [
-            outcome.error?.message || 'Check the agenda link in Settings, then try again.',
-            'The agenda saved on this device came from a different link, so it is not '
-              + 'shown here and its classes cannot be chosen. Ask Mom or Dad to check '
-              + 'the agenda link if it keeps failing.',
-          ],
-        };
-      }
-      const week = outcome.currentWeek;
-      const title = week?.label || 'Agenda loaded';
-      if (outcome.fromCache) {
-        lines.push(`Couldn’t refresh, so this is the last agenda saved on this device`
-          + `${outcome.fetchedAt ? `, fetched ${formatFetchedAt(outcome.fetchedAt)}` : ''}.`);
-      } else if (outcome.fetchedAt) {
-        lines.push(`Agenda fetched ${formatFetchedAt(outcome.fetchedAt)}.`);
-      }
-      if (week && engine) {
-        const assessment = engine.assessWeek(week, engine.targetMondayFor(new Date()));
-        if (assessment.state === 'stale') {
-          lines.push('This agenda hasn’t been updated for next week yet.');
-        } else if (assessment.state === 'unknown-dates') {
-          lines.push('The week’s dates could not be read, so check the original if this looks old.');
-        }
-      }
-      if (outcome.status === 'source-order' || !subjects().length) {
-        lines.push('The agenda loaded, but its classes could not be read from the document format. '
-          + 'The original document is still one tap away.');
-      } else {
-        const opts = options();
-        const chosen = opts.filter((option) => option.selected).length;
-        lines.push(`${opts.length} ${opts.length === 1 ? 'class' : 'classes'} found · `
-          + `${chosen} chosen for Levi.`);
-        if (chosen < opts.length) {
-          lines.push(`${opts.length - chosen} turned off in Settings — `
-            + 'they stay listed there and can be turned back on.');
-        }
-      }
-      return { title, lines };
+    // ------------------------------------------------------------ pieces --
+
+    function originalLink(className = 'lsa_btn') {
+      if (!settings.sourceUrl) return '';
+      return `<a class="${className}" href="${escapeHtml(settings.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open the original</a>`;
     }
 
-    function agendaHtml() {
-      const status = statusLines();
-      const buttons = [];
-      if (!settings.sourceUrl) {
-        buttons.push('<button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="open-settings">Go to Settings</button>');
+    function refreshButton(className = 'lsa_btn lsa_btn--primary') {
+      return `<button type="button" class="${className}" data-lsa-action="refresh"${loading ? ' disabled' : ''}>${icon('refresh')}${loading ? 'Loading…' : 'Refresh agenda'}</button>`;
+    }
+
+    // The one-line freshness/status chip under the header. Honest in
+    // every state; a saved copy is never dressed up as fresh.
+    function statusChipHtml() {
+      const current = state();
+      if (current.kind === 'no-source') {
+        return `<p class="lsa_status">${icon('alert')}<span>Not set up yet — a parent adds the agenda link in Settings.</span></p>`;
+      }
+      if (current.kind === 'loading') {
+        return `<p class="lsa_status" role="status">${icon('refresh')}<span>Loading the agenda…</span></p>`;
+      }
+      if (current.kind === 'source-mismatch' || current.kind === 'unavailable') {
+        return `<p class="lsa_status lsa_status--warn">${icon('alert')}<span>The agenda couldn’t be downloaded into the app.</span></p>`;
+      }
+      if (current.kind === 'not-loaded') {
+        return `<p class="lsa_status">${icon('clock')}<span>Agenda not loaded yet.</span></p>`;
+      }
+      if (outcome.fromCache) {
+        return `<p class="lsa_status lsa_status--warn">${icon('clock')}<span>Couldn’t refresh — showing the last agenda saved on this device${outcome.fetchedAt ? `, fetched ${escapeHtml(formatFetchedAt(outcome.fetchedAt))}` : ''}.</span></p>`;
+      }
+      return `<p class="lsa_status">${icon('check')}<span>Agenda fetched ${escapeHtml(formatFetchedAt(outcome.fetchedAt))}.</span></p>`;
+    }
+
+    // Shared gate for views that need agenda content. Returns HTML for
+    // every non-ready state, or null when the week can be shown.
+    function stateCardHtml() {
+      const current = state();
+      if (current.kind === 'ready') return null;
+      let title;
+      let lines = [];
+      let actions = '';
+      if (current.kind === 'no-source') {
+        title = 'Not set up yet';
+        lines = ['A parent adds the school agenda link in Settings. '
+          + 'Then LSA loads the current week and Levi’s classes can be chosen.'];
+        actions = '<button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="open-settings">Go to Settings</button>';
+      } else if (current.kind === 'loading') {
+        title = 'Loading the agenda…';
+        lines = ['One moment — fetching the school document.'];
+      } else if (current.kind === 'not-loaded') {
+        title = 'Agenda not loaded yet';
+        lines = ['Tap Refresh agenda to load it.'];
+        actions = `${refreshButton()}${originalLink()}`;
+      } else if (current.kind === 'source-mismatch') {
+        title = 'The agenda couldn’t be downloaded into the app';
+        lines = [
+          'The agenda saved on this device came from a different link, so it is not '
+            + 'shown here and its classes cannot be chosen.',
+          'The link may still be correct — school links can open fine in a browser '
+            + 'while refusing to download into an app. “Open the original” still works.',
+        ];
+        actions = `${refreshButton()}${originalLink()}`;
+      } else if (current.kind === 'unavailable') {
+        title = 'The agenda couldn’t be downloaded into the app';
+        lines = [
+          'The link may still be correct — school links can open fine in a browser '
+            + 'while refusing to download into an app. “Open the original” still works, '
+            + 'and Refresh agenda tries the download again.',
+        ];
+        actions = `${refreshButton()}${originalLink()}`;
       } else {
-        buttons.push(`<button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="refresh"${loading ? ' disabled' : ''}>${loading ? 'Loading…' : 'Refresh agenda'}</button>`);
-        buttons.push(`<a class="lsa_btn" href="${escapeHtml(settings.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open the original</a>`);
+        // Readable but unstructured: show the document in source order
+        // with the warning standing, never as a verified week (spec §5).
+        title = 'The agenda loaded, but its classes could not be read';
+        lines = ['The document format could not be split into days and classes, '
+          + 'so here it is in the teachers’ own order. The original document '
+          + 'is still one tap away.'];
+        actions = `${refreshButton()}${originalLink()}`;
+        const blocks = (outcome.sourceOrder || [])
+          .map((block) => `<div class="lsa_source_block">${paragraphsHtml(block.paragraphs, block.text)}</div>`)
+          .join('');
+        return `
+          <section class="lsa_card" aria-labelledby="lsa-state-title">
+            <h2 class="lsa_card_title" id="lsa-state-title">${escapeHtml(title)}</h2>
+            ${lines.map((line) => `<p class="lsa_dim">${escapeHtml(line)}</p>`).join('')}
+            <div class="lsa_actions">${actions}</div>
+          </section>
+          ${blocks ? `<section class="lsa_card"><h2 class="lsa_card_title">Everything from the teachers</h2>${blocks}</section>` : ''}`;
       }
       return `
-        <section class="lsa_card lsa_hero" aria-labelledby="lsa-status-title">
-          <p class="lsa_eyebrow">This week’s agenda</p>
-          <h2 class="lsa_hero_title" id="lsa-status-title">${escapeHtml(status.title)}</h2>
-          ${status.lines.map((line) => `<p class="lsa_dim">${escapeHtml(line)}</p>`).join('')}
-          <div class="lsa_actions">${buttons.join('')}</div>
-        </section>
-        <section class="lsa_card">
-          <h2 class="lsa_card_title">Coming next</h2>
-          <p class="lsa_dim">My week, Today, and the guided Sunday review arrive in the next phase.
-            This phase sets up the agenda link and Levi’s classes.</p>
+        <section class="lsa_card" aria-labelledby="lsa-state-title">
+          <h2 class="lsa_card_title" id="lsa-state-title">${escapeHtml(title)}</h2>
+          ${lines.map((line) => `<p class="lsa_dim">${escapeHtml(line)}</p>`).join('')}
+          ${actions ? `<div class="lsa_actions">${actions}</div>` : ''}
         </section>`;
     }
 
+    function freshnessBannerHtml() {
+      const current = state();
+      if (current.kind !== 'ready') return '';
+      const lines = [];
+      if (current.freshness === 'stale') {
+        lines.push('This agenda hasn’t been updated for next week yet. '
+          + 'My week shows the newest week in the document, labeled with its dates.');
+      } else if (current.freshness === 'future') {
+        lines.push('This agenda is for a coming week — its dates are below.');
+      } else if (current.freshness === 'unknown-dates') {
+        lines.push('The week’s dates could not be read, so check the original if this looks old.');
+      }
+      if (loading) lines.push('Refreshing the agenda…');
+      if (!lines.length) return '';
+      return `<p class="lsa_banner" role="status">${icon('alert')}<span>${lines.map(escapeHtml).join(' ')}</span></p>`;
+    }
+
+    function turnedOffHtml(week) {
+      const { classes, chosen, turnedOff } = weekClasses(week, settings);
+      if (!classes.length) return '';
+      const summary = `${classes.length} ${classes.length === 1 ? 'class' : 'classes'} found · `
+        + `${chosen.length} chosen for Levi.`;
+      if (!turnedOff.length) return `<p class="lsa_dim lsa_class_summary">${escapeHtml(summary)}</p>`;
+      return `<p class="lsa_dim lsa_class_summary">${escapeHtml(summary)} `
+        + `${turnedOff.length} turned off in Settings — not shown here, and never silently gone. `
+        + '<button type="button" class="lsa_textbtn" data-lsa-action="open-settings">Settings</button></p>';
+    }
+
+    function subjectCardHtml(entry, weekdayId, weekKey) {
+      const { subject, option } = entry;
+      const visual = subjectVisual(option.className);
+      const entries = subject.days?.[weekdayId] || [];
+      const meta = [option.teacher, option.period ? `Period ${option.period}` : '']
+        .filter(Boolean).join(' · ');
+      const entriesHtml = entries.length
+        ? entries.map((item) => `
+            ${item.label ? `<p class="lsa_entry_label">${escapeHtml(item.label)}</p>` : ''}
+            ${paragraphsHtml(item.paragraphs, item.text)}`).join('')
+        : '<p class="lsa_dim lsa_no_entry">Nothing listed for this day.</p>';
+      const notes = subject.teacherNotes || [];
+      const unassigned = subject.unassignedRows || [];
+      let notesHtml = '';
+      if (notes.length || unassigned.length) {
+        const noteKey = `${weekKey}:${option.key}`;
+        const expanded = expandedNotes.has(noteKey);
+        const body = [
+          ...notes.map((note) => paragraphsHtml(note.paragraphs, note.text)),
+          ...unassigned.map((row) => row.cells
+            .filter((cell) => cell.text)
+            .map((cell) => paragraphsHtml(cell.paragraphs, cell.text))
+            .join('')),
+        ].join('');
+        notesHtml = `
+          <div class="lsa_notes">
+            <button type="button" class="lsa_notes_toggle" data-lsa-action="toggle-notes"
+              data-lsa-note-key="${escapeHtml(noteKey)}" aria-expanded="${expanded}">
+              <span class="lsa_notes_caret" aria-hidden="true">${expanded ? '▾' : '▸'}</span>
+              Weekly teacher notes
+            </button>
+            ${expanded ? `<div class="lsa_notes_body">${body}</div>` : ''}
+          </div>`;
+      }
+      return `
+        <article class="lsa_subject">
+          <span class="lsa_subject_icon lsa_subject_icon--${visual}" aria-hidden="true">${icon(SUBJECT_ICONS[visual])}</span>
+          <div class="lsa_subject_body">
+            <h3 class="lsa_subject_name">${escapeHtml(option.className)}</h3>
+            ${meta ? `<p class="lsa_subject_meta">${escapeHtml(meta)}</p>` : ''}
+            ${entriesHtml}
+            ${notesHtml}
+          </div>
+        </article>`;
+    }
+
+    function daySubjectsHtml(week, weekdayId, weekKey) {
+      const { chosen } = weekClasses(week, settings);
+      if (!chosen.length) {
+        return '<p class="lsa_dim">Every class is turned off in Settings, so there is '
+          + 'nothing to show here. Turn Levi’s classes back on in Settings.</p>';
+      }
+      return `<div class="lsa_subjects">${chosen
+        .map((entry) => subjectCardHtml(entry, weekdayId, weekKey)).join('')}</div>`;
+    }
+
+    function daySelectorHtml(week, action) {
+      const todayIso = localIsoDate(new Date());
+      const days = weekDays(week);
+      return `<div class="lsa_days" role="group" aria-label="Choose a day">${days.map((day) => {
+        const selected = day.id === selectedDay;
+        const isToday = day.iso === todayIso;
+        const dateNumber = day.iso ? dateFromIso(day.iso).getDate() : '–';
+        return `<button type="button" class="lsa_day${selected ? ' is-selected' : ''}"
+          data-lsa-action="${action}" data-lsa-day="${day.id}" aria-pressed="${selected}"
+          aria-label="${day.label}${day.iso ? `, ${escapeHtml(formatIsoDate(day.iso, { month: 'long', day: 'numeric' }))}` : ''}${isToday ? ' (today)' : ''}">
+          <span class="lsa_day_name">${day.short}</span>
+          <span class="lsa_day_number">${dateNumber}</span>
+          <span class="lsa_day_today">${isToday ? 'Today' : ''}</span>
+        </button>`;
+      }).join('')}</div>`;
+    }
+
+    function schoolNewsHtml(week) {
+      const intro = week.intro || [];
+      const rest = week.everythingElse || [];
+      let html = '';
+      if (intro.length) {
+        html += `
+          <section class="lsa_card" aria-labelledby="lsa-news-title">
+            <div class="lsa_section_head"><h2 class="lsa_card_title" id="lsa-news-title">School news</h2>${icon('calendar')}</div>
+            ${intro.map((item) => paragraphsHtml(item.paragraphs, item.text)).join('')}
+          </section>`;
+      }
+      if (rest.length) {
+        html += `
+          <section class="lsa_card" aria-labelledby="lsa-rest-title">
+            <h2 class="lsa_card_title" id="lsa-rest-title">Everything from the teachers</h2>
+            ${rest.map((block) => `<div class="lsa_source_block">${paragraphsHtml(block.paragraphs, block.text)}</div>`).join('')}
+          </section>`;
+      }
+      return html;
+    }
+
+    function worthRememberingHtml(week) {
+      const highlights = weekHighlights(engine, week, settings);
+      if (!highlights.length) return '';
+      const items = highlights.map((highlight) => {
+        const source = [highlight.dayLabel, highlight.className].filter(Boolean).join(' · ');
+        return `
+          <li class="lsa_highlight">
+            <span class="lsa_highlight_icon" aria-hidden="true">${icon('flag')}</span>
+            <span class="lsa_highlight_body">
+              <span class="lsa_highlight_text">${richText(highlight.text)}</span>
+              ${source ? `<span class="lsa_highlight_source">${escapeHtml(source)}</span>` : ''}
+            </span>
+          </li>`;
+      }).join('');
+      return `
+        <section class="lsa_card" aria-labelledby="lsa-worth-title">
+          <div class="lsa_section_head"><h2 class="lsa_card_title" id="lsa-worth-title">Worth remembering</h2>${icon('flag')}</div>
+          <p class="lsa_dim">Picked out by keyword from the teachers’ own words — not a complete list.</p>
+          <ul class="lsa_highlights">${items}</ul>
+        </section>`;
+    }
+
+    // One week's daily agenda + reminders, shared by My week and the
+    // past-agenda view. `weekKey` scopes teacher-note disclosure state.
+    function weekBodyHtml(week, weekKey) {
+      const days = weekDays(week);
+      const selected = days.find((day) => day.id === selectedDay) || days[0];
+      const todayIso = localIsoDate(new Date());
+      const heading = selected.iso
+        ? formatIsoDate(selected.iso, { weekday: 'long', month: 'long', day: 'numeric' })
+        : selected.label;
+      return `
+        <section class="lsa_card" aria-labelledby="lsa-daily-title">
+          <div class="lsa_section_head">
+            <h2 class="lsa_card_title" id="lsa-daily-title">Daily agenda</h2>
+            <button type="button" class="lsa_textbtn" data-lsa-action="go-today" aria-label="Go to Today">${icon('sun')}Today</button>
+          </div>
+          ${daySelectorHtml(week, 'select-day')}
+          <div class="lsa_day_label">
+            <h3>${escapeHtml(heading)}</h3>
+            ${selected.iso === todayIso ? '<span class="lsa_datepill">Today</span>' : ''}
+          </div>
+          ${daySubjectsHtml(week, selected.id, weekKey)}
+          ${turnedOffHtml(week)}
+        </section>
+        ${schoolNewsHtml(week)}
+        ${worthRememberingHtml(week)}`;
+    }
+
+    // ------------------------------------------------------------- views --
+
+    function weekTitleHtml(eyebrow, title, subtitle) {
+      return `
+        <div class="lsa_titleline">
+          ${eyebrow ? `<p class="lsa_eyebrow">${escapeHtml(eyebrow)}</p>` : ''}
+          <h2 class="lsa_page_title">${escapeHtml(title)}</h2>
+          ${subtitle ? `<p class="lsa_page_subtitle">${escapeHtml(subtitle)}</p>` : ''}
+        </div>`;
+    }
+
+    function weekSubtitle(week) {
+      return [formatWeekRange(week), week.label].filter(Boolean).join(' · ');
+    }
+
+    function myWeekHtml() {
+      const gate = stateCardHtml();
+      if (gate) {
+        return `${weekTitleHtml('', 'Your week ahead', '')}${gate}`;
+      }
+      const current = state();
+      const week = current.week;
+      const { chosen } = weekClasses(week, settings);
+      const title = current.freshness === 'stale'
+        ? 'The newest week in the document'
+        : current.freshness === 'future' ? 'Coming week' : 'Your week ahead';
+      // Plain week summary hero — no review mechanics in Phase 3.
+      const hero = `
+        <section class="lsa_hero" aria-labelledby="lsa-hero-title">
+          <p class="lsa_hero_eyebrow">${icon('calendar')}This week</p>
+          <h3 class="lsa_hero_title" id="lsa-hero-title">${escapeHtml(formatWeekRange(week) || week.label || 'This week’s agenda')}</h3>
+          <p class="lsa_hero_text">${chosen.length} ${chosen.length === 1 ? 'class' : 'classes'} chosen for Levi, Monday to Friday. Pick a day below to see what’s coming.</p>
+          <div class="lsa_hero_actions">
+            ${refreshButton('lsa_btn lsa_btn--mint')}
+            ${originalLink('lsa_btn lsa_btn--hero')}
+          </div>
+        </section>`;
+      return `
+        ${weekTitleHtml('', title, weekSubtitle(week))}
+        ${freshnessBannerHtml()}
+        ${hero}
+        ${weekBodyHtml(week, week.mondayIso || 'current')}`;
+    }
+
+    function todayHtml() {
+      const now = new Date();
+      const todayLabel = now.toLocaleDateString(undefined, {
+        weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+      });
+      const gate = stateCardHtml();
+      if (gate) {
+        return `${weekTitleHtml('', 'Today', todayLabel)}${gate}`;
+      }
+      const week = state().week;
+      const today = todayState(week, now);
+      const backToWeek = '<div class="lsa_actions"><button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="tab-week">See My week</button>'
+        + `${originalLink()}</div>`;
+      if (today.kind === 'weekend') {
+        const weekendDay = now.toLocaleDateString(undefined, { weekday: 'long' });
+        const range = formatWeekRange(week);
+        return `
+          ${weekTitleHtml('', 'Today', todayLabel)}
+          ${freshnessBannerHtml()}
+          <section class="lsa_card">
+            <h3 class="lsa_card_title">No school agenda for ${escapeHtml(weekendDay)}</h3>
+            <p class="lsa_dim">The agenda covers Monday to Friday${range ? ` (${escapeHtml(range)})` : ''}. `
+          + `Have a look at the week ahead when you’re ready.</p>
+            ${backToWeek}
+          </section>`;
+      }
+      if (today.kind !== 'in-week') {
+        const range = formatWeekRange(week);
+        const explanation = today.kind === 'unknown-dates'
+          ? 'The agenda’s dates could not be read, so LSA can’t tell which day is today’s. '
+            + 'Check My week or the original document.'
+          : `The loaded agenda is for ${range || 'another week'}, so it has no classes for today. `
+            + 'LSA never shows another week’s entries as today’s.';
+        return `
+          ${weekTitleHtml('', 'Today', todayLabel)}
+          ${freshnessBannerHtml()}
+          <section class="lsa_card">
+            <h3 class="lsa_card_title">No agenda for today</h3>
+            <p class="lsa_dim">${escapeHtml(explanation)}</p>
+            ${backToWeek}
+          </section>`;
+      }
+      return `
+        ${weekTitleHtml('', 'Today', [todayLabel, week.label].filter(Boolean).join(' · '))}
+        ${freshnessBannerHtml()}
+        <section class="lsa_card" aria-labelledby="lsa-today-title">
+          <div class="lsa_section_head">
+            <h3 class="lsa_card_title" id="lsa-today-title">Today’s classes</h3>
+            <span class="lsa_datepill">${escapeHtml(formatIsoDate(today.iso, { month: 'short', day: 'numeric' }))}</span>
+          </div>
+          ${daySubjectsHtml(week, today.weekdayId, week.mondayIso || 'current')}
+          ${turnedOffHtml(week)}
+          <div class="lsa_actions">
+            <button type="button" class="lsa_btn" data-lsa-action="tab-week">See the whole week</button>
+          </div>
+        </section>
+        ${schoolNewsHtml(week)}`;
+    }
+
+    function historyHtml() {
+      const gate = stateCardHtml();
+      if (gate) {
+        return `${weekTitleHtml('', 'Past weeks', 'Revisit a weekly agenda anytime.')}${gate}`;
+      }
+      const week = state().week;
+      const past = pastWeeks(outcome);
+      if (historyIndex !== null && past[historyIndex]) {
+        const pastWeek = past[historyIndex];
+        return `
+          <button type="button" class="lsa_textbtn lsa_backlink" data-lsa-action="history-list">← Past weeks</button>
+          ${weekTitleHtml('Past agenda', 'Past agenda', weekSubtitle(pastWeek))}
+          <p class="lsa_banner" role="status">${icon('history')}<span>This is a past week from the document — not the current week.</span></p>
+          ${weekBodyHtml(pastWeek, pastWeek.mondayIso || `past-${historyIndex}`)}`;
+      }
+      const currentItem = `
+        <button type="button" class="lsa_history_item" data-lsa-action="tab-week">
+          <span class="lsa_history_icon" aria-hidden="true">${icon('calendar')}</span>
+          <span class="lsa_history_body">
+            <span class="lsa_history_range">${escapeHtml(formatWeekRange(week) || week.label || 'Current week')}</span>
+            <span class="lsa_history_label">${escapeHtml(week.label || '')}</span>
+            <span class="lsa_history_pill lsa_history_pill--current">Current week</span>
+          </span>
+          ${icon('chevron')}
+        </button>`;
+      const pastItems = past.map((pastWeek, index) => `
+        <button type="button" class="lsa_history_item" data-lsa-action="history-open" data-lsa-index="${index}">
+          <span class="lsa_history_icon" aria-hidden="true">${icon('calendar')}</span>
+          <span class="lsa_history_body">
+            <span class="lsa_history_range">${escapeHtml(formatWeekRange(pastWeek) || pastWeek.label || 'Past week')}</span>
+            <span class="lsa_history_label">${escapeHtml(pastWeek.label || '')}</span>
+            <span class="lsa_history_pill">Past week</span>
+          </span>
+          ${icon('chevron')}
+        </button>`).join('');
+      const emptyNote = past.length ? '' : `
+        <p class="lsa_dim">${outcome.fromCache
+          ? 'Past weeks aren’t in the saved copy on this device — it keeps only the current week. Refresh when the agenda can load to see earlier weeks from the document.'
+          : 'The loaded document has no earlier weeks yet.'}</p>`;
+      return `
+        ${weekTitleHtml('', 'Past weeks', 'Revisit a weekly agenda anytime.')}
+        ${freshnessBannerHtml()}
+        <div class="lsa_history_list">${currentItem}${pastItems}</div>
+        ${emptyNote}`;
+    }
+
     function classCardHtml(option) {
+      const visual = subjectVisual(option.className);
       const periodButtons = [null, ...PERIODS].map((period) => {
         const selected = option.period === period;
         const label = period === null ? 'No period' : String(period);
@@ -398,6 +963,7 @@
       return `
         <article class="lsa_class${option.selected ? '' : ' is-off'}">
           <div class="lsa_class_head">
+            <span class="lsa_subject_icon lsa_subject_icon--${visual}" aria-hidden="true">${icon(SUBJECT_ICONS[visual])}</span>
             <div class="lsa_class_names">
               <h3 class="lsa_class_name">${escapeHtml(option.className)}</h3>
               ${headingLine}
@@ -428,7 +994,7 @@
       let classesBody;
       if (!settings.sourceUrl) {
         classesBody = '<p class="lsa_dim">Save the agenda link above and load the agenda to choose Levi’s classes.</p>';
-      } else if (loading) {
+      } else if (loading && !outcome) {
         classesBody = '<p class="lsa_dim">Loading the agenda…</p>';
       } else if (sourceMismatch()) {
         classesBody = '<p class="lsa_dim">Classes are not shown because the agenda saved '
@@ -436,7 +1002,7 @@
           + 'above first — classes from another agenda are never used for setup.</p>';
       } else if (!opts.length) {
         classesBody = '<p class="lsa_dim">No classes could be read yet. Refresh the agenda, '
-          + 'or check the link above. The original document is still one tap away from the Agenda tab.</p>';
+          + 'The original document is still one tap away from My week.</p>';
       } else {
         classesBody = `
           <p class="lsa_dim">${chosen} of ${opts.length} ${opts.length === 1 ? 'class' : 'classes'} chosen for Levi.`
@@ -444,6 +1010,7 @@
           <div class="lsa_classes">${opts.map(classCardHtml).join('')}</div>`;
       }
       return `
+        ${weekTitleHtml('', 'Settings', 'Parent setup for Levi’s agenda.')}
         <section class="lsa_card" aria-labelledby="lsa-link-title">
           <h2 class="lsa_card_title" id="lsa-link-title">Agenda link</h2>
           <p class="lsa_dim">Parent setup. Paste the school agenda link from the bulletin.
@@ -467,6 +1034,13 @@
         </section>`;
     }
 
+    const TABS = [
+      { id: 'week', label: 'My week', icon: 'calendar' },
+      { id: 'today', label: 'Today', icon: 'sun' },
+      { id: 'history', label: 'History', icon: 'history' },
+      { id: 'settings', label: 'Settings', icon: 'gear' },
+    ];
+
     function render() {
       const active = document.activeElement;
       const focusedId = active?.id;
@@ -474,25 +1048,35 @@
       const focusedTeacher = active?.hasAttribute?.('data-lsa-teacher');
       const focusedAction = active?.dataset?.lsaAction;
       const focusedPeriod = active?.dataset?.lsaPeriod;
+      const focusedDay = active?.dataset?.lsaDay;
+      const focusedNoteKey = active?.dataset?.lsaNoteKey;
+      const body = tab === 'today' ? todayHtml()
+        : tab === 'history' ? historyHtml()
+          : tab === 'settings' ? settingsHtml()
+            : myWeekHtml();
       root.innerHTML = `
         <div class="lsa_shell">
           <header class="lsa_topbar">
-            <img class="lsa_topbar_icon" src="icons/levi-school-agenda.png" alt="" aria-hidden="true">
-            <h1 class="lsa_title">Levi’s School Agenda</h1>
-            <button type="button" class="lsa_gear" data-lsa-action="open-settings" aria-label="Settings" title="Settings">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path></svg>
-            </button>
+            <span class="lsa_brandmark"><img class="lsa_topbar_icon" src="icons/levi-school-agenda.png" alt="" aria-hidden="true"></span>
+            <div class="lsa_brand">
+              <h1 class="lsa_title">Levi’s School Agenda</h1>
+              <p class="lsa_brand_sub">Levi’s week at school</p>
+            </div>
+            <button type="button" class="lsa_gear" data-lsa-action="open-settings" aria-label="Settings" title="Settings">${icon('gear')}</button>
           </header>
+          ${statusChipHtml()}
           ${notice ? `<p class="lsa_notice lsa_notice--${noticeKind}" role="status">${escapeHtml(notice)}</p>` : ''}
-          <main class="lsa_main">${tab === 'settings' ? settingsHtml() : agendaHtml()}</main>
-          <nav class="lsa_pillnav" aria-label="Levi’s School Agenda">
-            <button type="button" class="lsa_pill${tab === 'agenda' ? ' is-active' : ''}" data-lsa-action="tab-agenda" aria-current="${tab === 'agenda' ? 'page' : 'false'}">Agenda</button>
-            <button type="button" class="lsa_pill${tab === 'settings' ? ' is-active' : ''}" data-lsa-action="tab-settings" aria-current="${tab === 'settings' ? 'page' : 'false'}">Settings</button>
+          <main class="lsa_main">${body}</main>
+          <nav class="lsa_tabbar" aria-label="Levi’s School Agenda">
+            ${TABS.map((item) => `
+              <button type="button" class="lsa_tab${tab === item.id ? ' is-active' : ''}"
+                data-lsa-action="tab-${item.id}" aria-current="${tab === item.id ? 'page' : 'false'}">
+                ${icon(item.icon)}<span>${item.label}</span>
+              </button>`).join('')}
           </nav>
         </div>`;
       if (focusedId === 'lsa-source-url') {
-        const input = document.getElementById('lsa-source-url');
-        input?.focus({ preventScroll: true });
+        document.getElementById('lsa-source-url')?.focus({ preventScroll: true });
       } else if (focusedTeacher && focusedKey) {
         root.querySelector(`[data-lsa-teacher][data-lsa-key="${CSS.escape(focusedKey)}"]`)
           ?.focus({ preventScroll: true });
@@ -501,6 +1085,12 @@
           ?.focus({ preventScroll: true });
       } else if (focusedAction === 'toggle-class' && focusedKey) {
         root.querySelector(`[data-lsa-action="toggle-class"][data-lsa-key="${CSS.escape(focusedKey)}"]`)
+          ?.focus({ preventScroll: true });
+      } else if (focusedAction === 'select-day' && focusedDay) {
+        root.querySelector(`[data-lsa-action="select-day"][data-lsa-day="${focusedDay}"]`)
+          ?.focus({ preventScroll: true });
+      } else if (focusedAction === 'toggle-notes' && focusedNoteKey) {
+        root.querySelector(`[data-lsa-note-key="${CSS.escape(focusedNoteKey)}"]`)
           ?.focus({ preventScroll: true });
       }
     }
@@ -539,8 +1129,32 @@
       const button = event.target.closest('[data-lsa-action]');
       if (!button) return;
       const action = button.dataset.lsaAction;
-      if (action === 'tab-agenda') { tab = 'agenda'; setNotice(''); render(); }
-      if (action === 'tab-settings' || action === 'open-settings') { tab = 'settings'; render(); }
+      if (action.startsWith('tab-')) {
+        tab = action.slice(4);
+        if (tab !== 'history') historyIndex = null;
+        setNotice('');
+        render();
+        root.scrollIntoView({ block: 'start' });
+      }
+      if (action === 'open-settings') { tab = 'settings'; render(); }
+      if (action === 'go-today') { tab = 'today'; setNotice(''); render(); }
+      if (action === 'select-day') {
+        selectedDay = button.dataset.lsaDay;
+        render();
+      }
+      if (action === 'toggle-notes') {
+        const key = button.dataset.lsaNoteKey;
+        if (expandedNotes.has(key)) expandedNotes.delete(key);
+        else expandedNotes.add(key);
+        render();
+      }
+      if (action === 'history-open') {
+        historyIndex = Number(button.dataset.lsaIndex);
+        selectedDay = 'monday';
+        render();
+        root.scrollIntoView({ block: 'start' });
+      }
+      if (action === 'history-list') { historyIndex = null; render(); }
       if (action === 'refresh') { setNotice(''); loadAgenda(); }
       if (action === 'toggle-class') {
         const option = currentOption(button.dataset.lsaKey);
@@ -564,13 +1178,13 @@
           if (agendaLoaded(outcome)) {
             setNotice('Agenda loaded. Choose Levi’s classes below.');
           } else if (sourceMismatch()) {
-            setNotice('The link is saved, but the agenda could not be loaded from it. '
-              + 'Classes from the previous link are not shown. Check the link and try again.', 'error');
+            setNotice('The link is saved, but the agenda couldn’t be downloaded into the app. '
+              + 'Classes from the previous link are not shown. “Open the original” still works.', 'error');
           } else if (outcome?.status === 'unavailable' || !outcome) {
-            setNotice('The link is saved, but the agenda could not be loaded. Check the link and try again.', 'error');
+            setNotice('The link is saved, but the agenda couldn’t be downloaded into the app. “Open the original” still works.', 'error');
           } else {
             setNotice('The link is saved and the agenda loaded, but its classes could not be read. '
-              + 'Check the link and try again.', 'error');
+              + '“Open the original” still works.', 'error');
           }
           render();
         });
@@ -579,6 +1193,7 @@
       if (action === 'remove-link') {
         settings = { ...settings, sourceUrl: '' };
         outcome = null;
+        historyIndex = null;
         persist();
         setNotice('Agenda link removed from this device. Class choices are kept.');
         render();
@@ -602,6 +1217,7 @@
         // old link is still in flight, loadAgenda discards its result and
         // loads this source instead (maybeLoad below is then a no-op).
         outcome = null;
+        historyIndex = null;
         render();
         maybeLoad();
         return;
@@ -626,6 +1242,7 @@
   const api = {
     SETTINGS_KEY,
     PERIODS,
+    WEEKDAYS,
     defaultSettings,
     normalizeSettings,
     parseSettings,
@@ -637,6 +1254,17 @@
     usableSubjects,
     agendaLoaded,
     withClassChoice,
+    localIsoDate,
+    addDaysIso,
+    weekdayIdForDate,
+    formatWeekRange,
+    weekDays,
+    weekClasses,
+    pastWeeks,
+    todayState,
+    agendaState,
+    weekHighlights,
+    subjectVisual,
   };
   if (typeof window !== 'undefined') {
     window.LandoLSAApp = api;

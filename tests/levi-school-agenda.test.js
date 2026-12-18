@@ -16,6 +16,16 @@ function loadApp() {
   return sandbox.module.exports;
 }
 const app = loadApp();
+
+function loadEngine() {
+  const sandbox = { console, URL, module: { exports: {} } };
+  sandbox.window = undefined;
+  vm.createContext(sandbox);
+  vm.runInContext(read('js/levi-school-agenda-engine.js'), sandbox,
+    { filename: 'js/levi-school-agenda-engine.js' });
+  return sandbox.module.exports;
+}
+const engine = loadEngine();
 // App objects come from a vm realm; normalize before deepStrictEqual.
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -196,6 +206,156 @@ test('no agenda link or teacher data is hardcoded in shipped LSA code', () => {
   }
 });
 
+const syntheticWeek = {
+  label: 'Weekly Agenda Q2 Week 9',
+  mondayIso: '2026-12-14',
+  fridayIso: '2026-12-18',
+  intro: [{ text: 'Friday is a half day.', paragraphs: [{ text: 'Friday is a half day.' }], order: 1 }],
+  subjects: [
+    {
+      name: 'Science – Ms. Example',
+      teacherNotes: [{ text: 'Bring a charged laptop all week.', paragraphs: [], order: 2 }],
+      days: {
+        monday: [{ text: 'Quiz on cells. Study the diagram.', paragraphs: [], order: 3 }],
+        tuesday: [], wednesday: [], thursday: [], friday: [],
+      },
+      unassignedRows: [],
+      order: 2,
+    },
+    {
+      name: 'Art (Coach Example)',
+      teacherNotes: [],
+      days: {
+        monday: [{ text: 'Project due Monday.', paragraphs: [], order: 4 }],
+        tuesday: [], wednesday: [], thursday: [], friday: [],
+      },
+      unassignedRows: [],
+      order: 5,
+    },
+  ],
+  everythingElse: [],
+  warnings: [],
+};
+
+test('week dates: range formatting and dated Mon-Fri days, never guessed', () => {
+  assert.equal(app.formatWeekRange(syntheticWeek), 'December 14–18, 2026');
+  assert.equal(
+    app.formatWeekRange({ mondayIso: '2026-12-28', fridayIso: '2027-01-01' }),
+    'December 28, 2026 – January 1, 2027',
+  );
+  assert.equal(app.formatWeekRange({ mondayIso: null }), '');
+  assert.deepEqual(
+    plain(app.weekDays(syntheticWeek).map((day) => day.iso)),
+    ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'],
+  );
+  // Unknown dates stay unknown — no invented day numbers.
+  assert.ok(app.weekDays({ mondayIso: null }).every((day) => day.iso === null));
+  assert.equal(app.addDaysIso('2026-12-31', 1), '2027-01-01');
+});
+
+test('today state: in-week, weekend, and other weeks are never today', () => {
+  assert.deepEqual(
+    plain(app.todayState(syntheticWeek, new Date(2026, 11, 17))),
+    { kind: 'in-week', iso: '2026-12-17', weekdayId: 'thursday' },
+  );
+  assert.equal(app.todayState(syntheticWeek, new Date(2026, 11, 19)).kind, 'weekend');
+  assert.equal(app.todayState(syntheticWeek, new Date(2026, 11, 20)).kind, 'weekend');
+  assert.equal(app.todayState(syntheticWeek, new Date(2026, 11, 11)).kind, 'before-week');
+  assert.equal(app.todayState(syntheticWeek, new Date(2026, 11, 21)).kind, 'after-week');
+  assert.equal(app.todayState({ mondayIso: null }, new Date(2026, 11, 17)).kind, 'unknown-dates');
+  assert.equal(app.weekdayIdForDate(new Date(2026, 11, 14)), 'monday');
+  assert.equal(app.weekdayIdForDate(new Date(2026, 11, 19)), null);
+});
+
+test('agenda state: every loading/missing/mismatch/outdated state is distinct', () => {
+  const configured = { ...app.defaultSettings(), sourceUrl: 'https://example.com/a' };
+  assert.equal(app.agendaState({ settings: app.defaultSettings(), outcome: null, loading: false }).kind,
+    'no-source');
+  assert.equal(app.agendaState({ settings: configured, outcome: null, loading: true }).kind, 'loading');
+  assert.equal(app.agendaState({ settings: configured, outcome: null, loading: false }).kind, 'not-loaded');
+  assert.equal(app.agendaState({
+    settings: configured, loading: false,
+    outcome: { status: 'structured', sourceMatches: false, currentWeek: syntheticWeek },
+  }).kind, 'source-mismatch');
+  assert.equal(app.agendaState({
+    settings: configured, loading: false,
+    outcome: { status: 'unavailable', sourceMatches: true, currentWeek: null },
+  }).kind, 'unavailable');
+  assert.equal(app.agendaState({
+    settings: configured, loading: false,
+    outcome: { status: 'source-order', sourceMatches: true, currentWeek: null, sourceOrder: [] },
+  }).kind, 'source-order');
+  const ready = app.agendaState({
+    settings: configured, loading: false,
+    outcome: { status: 'structured', sourceMatches: true, fromCache: true, currentWeek: syntheticWeek },
+    assessment: { state: 'stale' },
+  });
+  assert.equal(ready.kind, 'ready');
+  assert.equal(ready.fromCache, true);
+  assert.equal(ready.freshness, 'stale');
+});
+
+test('personalized classes: turned-off counted; highlights chosen-only and verbatim', () => {
+  const artKey = app.classKey('Art (Coach Example)');
+  const settings = app.withClassChoice(
+    { ...app.defaultSettings(), sourceUrl: 'https://example.com/a' },
+    artKey, { selected: false, teacher: 'Coach Example', period: null },
+  );
+  const { chosen, turnedOff } = app.weekClasses(syntheticWeek, settings);
+  assert.deepEqual(plain(chosen.map((entry) => entry.option.className)), ['Science']);
+  assert.deepEqual(plain(turnedOff.map((entry) => entry.option.className)), ['Art']);
+
+  const highlights = app.weekHighlights(engine, syntheticWeek, settings);
+  // Art's "Project due Monday" is turned off, so it is not highlighted;
+  // Science excerpts are the teachers' exact words with day/subject only.
+  assert.ok(highlights.length >= 2);
+  assert.ok(highlights.every((highlight) => highlight.className === 'Science'));
+  assert.ok(highlights.some((highlight) => highlight.text === 'Quiz on cells.'
+    && highlight.dayLabel === 'Monday'));
+  assert.ok(highlights.some((highlight) => highlight.text === 'Bring a charged laptop all week.'
+    && highlight.dayLabel === null));
+});
+
+test('history: earlier weeks only; cached copy and wrong source offer none', () => {
+  const pastWeek = { ...syntheticWeek, mondayIso: '2026-12-07', fridayIso: '2026-12-11' };
+  const fresh = { sourceMatches: true, fromCache: false, weeks: [syntheticWeek, pastWeek] };
+  assert.deepEqual(plain(app.pastWeeks(fresh).map((week) => week.mondayIso)), ['2026-12-07']);
+  const cached = { sourceMatches: true, fromCache: true, weeks: [syntheticWeek] };
+  assert.deepEqual(plain(app.pastWeeks(cached)), []);
+  assert.deepEqual(plain(app.pastWeeks({ ...fresh, sourceMatches: false })), []);
+  assert.deepEqual(plain(app.pastWeeks(null)), []);
+});
+
+test('subject visuals key off plain subject words', () => {
+  assert.equal(app.subjectVisual('English Language Arts'), 'ela');
+  assert.equal(app.subjectVisual('H. Math'), 'math');
+  assert.equal(app.subjectVisual('Science'), 'science');
+  assert.equal(app.subjectVisual('Social Studies'), 'social');
+  assert.equal(app.subjectVisual('Spanish'), 'spanish');
+  assert.equal(app.subjectVisual('Art'), 'art');
+  assert.equal(app.subjectVisual('Band'), 'music');
+  assert.equal(app.subjectVisual('Physical Education'), 'pe');
+  assert.equal(app.subjectVisual('Robotics'), 'tech');
+  assert.equal(app.subjectVisual('Homeroom'), 'default');
+});
+
+test('Phase 3 surface: four tabs, no review mechanics, no prototype labels', () => {
+  const js = read('js/levi-school-agenda.js');
+  for (const label of ['My week', 'Today', 'History', 'Settings']) {
+    assert.ok(js.includes(`label: '${label}'`), `missing tab ${label}`);
+  }
+  for (const banned of [
+    'Review my week', 'reviewed', 'Sample agenda', 'Dec 17 demo',
+    'Sample Middle School', 'Reset review', 'Weekly review', 'Ask Mom or Dad to check',
+  ]) {
+    assert.ok(!js.includes(banned), `prototype/review text leaked: ${banned}`);
+  }
+  assert.match(js, /Worth remembering/);
+  assert.match(js, /not a complete list/);
+  assert.match(js, /Past agenda/);
+  assert.match(js, /No school agenda for/);
+});
+
 // Contrast: every text/background pair the LSA palette introduces, both themes.
 function luminance(hex) {
   const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -216,12 +376,20 @@ test('LSA palette contrast passes WCAG AA in both themes', () => {
   const light = tokens(css.match(/\.levi_school_agenda_view \{([^}]*)\}/s)[1]);
   const dark = tokens(css.match(/:root\[data-theme="dark"\] \.levi_school_agenda_view \{([^}]*)\}/s)[1]);
   const pairs = [
-    ['text', 'bg'], ['text', 'surface'], ['text', 'surface-2'],
-    ['dim', 'bg'], ['dim', 'surface'], ['dim', 'surface-2'],
+    ['text', 'bg'], ['text', 'surface'], ['text', 'surface-2'], ['text', 'tab-bg'],
+    ['dim', 'bg'], ['dim', 'surface'], ['dim', 'surface-2'], ['dim', 'tab-bg'],
+    ['accent', 'bg'], ['accent', 'surface'],
     ['accent-ink', 'accent'],
     ['accent-soft-text', 'accent-soft-bg'], ['accent-soft-text', 'surface'],
-    ['amber-text', 'amber-bg'],
+    ['navy-text', 'navy'], ['navy-text', 'navy-2'],
+    ['navy-dim', 'navy'], ['navy-dim', 'navy-2'],
+    ['mint-text', 'mint'], ['mint', 'navy'],
+    ['green', 'bg'], ['green', 'surface'], ['green', 'green-bg'],
+    ['amber-text', 'amber-bg'], ['amber-text', 'surface'],
+    ['mark-text', 'mark-bg'],
     ['error', 'error-bg'], ['error', 'surface'],
+    ...['ela', 'math', 'science', 'social', 'spanish', 'art', 'music', 'pe', 'tech', 'default']
+      .map((name) => [`chip-${name}-text`, `chip-${name}-bg`]),
   ];
   for (const [name, palette] of [['light', light], ['dark', dark]]) {
     for (const [fg, bg] of pairs) {
