@@ -31,6 +31,7 @@ export const PAGES_RUNTIME_FILES = [
   'css/maintenance-total.css',
   'css/workout-tracker.css',
   'css/tire-pressure-calculator.css',
+  'css/levi-school-agenda.css',
   'css/road-bike-checklist.css',
   'css/sprints.css',
   'css/violet-futbol-game-tracker.css',
@@ -55,6 +56,8 @@ export const PAGES_RUNTIME_FILES = [
   'js/maintenance-total-v2.js',
   'js/workout-tracker.js',
   'js/tire-pressure-calculator.js',
+  'js/levi-school-agenda-engine.js',
+  'js/levi-school-agenda.js',
   'js/pwa-manager.js',
   'js/road-bike-checklist.js',
   'js/sprints-app.js',
@@ -129,4 +132,6 @@ export const PAGES_RUNTIME_FILES = [
   'icons/workout-tracker.svg',
   'icons/tire-pressure-calculator.png',
   'icons/tire-pressure-calculator.svg',
+  'icons/levi-school-agenda.png',
+  'icons/levi-school-agenda.svg',
 ];

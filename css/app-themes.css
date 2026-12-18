@@ -147,6 +147,15 @@
   --app-accent-contrast: #14211e;
 }
 
+.app_theme--levi-school-agenda {
+  --app-accent: #8fa2ff;
+  --app-accent-rgb: 143 162 255;
+  --app-accent-soft: #cdd6ff;
+  --app-accent-bg: #171b36;
+  --app-accent-deep: #262c52;
+  --app-accent-contrast: #141833;
+}
+
 /* TPC keeps its standalone ink/amber theme in-app (css/tire-pressure-calculator.css);
    these tokens only paint its launcher card in the same palette. */
 .app_theme--tire-pressure-calculator {
@@ -240,6 +249,15 @@
   --app-accent-contrast: #ffffff;
 }
 
+:root[data-theme="light"] .app_theme--levi-school-agenda {
+  --app-accent: #3347b8;
+  --app-accent-rgb: 51 71 184;
+  --app-accent-soft: #26327a;
+  --app-accent-bg: #e0e5fb;
+  --app-accent-deep: #c6cdf5;
+  --app-accent-contrast: #ffffff;
+}
+
 :root[data-theme="light"] .app_theme--tire-pressure-calculator {
   --app-accent: #b97a04;
   --app-accent-rgb: 185 122 4;
@@ -247,6 +265,21 @@
   --app-accent-bg: #efeadd;
   --app-accent-deep: #cfc9b8;
   --app-accent-contrast: #ffffff;
+}
+
+/* LSA launcher card stays a navy notebook island in both themes. */
+#lando-launcher .app_theme--levi-school-agenda {
+  --app-accent: #8fa2ff;
+  --app-accent-rgb: 143 162 255;
+  --app-accent-soft: #cdd6ff;
+  --app-accent-bg: #171b36;
+  --app-accent-deep: #262c52;
+  --app-accent-contrast: #141833;
+}
+
+#lando-launcher .app_theme--levi-school-agenda .clock_launch_btn {
+  color: #141833;
+  background: linear-gradient(180deg, var(--app-accent-soft), var(--app-accent));
 }
 
 #lando-launcher .app_theme--tire-pressure-calculator {

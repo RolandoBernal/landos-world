@@ -14,6 +14,7 @@
     ['/violet-dineros', 'lwvd'],
     ['/workout-tracker', 'lwwt'],
     ['/tire-pressure-calculator', 'tpc'],
+    ['/levi-school-agenda', 'lsa'],
   ]);
   // iOS can pan the visual viewport away from layout-viewport zero when
   // the keyboard opens. LLT's fixed status scrim is anchored to the

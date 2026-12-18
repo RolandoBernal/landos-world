@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#171B36"/>
+  <!-- agenda page -->
+  <rect x="118" y="96" width="276" height="320" rx="28" fill="#FFFDF7"/>
+  <!-- header band -->
+  <path d="M118 124a28 28 0 0 1 28-28h220a28 28 0 0 1 28 28v58H118Z" fill="#3347B8"/>
+  <!-- binder rings -->
+  <g fill="#F2B84B">
+    <rect x="168" y="66" width="26" height="64" rx="13"/>
+    <rect x="243" y="66" width="26" height="64" rx="13"/>
+    <rect x="318" y="66" width="26" height="64" rx="13"/>
+  </g>
+  <!-- agenda lines -->
+  <g stroke="#8FA2FF" stroke-width="20" stroke-linecap="round">
+    <path d="M160 236h150"/>
+    <path d="M160 292h192"/>
+    <path d="M160 348h118"/>
+  </g>
+  <!-- reviewed check -->
+  <circle cx="356" cy="372" r="62" fill="#F2B84B"/>
+  <path d="M324 372l24 24 44-48" fill="none" stroke="#171B36" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

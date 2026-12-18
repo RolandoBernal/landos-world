@@ -52,6 +52,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
   <link rel="stylesheet" href="css/maintenance-total.css?v=20260918-1">
   <link rel="stylesheet" href="css/workout-tracker.css?v=20261204-1">
   <link rel="stylesheet" href="css/tire-pressure-calculator.css?v=20261208-4">
+  <link rel="stylesheet" href="css/levi-school-agenda.css?v=20261218-1">
   <link rel="stylesheet" href="violet-dineros/styles.css">
   <link rel="stylesheet" href="css/status-scrim.css">
   <script defer src="js/status-scrim.js"></script>
@@ -409,6 +410,15 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
     </nav>
     <main class="tire_pressure_app" id="tire-pressure-calculator-root" aria-label="Tire Pressure Calculator"><p>Loading tire pressure calculator...</p></main>
   </div>
+  <div class="levi_school_agenda_view" id="levi-school-agenda-view" hidden>
+    <nav class="ecosystem_nav" aria-label="Lando's World app navigation" data-ecosystem-nav>
+      <a class="ecosystem_nav_back" href="#/" aria-label="Return to Lando's World home">
+        <span class="ecosystem_nav_arrow" aria-hidden="true">←</span>
+        <span>Lando's World</span>
+      </a>
+    </nav>
+    <main class="levi_school_agenda_app" id="levi-school-agenda-root" aria-label="Levi's School Agenda"><p>Loading Levi's School Agenda...</p></main>
+  </div>
   <div id="violet-dineros-view" hidden>
     <div class="shell lwvd-scope">
       <header>
@@ -630,6 +640,20 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         route: 'tire-pressure-calculator',
         accent: 'tire-pressure-calculator',
         theme: 'tire-pressure-calculator',
+      },
+      {
+        id: 'levi-school-agenda',
+        settingsTitle: "Levi's School Agenda (LSA)",
+        iconSrc: 'icons/levi-school-agenda.png',
+        iconAlt: '',
+        iconClass: 'clock_utility_icon--exact',
+        title: "Levi's School Agenda",
+        description: 'This week’s school agenda, one day at a time.',
+        buttonId: 'open-levi-school-agenda',
+        buttonLabel: "Open Levi's School Agenda",
+        route: 'levi-school-agenda',
+        accent: 'levi-school-agenda',
+        theme: 'levi-school-agenda',
       },
       {
         id: 'road-bike-checklist',
@@ -1147,6 +1171,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       'workout-tracker',
       'violet-dineros',
       'tire-pressure-calculator',
+      'levi-school-agenda',
     ]);
     const LANDO_SCROLL_RESTORATION_SUPPORTED = 'scrollRestoration' in window.history;
     if (LANDO_SCROLL_RESTORATION_SUPPORTED) {
@@ -1168,6 +1193,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         'maintenance-total': document.getElementById('maintenance-total-view'),
         'workout-tracker': document.getElementById('workout-tracker-view'),
         'tire-pressure-calculator': document.getElementById('tire-pressure-calculator-view'),
+        'levi-school-agenda': document.getElementById('levi-school-agenda-view'),
         'violet-dineros': document.getElementById('violet-dineros-view'),
       };
       Object.entries(views).forEach(([name, element]) => {
@@ -1189,6 +1215,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       if (viewName === 'maintenance-total') return 'iMaintenanceTotal';
       if (viewName === 'workout-tracker') return 'Workout Tracker';
       if (viewName === 'tire-pressure-calculator') return 'Tire Pressure Calculator';
+      if (viewName === 'levi-school-agenda') return "Levi's School Agenda";
       if (viewName === 'violet-dineros') return 'Violet Dineros';
       return "Lando's World";
     }
@@ -1938,6 +1965,8 @@ ${dateLongParts.year}`;
   <script src="js/maintenance-total-v2.js?v=20260917-1"></script>
   <script src="js/workout-tracker.js?v=20261204-1"></script>
   <script src="js/tire-pressure-calculator.js?v=20261208-2"></script>
+  <script src="js/levi-school-agenda-engine.js?v=20261218-1"></script>
+  <script src="js/levi-school-agenda.js?v=20261218-1"></script>
 </body>
 
 </html>
