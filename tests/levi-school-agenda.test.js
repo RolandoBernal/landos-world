@@ -502,3 +502,9 @@ test('LSA palette contrast passes WCAG AA in both themes', () => {
     }
   }
 });
+
+test('LSA uses the spec font stack, not the ecosystem Montserrat', () => {
+  const css = read('css/levi-school-agenda.css');
+  assert.match(css, /--lsa-font:\s*Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;/);
+  assert.doesNotMatch(css, /Montserrat/);
+});

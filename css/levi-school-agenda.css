@@ -52,7 +52,9 @@
   --lsa-chip-default-text: #455770;
   --lsa-tab-bg: #ffffff;
   --lsa-shadow: 0 6px 28px rgb(32 50 76 / 0.05);
-  --lsa-font: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Spec font stack (Phase 3 visual reference). Inter is not vendored;
+     on iPhone this resolves to -apple-system, as in the prototype. */
+  --lsa-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   min-height: 100vh;
   box-sizing: border-box;
   padding: var(--landos-page-top-space, 16px) 0 var(--landos-page-bottom-space, 16px);
