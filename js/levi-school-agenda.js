@@ -269,12 +269,32 @@
       loading = true;
       render();
       try {
-        outcome = await engine.fetchAgenda({ sourceUrl: downloadUrlFor(settings.sourceUrl) });
-      } catch {
-        outcome = null;
+        // The configured source can change while a fetch is in flight
+        // (another tab, link removed). A result is only ever kept for the
+        // exact source it was requested from: if that no longer matches
+        // the configured source when it settles, discard it and load the
+        // newly configured source instead. Callers awaiting loadAgenda
+        // therefore always see the outcome for the current source.
+        while (settings.sourceUrl) {
+          const requestedSource = settings.sourceUrl;
+          let result = null;
+          try {
+            result = await engine.fetchAgenda({ sourceUrl: downloadUrlFor(requestedSource) });
+          } catch {
+            result = null;
+          }
+          if (settings.sourceUrl !== requestedSource) {
+            outcome = null;
+            continue;
+          }
+          outcome = result;
+          break;
+        }
+        if (!settings.sourceUrl) outcome = null;
+      } finally {
+        loading = false;
+        render();
       }
-      loading = false;
-      render();
     }
 
     function statusLines() {
@@ -578,7 +598,9 @@
       settings = parseSettings(event.newValue);
       if (settings.sourceUrl !== previousSource) {
         // The loaded outcome belongs to the old link; never keep showing
-        // or configuring its classes under the new one.
+        // or configuring its classes under the new one. If a fetch for the
+        // old link is still in flight, loadAgenda discards its result and
+        // loads this source instead (maybeLoad below is then a no-op).
         outcome = null;
         render();
         maybeLoad();

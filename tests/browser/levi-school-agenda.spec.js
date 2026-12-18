@@ -196,6 +196,65 @@ test.describe("Levi's School Agenda (LSA) Phase 2", () => {
     await expect(root).not.toContainText('Grade Weekly Agenda');
   });
 
+  test('source changed during an active fetch discards the stale result and loads the new source', async ({ page }) => {
+    await mockWeather(page);
+    // Hold the first (old-source) download open so the configured source
+    // can change while its fetch is still in flight.
+    const requested = [];
+    let releaseOldFetch;
+    const oldFetchGate = new Promise((resolve) => { releaseOldFetch = resolve; });
+    await page.route('https://school.example.sharepoint.com/**', async (route) => {
+      const url = route.request().url();
+      requested.push(url);
+      if (!url.includes('other-agenda')) await oldFetchGate;
+      return route.fulfill({ status: 500, body: 'synthetic failure' });
+    });
+    await page.goto('/#/');
+    await page.evaluate(({ settingsKey, cacheKey, sourceUrl, cachedWeek }) => {
+      window.localStorage.setItem(settingsKey, JSON.stringify({
+        version: 1, sourceUrl, classes: {},
+      }));
+      window.localStorage.setItem(cacheKey, JSON.stringify({
+        version: 1,
+        fetchedAt: new Date().toISOString(),
+        sourceFingerprint: window.LandoLSA.sourceFingerprint(
+          window.LandoLSAApp.downloadUrlFor(sourceUrl),
+        ),
+        result: {
+          status: 'structured', boundary: 'confident', warnings: [],
+          weeks: [cachedWeek], currentWeek: cachedWeek, sourceOrder: [], error: null,
+        },
+      }));
+    }, { settingsKey: SETTINGS_KEY, cacheKey: CACHE_KEY, sourceUrl: SOURCE_URL, cachedWeek: week });
+
+    const root = page.locator('#levi-school-agenda-root');
+    await page.goto('/#/levi-school-agenda');
+    await page.reload();
+    await expect(root).toContainText('Loading the agenda');
+
+    // Another tab saves a different agenda link mid-fetch.
+    const newSource = 'https://school.example.sharepoint.com/:w:/g/personal/example/other-agenda?e=synthetic';
+    await page.evaluate(({ settingsKey, newSourceUrl }) => {
+      const next = JSON.stringify({ version: 1, sourceUrl: newSourceUrl, classes: {} });
+      window.localStorage.setItem(settingsKey, next);
+      window.dispatchEvent(new StorageEvent('storage', { key: settingsKey, newValue: next }));
+    }, { settingsKey: SETTINGS_KEY, newSourceUrl: newSource });
+
+    // The old fetch now settles (failure -> old-source cache). Its result
+    // must be discarded, and the newly configured source loaded instead:
+    // that load also fails, so the old cache is a source mismatch and
+    // none of its classes may be shown or configured.
+    releaseOldFetch();
+    await expect(root).toContainText('The agenda could not be loaded');
+    await expect(root).toContainText('came from a different link');
+    await expect(root).not.toContainText('classes found');
+    expect(requested.some((url) => url.includes('other-agenda'))).toBe(true);
+
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.locator('.lsa_class')).toHaveCount(0);
+    await expect(root.getByLabel('School agenda link')).toHaveValue(newSource);
+  });
+
   test('launcher card and My Apps include LSA; hiding it there hides the card', async ({ page }) => {
     await mockWeather(page);
     await page.goto('/#/');
