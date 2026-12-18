@@ -20,6 +20,40 @@
     'Kettlebell deadlift',
   ];
 
+  // Logging conventions (Chief, 2026-12-18): two-dumbbell exercises log
+  // the weight in EACH hand (30 = two 30s); unilateral exercises log the
+  // single weight and reps PER SIDE, one logged set = both sides done
+  // (the weaker side's reps when they differ). Volume counts both
+  // dumbbells / both sides. Stored loads are never rewritten — entries
+  // logged before this convention keep their numbers exactly as entered.
+  const PER_HAND_EXERCISES = new Set([
+    'Dumbbell bench press',
+    'Dumbbell overhead press',
+    'Incline dumbbell press',
+    'Dumbbell floor press',
+    'Bent-over dumbbell row',
+    "Farmer's carry",
+  ]);
+  const PER_SIDE_EXERCISES = new Set([
+    'One-arm dumbbell row',
+    'Cable Pallof press',
+    'Band Pallof press',
+    'Bulgarian split squat',
+    'Weighted step-up',
+    'Walking lunges',
+    'Reverse lunges',
+  ]);
+  const exerciseConvention = (name) => (PER_HAND_EXERCISES.has(name) ? 'per-hand' : PER_SIDE_EXERCISES.has(name) ? 'per-side' : null);
+  const volumeMultiplier = (name) => (exerciseConvention(name) ? 2 : 1);
+
+  // Rest timer: ONE duration for every set (Chief, 2026-12-18), chosen
+  // in Settings and kept on this device. Default 1:30 — the old
+  // accessory duration, so no rest gets longer than it was.
+  const REST_SECONDS_KEY = 'lando-world:workout-tracker:rest-seconds:v1';
+  const REST_SECOND_OPTIONS = [30, 45, 60, 75, 90, 105, 120, 150, 180];
+  const DEFAULT_REST_SECONDS = 90;
+  const fmtRestSeconds = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+
   const isBikeTemplate = (id) => id === 'Bike1' || id === 'Bike2';
   const isFreeRide = (id) => id === 'FreeRide';
   const isRideTemplate = (id) => isBikeTemplate(id) || id === 'FreeRide';
@@ -1204,7 +1238,7 @@
       doneSets: sets.filter((x) => x.done).length,
       totalSets: sets.length,
       exerciseNames: names,
-      totalVolume: sets.reduce((acc, x) => acc + (x.done ? (x.loadLb ?? 0) * (x.reps ?? 0) : 0), 0),
+      totalVolume: sets.reduce((acc, x) => acc + (x.done ? (x.loadLb ?? 0) * (x.reps ?? 0) * volumeMultiplier(x.exerciseName) : 0), 0),
       totalMinutes: sets.reduce((acc, x) => acc + (x.done ? (x.minutes ?? 0) : 0), 0),
     };
   }
@@ -1285,7 +1319,7 @@
         date: s.date,
         bestLoad: best ? (best.loadLb ?? null) : null,
         bestSetReps: best ? (best.reps ?? null) : null,
-        volume: done.reduce((acc, st) => acc + (st.loadLb ?? 0) * (st.reps ?? 0), 0),
+        volume: done.reduce((acc, st) => acc + (st.loadLb ?? 0) * (st.reps ?? 0) * volumeMultiplier(exerciseName), 0),
         topRpe: done.reduce((acc, st) => (st.rpe != null ? (acc == null ? st.rpe : Math.max(acc, st.rpe)) : acc), null),
       });
     }
@@ -1332,15 +1366,18 @@
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
 
-  function fmtLast(last) {
+  function fmtLast(last, exerciseName = '') {
     if (!last || last.sets.length === 0) return null;
+    const convention = exerciseConvention(exerciseName);
     const loads = last.sets.map((s) => s.loadLb);
     const sameLoad = loads.every((l) => l === loads[0]);
     const reps = last.sets.map((s) => (s.reps == null ? '—' : String(s.reps))).join(',');
     const rpes = last.sets.map((s) => s.rpe).filter((r) => r != null);
     const rpeTxt = rpes.length ? ` @ RPE ${Math.max(...rpes)}` : '';
-    const loadTxt = sameLoad && loads[0] != null ? `${loads[0]} lb` : last.sets.map((s) => `${s.loadLb ?? '—'}×${s.reps ?? '—'}`).join(', ');
-    return sameLoad ? `Last: ${loadTxt} × ${reps}${rpeTxt} · ${prettyDate(last.date)}` : `Last: ${loadTxt}${rpeTxt} · ${prettyDate(last.date)}`;
+    const handTxt = convention === 'per-hand' ? ' ×2' : '';
+    const sideTxt = convention === 'per-side' ? '/side' : '';
+    const loadTxt = sameLoad && loads[0] != null ? `${loads[0]} lb${handTxt}` : last.sets.map((s) => `${s.loadLb ?? '—'}${s.loadLb != null ? handTxt : ''}×${s.reps ?? '—'}${sideTxt}`).join(', ');
+    return sameLoad ? `Last: ${loadTxt} × ${reps}${sideTxt}${rpeTxt} · ${prettyDate(last.date)}` : `Last: ${loadTxt}${rpeTxt} · ${prettyDate(last.date)}`;
   }
 
   function fmtBikeLast(last) {
@@ -1553,6 +1590,11 @@
   let root = null;
   let store = { status: 'ok', data: emptyData() };
   let currentView = 'start';
+  // Settings is an overlay on whatever is underneath (tab page or the
+  // live logger), never a replacement for it: opening Settings mid-
+  // workout must not discard the draft (Chief's Day C data loss,
+  // 2026-12-17 — the gear handler used to null the draft outright).
+  let settingsOpen = false;
   let draft = null;
   let draftError = '';
   // Wahoo FIT import (bike loggers): the last successful parse this draft
@@ -1597,6 +1639,11 @@
   // the tick). Ordinary re-renders never set it, so editing the next
   // set while Ready does not replay the pulse.
   let restPulseRequested = false;
+  // Full-screen green frame at timer end (Chief, 2026-12-18: the pill
+  // turning green was not enough to grab his attention). A persistent
+  // node outside the re-rendered root, like restLive, so re-renders
+  // never replay its pulse; purely visual, pointer-events: none.
+  let restFrame = null;
 
   const restRemainingMs = () => (restEndsAt == null ? null : restEndsAt - Date.now());
 
@@ -1635,8 +1682,29 @@
     bar.addEventListener('animationend', () => bar.classList.remove('wt_rest_bar--pulse'), { once: true });
   }
 
+  // Show/hide the Ready frame from current timer state. Pulse only
+  // when explicitly due (Ready entry or return to an already-Ready
+  // timer) — ordinary syncs keep the steady frame without replaying.
+  function syncRestFrame(pulse = false) {
+    if (!restFrame) return;
+    const remaining = restRemainingMs();
+    const ready = Boolean(draft) && remaining != null && remaining <= 0;
+    restFrame.classList.toggle('wt_rest_frame--on', ready);
+    if (!ready) {
+      restFrame.classList.remove('wt_rest_frame--pulse');
+      return;
+    }
+    if (pulse) {
+      restFrame.classList.remove('wt_rest_frame--pulse');
+      void restFrame.offsetWidth;
+      restFrame.classList.add('wt_rest_frame--pulse');
+      restFrame.addEventListener('animationend', () => restFrame.classList.remove('wt_rest_frame--pulse'), { once: true });
+    }
+  }
+
   function clearRestTimer() {
     restEndsAt = null;
+    if (restFrame) restFrame.classList.remove('wt_rest_frame--on', 'wt_rest_frame--pulse');
     restReadyAnnounced = false;
     restPulseRequested = false;
     if (restLive && restLive.textContent) restLive.textContent = '';
@@ -1691,6 +1759,7 @@
       // No bar in the DOM yet: leave the request for renderRestBar.
       restPulseRequested = true;
     }
+    syncRestFrame(pulseDue);
     if (remaining <= 0 && !restReadyAnnounced) {
       // Announce the Ready transition once — never per second, and the
       // persistent live region means re-renders don't repeat it.
@@ -1705,10 +1774,32 @@
     }
   }
 
-  function startRestTimer(role) {
-    // Main lift rests 2:00, everything else 1:30. A draft exercise with
-    // no role (older saved data) safely gets the accessory duration.
-    restEndsAt = Date.now() + (role === 'main' ? 120_000 : 90_000);
+  function loadRestSeconds(storage = getStorage()) {
+    if (!storage) return DEFAULT_REST_SECONDS;
+    try {
+      const sec = Number(storage.getItem(REST_SECONDS_KEY));
+      return REST_SECOND_OPTIONS.includes(sec) ? sec : DEFAULT_REST_SECONDS;
+    } catch {
+      return DEFAULT_REST_SECONDS;
+    }
+  }
+
+  function saveRestSeconds(sec, storage = getStorage()) {
+    if (!storage || !REST_SECOND_OPTIONS.includes(sec)) return false;
+    try {
+      storage.setItem(REST_SECONDS_KEY, String(sec));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function startRestTimer() {
+    // One duration for every set, read fresh so a Settings change made
+    // mid-workout applies from the next rest. A running timer keeps
+    // its endsAt — changing the setting never moves it.
+    restEndsAt = Date.now() + loadRestSeconds() * 1000;
+    syncRestFrame();
     restReadyAnnounced = false;
     restPulseRequested = false;
     if (restLive && restLive.textContent) restLive.textContent = '';
@@ -1835,7 +1926,7 @@
     <details class="wt_details">
       <summary>Warm-up</summary>
       <p>${esc(WARMUP)}</p>
-      <p>Rest ~2 min on main lifts, 60–90 sec on accessories. Progress by the double rule: top of the rep range on every set → add load next time (~2.5–5 lb upper, ~5–10 lb lower).</p>
+      <p>Rest ${fmtRestSeconds(loadRestSeconds())} between sets (one timer for every set — change it in Settings). Progress by the double rule: top of the rep range on every set → add load next time (~2.5–5 lb upper, ~5–10 lb lower).</p>
     </details>
     ${d.recent.length > 0 ? `
     <h3 class="wt_section_title wt_section_title--spaced">Recent</h3>
@@ -1942,7 +2033,8 @@
       <div class="wt_exercises">
       ${d.exercises.map((ex, ei) => {
         const last = lastMapFor([ex.name], d.sessionId).get(ex.name);
-        const hint = ex.bike ? fmtBikeLast(last) : fmtLast(last);
+        const hint = ex.bike ? fmtBikeLast(last) : fmtLast(last, ex.name);
+        const convention = ex.bike ? null : exerciseConvention(ex.name);
         return `
         <section class="wt_exercise" aria-label="${esc(ex.name)}">
           <div class="wt_exercise_head">
@@ -1951,6 +2043,7 @@
           </div>
           <div class="wt_guide_row">${guideButton(ex.name)}</div>
           ${ex.label ? `<p class="wt_dim_text">${esc(ex.label)}</p>` : ''}
+          ${convention === 'per-hand' ? '<p class="wt_dim_text">Log lb per hand — 30 means two 30s.</p>' : convention === 'per-side' ? '<p class="wt_dim_text">Reps per side — one set = both sides done.</p>' : ''}
           ${hint ? `<p class="wt_last_hint">${esc(hint)}</p>` : ''}
           <div class="wt_sets">
           ${ex.sets.map((s, si) => `
@@ -1970,12 +2063,12 @@
               </div>` : ''}` : `
               <div class="wt_stepper wt_stepper--grow">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="-5" aria-label="Decrease load for set ${si + 1} of ${esc(ex.name)}">−</button>
-                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds, set ${si + 1} of ${esc(ex.name)}" placeholder="lb" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
+                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${convention === 'per-hand' ? ' per hand' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${convention === 'per-hand' ? 'lb/hand' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="5" aria-label="Increase load for set ${si + 1} of ${esc(ex.name)}">+</button>
               </div>
               <div class="wt_stepper">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="reps" data-delta="-1" aria-label="Decrease reps for set ${si + 1} of ${esc(ex.name)}">−</button>
-                <input type="number" inputmode="numeric" class="wt_set_input wt_set_input--reps" aria-label="Reps, set ${si + 1} of ${esc(ex.name)}" placeholder="reps" value="${esc(s.reps)}" data-wt-set-input="reps" data-ei="${ei}" data-si="${si}">
+                <input type="number" inputmode="numeric" class="wt_set_input wt_set_input--reps" aria-label="Reps${convention === 'per-side' ? ' per side' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${convention === 'per-side' ? 'reps/side' : 'reps'}" value="${esc(s.reps)}" data-wt-set-input="reps" data-ei="${ei}" data-si="${si}">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="reps" data-delta="1" aria-label="Increase reps for set ${si + 1} of ${esc(ex.name)}">+</button>
               </div>`}
               <input type="number" inputmode="decimal" step="0.5" class="wt_set_input wt_set_input--rpe" aria-label="RPE, set ${si + 1} of ${esc(ex.name)}" placeholder="RPE" value="${esc(s.rpe)}" data-wt-set-input="rpe" data-ei="${ei}" data-si="${si}">
@@ -2171,7 +2264,7 @@
           </div>
           <p class="wt_detail_sets">${e.sets.filter((x) => x.done).map((x) => ride
             ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
-            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ' lb' : ''} × ${x.reps ?? '—'}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
+            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${exerciseConvention(e.name) === 'per-hand' ? ' ×2' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
         ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
         ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDuration(full.durationMin)}</p>` : ''}
@@ -2241,8 +2334,8 @@
       </label>
       ${first && lastP ? `
       <div class="wt_progress_head">
-        <p class="wt_progress_big">${lastP.bestLoad} <span>lb</span></p>
-        <p class="wt_dim_text">best load · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
+        <p class="wt_progress_big">${lastP.bestLoad} <span>lb${exerciseConvention(active) === 'per-hand' ? ' ×2' : ''}</span></p>
+        <p class="wt_dim_text">best load${exerciseConvention(active) === 'per-hand' ? ' per hand' : ''} · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
       </div>` : ''}
       ${points.length >= 2
         ? `<div class="wt_chart_box" aria-label="Best load chart for ${esc(active)}">${lineChartSvg(points, (p) => p.bestLoad, Math.min(...points.map((p) => p.bestLoad)) - 10, Math.max(...points.map((p) => p.bestLoad)) + 10)}</div>`
@@ -2252,7 +2345,7 @@
         <div class="wt_row wt_row--flat">
           <span class="wt_row_date">${esc(prettyDate(p.date))}</span>
           <span class="wt_row_point">${p.bestLoad != null
-            ? `Best <strong>${p.bestLoad} lb × ${p.bestSetReps ?? '—'}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb total`
+            ? `Best <strong>${p.bestLoad} lb${exerciseConvention(active) === 'per-hand' ? ' ×2' : ''} × ${p.bestSetReps ?? '—'}${exerciseConvention(active) === 'per-side' ? '/side' : ''}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb total`
             : 'Bodyweight sets'}</span>
         </div>`).join('')}
       </div>`;
@@ -2288,9 +2381,17 @@
   /* ---------------- Settings ---------------- */
 
   function renderSettings() {
+    const restSeconds = loadRestSeconds();
     return `
     <div class="wt_settings">
       <h2 class="wt_logger_title">Settings</h2>
+      <section class="wt_card">
+        <h3 class="wt_section_title">Rest timer</h3>
+        <p class="wt_dim_text">One rest duration for every set, starting when you mark a set done. Changing it applies from the next rest.</p>
+        <div class="wt_rest_options" role="group" aria-label="Rest timer duration">
+          ${REST_SECOND_OPTIONS.map((sec) => `<button type="button" class="wt_rest_option${sec === restSeconds ? ' wt_rest_option--active' : ''}" data-wt-action="rest-seconds" data-seconds="${sec}" aria-pressed="${sec === restSeconds}">${sec === restSeconds ? '✓ ' : ''}${fmtRestSeconds(sec)}</button>`).join('')}
+        </div>
+      </section>
       <section class="wt_card">
         <p class="wt_dim_text">Workout Tracker stores your workout data on this device.</p>
         <button type="button" class="wt_primary_btn" data-wt-action="export">Download workout JSON</button>
@@ -2419,26 +2520,33 @@
   function render() {
     if (!root) return;
     if (!draft) clearRestTimer();
+    // Returning from Settings to an already-Ready timer pulses the
+    // frame once, same as the pill; capture before renderRestBar
+    // consumes the request. Renders while Settings is open keep the
+    // steady frame (it stays up over Settings until dismissed).
+    const framePulse = !settingsOpen && Boolean(draft)
+      && restRemainingMs() != null && restRemainingMs() <= 0 && restPulseRequested;
     stopMotion();
     if (savedTimer != null && !draft) { window.clearTimeout(savedTimer); savedTimer = null; }
     let html;
     if (store.status === 'blocked') {
       html = renderProtected();
+    } else if (settingsOpen) {
+      html = renderSettings();
     } else if (draft) {
       html = renderLogger();
-    } else if (currentView === 'settings') {
-      html = renderSettings();
     } else {
       html = `${renderTabs()}${currentView === 'start' ? renderStart() : currentView === 'history' ? renderHistory() : renderProgress()}`;
     }
     if (demoName) html += renderGuideSheet();
     root.innerHTML = html;
+    syncRestFrame(framePulse);
     // The History session page is a separate screen from the list, so the
     // list/session distinction belongs in the key: opening a session (or
     // returning to All Sessions) resets scroll like any page entry, while
     // same-screen re-renders (delete confirmations, edits in place) do not.
     const historyKey = currentView === 'history' ? (detailId != null ? `session-${detailId}` : 'list') : '';
-    const viewKey = `${currentView}:${draft ? 'logger' : ''}:${demoName || ''}:${historyKey}`;
+    const viewKey = `${currentView}:${settingsOpen ? 'settings' : draft ? 'logger' : ''}:${demoName || ''}:${historyKey}`;
     if (viewKey !== lastViewKey) {
       lastViewKey = viewKey;
       // Only scroll the document when LWWT is the shell's active view — a
@@ -2553,6 +2661,16 @@
     render();
   }
 
+  // The gear (and any in-app settings toggle) flips the overlay only.
+  // Draft, logged sets, FIT state and a running rest timer all survive
+  // the round-trip untouched; closing returns to exactly what was open.
+  function toggleSettings() {
+    settingsOpen = !settingsOpen;
+    const gear = document.getElementById('lwwt_settings_toggle');
+    if (gear) gear.setAttribute('aria-expanded', String(settingsOpen));
+    render();
+  }
+
   /* ---------------- events ---------------- */
 
   function onClick(event) {
@@ -2569,9 +2687,10 @@
         render();
         break;
       case 'settings-toggle':
-        draft = null;
-        resetFitState();
-        currentView = currentView === 'settings' ? 'start' : 'settings';
+        toggleSettings();
+        break;
+      case 'rest-seconds':
+        saveRestSeconds(Number(el.dataset.seconds));
         render();
         break;
       case 'start':
@@ -2639,7 +2758,7 @@
           // nothing); bike blocks and editing a saved session never start
           // one. Between exercises is covered too: the last set of an
           // exercise starts the same timer before the next one.
-          if (set.done && draft.sessionId == null && ex && !ex.bike) startRestTimer(ex.role);
+          if (set.done && draft.sessionId == null && ex && !ex.bike) startRestTimer();
           render();
         }
         break;
@@ -2821,6 +2940,22 @@
     }
   }
 
+  // Tapping a numeric field that already holds a value selects the
+  // whole value, so typing replaces it instead of forcing a precise
+  // end-tap + delete (Chief, 2026-12-18). A second tap in the already-
+  // focused field places the cursor normally (no focusin fires), and
+  // the deferred select runs after the tap's own cursor placement,
+  // which would otherwise collapse the selection on iOS WebKit.
+  function onFocusIn(event) {
+    const el = event.target;
+    if (!root.contains(el) || el.tagName !== 'INPUT' || el.type !== 'number' || !el.value) return;
+    window.setTimeout(() => {
+      if (document.activeElement === el) {
+        try { el.select(); } catch { /* number inputs without selection support */ }
+      }
+    }, 0);
+  }
+
   function onKeydown(event) {
     if (event.key === 'Escape' && demoName) {
       demoName = null;
@@ -2850,6 +2985,11 @@
       restLive.setAttribute('aria-live', 'polite');
       restLive.setAttribute('data-wt-rest-live', '');
       shellView.appendChild(restLive);
+      restFrame = document.createElement('div');
+      restFrame.className = 'wt_rest_frame';
+      restFrame.setAttribute('aria-hidden', 'true');
+      restFrame.setAttribute('data-wt-rest-frame', '');
+      shellView.appendChild(restFrame);
       if (window.MutationObserver) {
         new MutationObserver(() => {
           if (!shellView.hidden && restEndsAt != null && draft) {
@@ -2869,18 +3009,10 @@
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
     root.addEventListener('change', onChange);
+    root.addEventListener('focusin', onFocusIn);
     document.addEventListener('keydown', onKeydown);
     const gear = document.getElementById('lwwt_settings_toggle');
-    if (gear) {
-      gear.addEventListener('click', () => {
-        draft = null;
-        resetFitState();
-        const entering = currentView !== 'settings';
-        currentView = entering ? 'settings' : 'start';
-        gear.setAttribute('aria-expanded', String(entering));
-        render();
-      });
-    }
+    if (gear) gear.addEventListener('click', toggleSettings);
   }
 
   window.LandoLWWT = {
@@ -2926,6 +3058,13 @@
     suggestedWeek,
     nextBike1Tag,
     sortSessionsDesc,
+    exerciseConvention,
+    volumeMultiplier,
+    fmtLast,
+    REST_SECOND_OPTIONS,
+    DEFAULT_REST_SECONDS,
+    loadRestSeconds,
+    saveRestSeconds,
     renderApp: render,
   };
 

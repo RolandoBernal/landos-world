@@ -33,6 +33,7 @@
   --wt-primary: #e9a23b;
   --wt-primary-text: #14211e;
   --wt-good: #5cb87e;
+  --wt-neon: #2ee06f;
   --wt-danger: #f08a80;
   /* Shell page contract (same as .digit_clock_app): the container supplies
      the top/bottom page space and .ecosystem_nav pulls itself up into the
@@ -74,6 +75,7 @@
   --wt-primary: #14211e;
   --wt-primary-text: #f5f4ee;
   --wt-good: #2e7d4f;
+  --wt-neon: #12a150;
   --wt-danger: #b3261e;
 }
 
@@ -287,6 +289,34 @@
 @media (prefers-reduced-motion: reduce) {
   .wt_rest_bar--pulse { animation: none; }
 }
+/* Ready frame (Chief, 2026-12-18): a green neon frame around the
+   whole screen edge when the rest timer hits zero — the pill alone
+   did not grab his attention. Pulses three times with the pill, then
+   settles to a subtle steady frame until the pill is tapped away or
+   the next set starts a new countdown. Purely visual: fixed,
+   pointer-events none, never intercepts a logging tap. */
+.wt_rest_frame {
+  position: fixed; inset: 0; z-index: 60; pointer-events: none;
+  border: 3px solid var(--wt-neon);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--wt-neon) 55%, transparent),
+    inset 0 0 56px color-mix(in srgb, var(--wt-neon) 30%, transparent);
+  opacity: 0; visibility: hidden;
+  transition: opacity 250ms ease, visibility 250ms;
+}
+.wt_rest_frame--on { opacity: 0.55; visibility: visible; }
+.wt_rest_frame--pulse { animation: wt_rest_frame_pulse 0.55s ease-in-out 3; }
+@keyframes wt_rest_frame_pulse {
+  0%, 100% { opacity: 0.55; }
+  50% {
+    opacity: 1;
+    box-shadow: inset 0 0 28px color-mix(in srgb, var(--wt-neon) 85%, transparent),
+      inset 0 0 88px color-mix(in srgb, var(--wt-neon) 50%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wt_rest_frame { transition: none; }
+  .wt_rest_frame--pulse { animation: none; }
+}
 .wt_rest_x { font-size: 1rem; opacity: 0.65; }
 /* Screen-reader-only live region announcing the Ready transition once. */
 .wt_rest_live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -314,6 +344,11 @@
 .wt_primary_btn { border: 0; border-radius: 0.5rem; background: var(--wt-primary); color: var(--wt-primary-text); padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
 .wt_primary_btn--danger { background: var(--wt-surface2); color: var(--wt-danger); border: 1px solid var(--wt-border); }
 .wt_settings .wt_primary_btn { display: block; width: 100%; margin-top: 0.75rem; }
+/* Rest-duration picker: tappable pills (no dropdown), same active
+   treatment as the logger place buttons. */
+.wt_rest_options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-top: 0.75rem; }
+.wt_rest_option { border: 2px solid var(--wt-border); border-radius: 999px; background: var(--wt-surface); color: var(--wt-dim); padding: 0.625rem 0.5rem; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.125rem; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
+.wt_rest_option--active { background: var(--wt-accent); color: var(--wt-accent-ink); border-color: var(--wt-accent); }
 .wt_danger_btn { border: 0; border-radius: 0.5rem; background: #b3261e; color: #fff; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
 .wt_delete_btn { color: var(--wt-danger); }
 

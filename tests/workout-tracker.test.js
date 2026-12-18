@@ -663,3 +663,60 @@ test('workout tracker styles use the vendored local font only', () => {
   assert.ok(!css.includes('fonts.googleapis.com'));
   assert.ok(!css.includes('fonts.gstatic.com'));
 });
+
+test('per-hand / per-side conventions cover template exercises and double volume', () => {
+  const app = loadModule();
+  const templateNames = new Set(app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])));
+  const perHand = ['Dumbbell bench press', 'Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row', "Farmer's carry"];
+  const perSide = ['One-arm dumbbell row', 'Cable Pallof press', 'Band Pallof press', 'Bulgarian split squat', 'Weighted step-up', 'Walking lunges', 'Reverse lunges'];
+  for (const name of perHand) {
+    assert.ok(templateNames.has(name), `${name} must be a template exercise`);
+    assert.equal(app.exerciseConvention(name), 'per-hand');
+    assert.equal(app.volumeMultiplier(name), 2);
+  }
+  for (const name of perSide) {
+    assert.ok(templateNames.has(name), `${name} must be a template exercise`);
+    assert.equal(app.exerciseConvention(name), 'per-side');
+    assert.equal(app.volumeMultiplier(name), 2);
+  }
+  // Barbell / single-implement work keeps the plain convention.
+  for (const name of ['Barbell back squat', 'Goblet squat', 'Kettlebell swing', 'Lat pulldown', 'Chest-supported row']) {
+    assert.equal(app.exerciseConvention(name), null, name);
+    assert.equal(app.volumeMultiplier(name), 1, name);
+  }
+  // Volume counts both dumbbells / both sides; stored loads untouched.
+  const session = makeSession({
+    exercises: [
+      { name: 'Incline dumbbell press', order: 0, sets: [{ setNumber: 1, done: true, loadLb: 30, reps: 10, minutes: null, watts: null, rpe: null }] },
+      { name: 'One-arm dumbbell row', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 40, reps: 10, minutes: null, watts: null, rpe: null }] },
+      { name: 'Barbell back squat', order: 2, sets: [{ setNumber: 1, done: true, loadLb: 100, reps: 5, minutes: null, watts: null, rpe: null }] },
+    ],
+  });
+  assert.equal(app.summarizeSession(session).totalVolume, 30 * 10 * 2 + 40 * 10 * 2 + 100 * 5);
+  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].volume, 600);
+  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].bestLoad, 30);
+  assert.equal(session.exercises[0].sets[0].loadLb, 30);
+});
+
+test('last-time hint names the convention', () => {
+  const app = loadModule();
+  const last = { date: '2026-12-15', sets: [{ loadLb: 30, reps: 10, rpe: null }, { loadLb: 30, reps: 9, rpe: null }] };
+  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb ×2 × 10,9/);
+  assert.match(app.fmtLast(last, 'One-arm dumbbell row'), /30 lb × 10,9\/side/);
+  assert.match(app.fmtLast(last, 'Barbell back squat'), /30 lb × 10,9 ·/);
+});
+
+test('rest duration defaults to 1:30, persists per device, rejects junk', () => {
+  const storage = createStorage();
+  const app = loadModule(storage);
+  assert.equal(app.DEFAULT_REST_SECONDS, 90);
+  assert.equal(app.loadRestSeconds(storage), 90);
+  assert.equal(app.saveRestSeconds(60, storage), true);
+  assert.equal(app.loadRestSeconds(storage), 60);
+  // Only the offered tappable options are accepted.
+  assert.equal(app.saveRestSeconds(61, storage), false);
+  assert.equal(app.loadRestSeconds(storage), 60);
+  const junk = createStorage({ 'lando-world:workout-tracker:rest-seconds:v1': 'banana' });
+  assert.equal(app.loadRestSeconds(junk), 90);
+  assert.equal(app.loadRestSeconds(null), 90);
+});

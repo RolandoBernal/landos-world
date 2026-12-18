@@ -12,7 +12,10 @@ const root = (page) => page.locator('#workout-tracker-root');
 
 async function openFresh(page) {
   await page.goto('/#/');
-  await page.evaluate((key) => window.localStorage.removeItem(key), STORAGE_KEY);
+  await page.evaluate((key) => {
+    window.localStorage.removeItem(key);
+    window.localStorage.removeItem('lando-world:workout-tracker:rest-seconds:v1');
+  }, STORAGE_KEY);
   await page.goto('/#/workout-tracker');
   await expect(view(page)).toBeVisible();
 }
@@ -498,7 +501,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(geo.pageOverflow).toBeLessThanOrEqual(0);
   });
 
-  test('rest timer auto-starts on marking a set done (2:00 main, 1:30 accessory)', async ({ page }) => {
+  test('rest timer auto-starts on marking a set done (one 1:30 duration for every set)', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-10T10:00:00') });
     await page.setViewportSize({ width: 390, height: 844 });
     await openFresh(page);
@@ -509,14 +512,17 @@ test.describe('Workout Tracker (LWWT)', () => {
 
     // Freeze the simulated clock before starting the timer: an installed
     // clock keeps advancing with real time, so on a slow run the bar could
-    // correctly read 1:59 by the time the exact 2:00 assertion runs. The
+    // correctly read 1:29 by the time the exact 1:30 assertion runs. The
     // fastForward calls below advance it explicitly from here.
     await page.clock.pauseAt(new Date('2026-12-10T10:05:00'));
 
-    // Main lift set done -> 2:00 rest, counting down.
+    // Main lift set done -> the one rest duration (1:30 default), counting down.
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
     await expect(bar).toBeVisible();
-    await expect(bar).toContainText('Rest 2:00');
+    await expect(bar).toContainText('Rest 1:30');
+    // No Ready frame while counting.
+    const frame = page.locator('[data-wt-rest-frame]');
+    await expect(frame).not.toHaveClass(/wt_rest_frame--on/);
     // The resting pill is solid amber (Chief's choice 2026-12-10 after
     // rejecting a blur-veil look) with no veil pseudo-element, so it
     // reads at a glance over the dark cards. Pin the computed styles.
@@ -539,7 +545,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(chrome.animationName).toBe('none');
     // Screen readers get the remaining time from the bar's accessible name,
     // not just a fixed "Dismiss rest timer".
-    await expect(root(page).getByRole('button', { name: /Rest 2:00.*dismiss/i })).toBeVisible();
+    await expect(root(page).getByRole('button', { name: /Rest 1:30.*dismiss/i })).toBeVisible();
 
     // Logging stays fully usable while it runs: typing in the next set and
     // bumping a stepper (which re-renders) neither dismiss nor reset it.
@@ -547,12 +553,13 @@ test.describe('Workout Tracker (LWWT)', () => {
     await load2.fill('105');
     await expect(load2).toHaveValue('105');
     await root(page).getByRole('button', { name: 'Increase reps for set 2 of Barbell back squat' }).click();
-    await expect(bar).toContainText('Rest 2:00');
+    await expect(bar).toContainText('Rest 1:30');
 
     await page.clock.fastForward(60_000);
-    await expect(bar).toContainText('Rest 1:00');
+    await expect(bar).toContainText('Rest 0:30');
 
-    // Marking an accessory set done restarts it at that exercise's 1:30.
+    // Marking an accessory set done restarts it at the same 1:30 —
+    // one duration for main and accessory alike.
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell Romanian deadlift done' }).click();
     await expect(bar).toContainText('Rest 1:30');
     await page.clock.fastForward(10_000);
@@ -571,10 +578,22 @@ test.describe('Workout Tracker (LWWT)', () => {
     // Next set done restarts it, and at zero it flips to the Ready state
     // and stays there until dismissed.
     await root(page).getByRole('button', { name: 'Mark set 2 of Barbell back squat done' }).click();
-    await expect(bar).toContainText('Rest 2:00');
-    await page.clock.fastForward(120_000);
+    await expect(bar).toContainText('Rest 1:30');
+    await page.clock.fastForward(90_000);
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
+    // Timer end also lights the full-screen green frame, pulsing
+    // with the pill (Chief, 2026-12-18), never blocking taps.
+    await expect(frame).toHaveClass(/wt_rest_frame--on/);
+    await expect(frame).toHaveClass(/wt_rest_frame--pulse/);
+    const frameStyle = await frame.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { pointerEvents: cs.pointerEvents, position: cs.position, animationName: cs.animationName, animationCount: cs.animationIterationCount };
+    });
+    expect(frameStyle.pointerEvents).toBe('none');
+    expect(frameStyle.position).toBe('fixed');
+    expect(frameStyle.animationName).toBe('wt_rest_frame_pulse');
+    expect(frameStyle.animationCount).toBe('3');
     // Ready grabs attention with a finite pulse (no sound/buzz at zero):
     // three pulses, then static — never an infinite animation.
     const pulse = await bar.evaluate((el) => {
@@ -600,6 +619,9 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
     await expect(bar).not.toHaveClass(/wt_rest_bar--pulse/);
+    // The frame stays up steady after the edit — no pulse replay.
+    await expect(frame).toHaveClass(/wt_rest_frame--on/);
+    await expect(frame).not.toHaveClass(/wt_rest_frame--pulse/);
     const afterEdit = await bar.evaluate((el) => {
       const pill = getComputedStyle(el);
       return { name: pill.animationName, background: pill.backgroundColor };
@@ -618,8 +640,11 @@ test.describe('Workout Tracker (LWWT)', () => {
     // attention — that, and Ready entry, are the only triggers.
     await expect(bar).toHaveClass(/wt_rest_bar--pulse/);
     expect(await bar.evaluate((el) => getComputedStyle(el).animationName)).toBe('wt_rest_ready_pulse');
+    await expect(frame).toHaveClass(/wt_rest_frame--on/);
+    // Tapping the pill away clears the frame too.
     await bar.click();
     await expect(bar).toHaveCount(0);
+    await expect(frame).not.toHaveClass(/wt_rest_frame--on/);
 
     // Leaving the logger clears it — no bar on the next screen.
     await root(page).getByRole('button', { name: 'Cancel session' }).click();
@@ -634,27 +659,31 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.clock.pauseAt(new Date('2026-12-10T10:05:00'));
     const bar = root(page).locator('[data-wt-rest]');
     await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
-    await expect(bar).toContainText('Rest 2:00');
+    await expect(bar).toContainText('Rest 1:30');
     await page.clock.fastForward(25_000);
-    await expect(bar).toContainText('Rest 1:35');
+    await expect(bar).toContainText('Rest 1:05');
 
     // Switch to another LsW app for 30s: on return the remaining time
     // reflects the time away (endsAt-derived, like VFGT's startedAt).
     await page.goto('/#/maintenance-total');
     await page.clock.fastForward(30_000);
     await page.goto('/#/workout-tracker');
-    await expect(bar).toContainText('Rest 1:05');
+    await expect(bar).toContainText('Rest 0:35');
 
     // Expire while away: Ready on return, announced once then. Under
     // reduced-motion the Ready pulse is disabled — static green only.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/#/maintenance-total');
-    await page.clock.fastForward(70_000);
+    await page.clock.fastForward(40_000);
     await page.goto('/#/workout-tracker');
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
     await expect(page.locator('[data-wt-rest-live]')).toContainText(/Ready/);
     expect(await bar.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+    // The frame is up but static under reduced motion.
+    const frame = page.locator('[data-wt-rest-frame]');
+    await expect(frame).toHaveClass(/wt_rest_frame--on/);
+    expect(await frame.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
 
     // Dismiss still clears it for good.
     await bar.click();
@@ -689,6 +718,109 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page).getByRole('button', { name: 'Save changes' })).toBeVisible();
     await root(page).getByRole('button', { name: 'Mark set 2 of Barbell back squat done' }).click();
     await expect(bar).toHaveCount(0);
+  });
+
+  test('in-progress workout and rest timer survive a Settings round-trip', async ({ page }) => {
+    // Chief's Day C data loss (2026-12-17): accidental gear tap
+    // mid-workout, Settings opened correctly, but returning showed no
+    // workout in progress. The draft, logged sets and timer must all
+    // survive; a rest-duration change made in Settings applies from
+    // the next rest, never moving a running timer.
+    await page.clock.install({ time: new Date('2026-12-18T10:00:00') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day C workout', exact: true }).click();
+    await expect(root(page).getByRole('heading', { name: /Power \+ Complete-Body/ })).toBeVisible();
+    await page.clock.pauseAt(new Date('2026-12-18T10:05:00'));
+
+    const load = root(page).getByLabel('Load in pounds per hand, set 1 of Incline dumbbell press');
+    await load.fill('30');
+    await root(page).getByLabel('Reps, set 1 of Incline dumbbell press').fill('10');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Incline dumbbell press done' }).click();
+    const bar = root(page).locator('[data-wt-rest]');
+    await expect(bar).toContainText('Rest 1:30');
+
+    // The accidental gear tap.
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(root(page).getByRole('heading', { name: 'Settings' })).toBeVisible();
+    // Shorten the rest while here: tappable options, 1:30 preselected.
+    await expect(root(page).getByRole('button', { name: /1:30/ })).toHaveAttribute('aria-pressed', 'true');
+    await root(page).getByRole('button', { name: '1:00', exact: true }).click();
+    await expect(root(page).getByRole('button', { name: /1:00/ })).toHaveAttribute('aria-pressed', 'true');
+
+    // Back to the workout: everything intact, timer unmoved.
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(root(page).getByRole('heading', { name: /Power \+ Complete-Body/ })).toBeVisible();
+    await expect(load).toHaveValue('30');
+    await expect(root(page).getByLabel('Reps, set 1 of Incline dumbbell press')).toHaveValue('10');
+    await expect(root(page).getByRole('button', { name: 'Mark set 1 of Incline dumbbell press not done' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(bar).toContainText('Rest 1:30');
+
+    // The next rest uses the new duration, and it persisted.
+    await root(page).getByRole('button', { name: 'Mark set 2 of Incline dumbbell press done' }).click();
+    await expect(bar).toContainText('Rest 1:00');
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(root(page).getByRole('button', { name: /1:00/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('tapping a pre-filled numeric field selects its value for replacement', async ({ page }) => {
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    // Reps come pre-filled from the prescription; one tap + typing
+    // replaces the value instead of appending to it.
+    const reps = root(page).getByLabel('Reps, set 1 of Barbell back squat');
+    await expect(reps).not.toHaveValue('');
+    await reps.click();
+    await page.keyboard.type('10');
+    await expect(reps).toHaveValue('10');
+    // Same for load and RPE (decimal entry included).
+    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
+    await load.fill('100');
+    await reps.click();
+    await load.click();
+    await page.keyboard.type('95');
+    await expect(load).toHaveValue('95');
+    const rpe = root(page).getByLabel('RPE, set 1 of Barbell back squat');
+    await rpe.fill('8');
+    await reps.click();
+    await rpe.click();
+    await page.keyboard.type('7.5');
+    await expect(rpe).toHaveValue('7.5');
+    // A second tap in the already-focused field just places the
+    // cursor: typing inserts instead of replacing the whole value.
+    await load.click();
+    await load.click({ position: { x: 4, y: 10 } });
+    await page.keyboard.type('1');
+    await expect(load).toHaveValue('195');
+  });
+
+  test('per-hand and per-side conventions label the logger and double volume', async ({ page }) => {
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await root(page).getByRole('button', { name: /Home/ }).click();
+    await expect(root(page).getByText('Log lb per hand — 30 means two 30s.')).toBeVisible();
+    await expect(root(page).getByText('Reps per side — one set = both sides done.').first()).toBeVisible();
+
+    await root(page).getByLabel('Load in pounds per hand, set 1 of Dumbbell bench press').fill('30');
+    await root(page).getByLabel('Reps, set 1 of Dumbbell bench press').fill('10');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Dumbbell bench press done' }).click();
+    await root(page).getByLabel('Load in pounds, set 1 of One-arm dumbbell row').fill('40');
+    await root(page).getByLabel('Reps per side, set 1 of One-arm dumbbell row').fill('10');
+    await root(page).getByRole('button', { name: 'Mark set 1 of One-arm dumbbell row done' }).click();
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+
+    // Volume counts both dumbbells (30x10x2) and both sides (40x10x2).
+    await expect(root(page)).toContainText('1,400 lb moved');
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await expect(root(page)).toContainText('30 lb ×2 × 10');
+    await expect(root(page)).toContainText('40 lb × 10/side');
+    await root(page).getByRole('button', { name: '← All Sessions' }).click();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    await root(page).getByLabel('Exercise').selectOption('Dumbbell bench press');
+    await expect(root(page)).toContainText('best load per hand');
+    await expect(root(page)).toContainText('600 lb total');
   });
 
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
