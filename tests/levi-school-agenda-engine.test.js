@@ -775,3 +775,51 @@ test('regression (real document): week label includes its date line', () => {
   assert.equal(result.currentWeek.mondayIso, '2026-12-14');
   assert.deepEqual(plain(result.currentWeek.intro.map((b) => b.text)), ['Welcome to the week.']);
 });
+
+test('day table before any heading: unnamed subject kept with its warning', () => {
+  const xml = documentXml([
+    para('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', { style: 'Heading1' }),
+    table([
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => cell(d)),
+      [cell('Mystery Monday work'), cell(''), cell('Mystery Wednesday work'), cell(''), cell('')],
+    ]),
+    para('Science – Ms. Example', { bold: true }),
+    table([
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => cell(d)),
+      [cell('Cells reading'), cell(''), cell(''), cell(''), cell('')],
+    ]),
+  ]);
+  const result = LSA.parseDocumentXml(xml, { referenceDate: REFERENCE });
+  assert.ok(result.warnings.includes('day-table-without-subject-heading'));
+  assert.ok(result.currentWeek.warnings.includes('day-table-without-subject-heading'));
+  const [unnamed, science] = result.currentWeek.subjects;
+  assert.equal(unnamed.name, '');
+  assert.equal(unnamed.days.monday[0].text, 'Mystery Monday work');
+  assert.equal(unnamed.days.wednesday[0].text, 'Mystery Wednesday work');
+  assert.equal(science.name, 'Science – Ms. Example');
+  assert.equal(science.days.monday[0].text, 'Cells reading');
+});
+
+test('repeated subject heading: both sections parse with their entries', () => {
+  const xml = documentXml([
+    para('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', { style: 'Heading1' }),
+    table([[cell('Science – Ms. Example')]]),
+    table([
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => cell(d)),
+      [cell('Cells reading'), cell(''), cell(''), cell(''), cell('')],
+    ]),
+    table([[cell('Science – Ms. Example')]]),
+    para('Second section note.'),
+    table([
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => cell(d)),
+      [cell('Lab safety sheet'), cell('Density lab'), cell(''), cell(''), cell('')],
+    ]),
+  ]);
+  const result = LSA.parseDocumentXml(xml, { referenceDate: REFERENCE });
+  const science = result.currentWeek.subjects.filter((s) => s.name.startsWith('Science'));
+  assert.equal(science.length, 2);
+  assert.equal(science[0].days.monday[0].text, 'Cells reading');
+  assert.equal(science[1].days.monday[0].text, 'Lab safety sheet');
+  assert.equal(science[1].days.tuesday[0].text, 'Density lab');
+  assert.equal(science[1].teacherNotes[0].text, 'Second section note.');
+});

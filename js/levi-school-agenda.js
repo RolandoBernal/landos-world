@@ -287,22 +287,51 @@
 
   // Subjects paired with their saved class choice. Chosen classes are the
   // personalized views; turned-off classes are counted, never vanished.
+  // A subject heading repeated in the document is one class: its sections
+  // merge into a single entry (day entries, teacher notes, and unassigned
+  // rows concatenated in document order) under the one saved preference,
+  // so no section's entries are dropped. Parsed subjects are not mutated.
   function weekClasses(week, settings) {
     const options = classOptions(week?.subjects || [], settings);
     const byKey = new Map(options.map((option) => [option.key, option]));
     const classes = [];
-    const seen = new Set();
+    const mergedByKey = new Map();
     (week?.subjects || []).forEach((subject) => {
       const key = classKey(subject?.name);
-      if (!key || seen.has(key) || !byKey.has(key)) return;
-      seen.add(key);
-      classes.push({ subject, option: byKey.get(key) });
+      if (!key || !byKey.has(key)) return;
+      let entry = mergedByKey.get(key);
+      if (!entry) {
+        entry = {
+          subject: {
+            ...subject,
+            days: Object.fromEntries(WEEKDAYS.map((day) => [day.id, []])),
+            teacherNotes: [],
+            unassignedRows: [],
+          },
+          option: byKey.get(key),
+        };
+        mergedByKey.set(key, entry);
+        classes.push(entry);
+      }
+      WEEKDAYS.forEach((day) => {
+        entry.subject.days[day.id].push(...(subject.days?.[day.id] || []));
+      });
+      entry.subject.teacherNotes.push(...(subject.teacherNotes || []));
+      entry.subject.unassignedRows.push(...(subject.unassignedRows || []));
     });
     return {
       classes,
       chosen: classes.filter((entry) => entry.option.selected),
       turnedOff: classes.filter((entry) => !entry.option.selected),
     };
+  }
+
+  // Content the parser could not attach to a class heading (a day table
+  // before any heading): subjects with no readable name, in document
+  // order. Not classes — no Settings row, no chosen/turned-off — but
+  // never dropped: the views keep them in a visible fallback section.
+  function unnamedSubjects(week) {
+    return (week?.subjects || []).filter((subject) => !classKey(subject?.name));
   }
 
   // Earlier weeks from the loaded document, newest first as published.
@@ -353,14 +382,16 @@
   function weekHighlights(engine, week, settings) {
     if (!engine?.extractHighlights || !week) return [];
     const { chosen } = weekClasses(week, settings);
-    const chosenByHeading = new Map(
-      chosen.map((entry) => [entry.subject.name, entry.option.className]),
+    // Match by class key, not exact heading text, so a repeated section
+    // whose heading differs only in case or spacing still highlights.
+    const chosenByKey = new Map(
+      chosen.map((entry) => [entry.option.key, entry.option.className]),
     );
     return engine.extractHighlights(week).highlights
-      .filter((highlight) => chosenByHeading.has(highlight.subject))
+      .filter((highlight) => chosenByKey.has(classKey(highlight.subject)))
       .map((highlight) => ({
         ...highlight,
-        className: chosenByHeading.get(highlight.subject),
+        className: chosenByKey.get(classKey(highlight.subject)),
       }));
   }
 
@@ -704,13 +735,55 @@
     }
 
     function daySubjectsHtml(week, weekdayId, weekKey) {
-      const { chosen } = weekClasses(week, settings);
+      const { classes, chosen } = weekClasses(week, settings);
       if (!chosen.length) {
+        if (!classes.length) {
+          // No named classes at all (e.g. only heading-less content):
+          // never claim classes were turned off.
+          return '<p class="lsa_dim">No class headings could be read for this week, '
+            + 'so there are no classes to show here. Everything from the agenda '
+            + 'is kept below, exactly as written.</p>';
+        }
         return '<p class="lsa_dim">Every class is turned off in Settings, so there is '
           + 'nothing to show here. Turn Levi’s classes back on in Settings.</p>';
       }
       return `<div class="lsa_subjects">${chosen
         .map((entry) => subjectCardHtml(entry, weekdayId, weekKey)).join('')}</div>`;
+    }
+
+    // Fallback for content with no readable class heading (the parser's
+    // day-table-without-subject-heading warning): kept visible with the
+    // warning in plain language, grouped by day, nothing dropped. It is
+    // not a class — no Settings row and no chosen/turned-off state.
+    function unnamedHtml(week) {
+      const subjects = unnamedSubjects(week);
+      if (!subjects.length) return '';
+      const dayGroups = WEEKDAYS.map((day) => {
+        const entries = subjects.flatMap((subject) => subject.days?.[day.id] || []);
+        if (!entries.length) return '';
+        const body = entries.map((item) => `
+            ${item.label ? `<p class="lsa_entry_label">${escapeHtml(item.label)}</p>` : ''}
+            ${paragraphsHtml(item.paragraphs, item.text)}`).join('');
+        return `<div class="lsa_source_block"><h3 class="lsa_subject_name">${day.label}</h3>${body}</div>`;
+      }).join('');
+      const notes = subjects.flatMap((subject) => subject.teacherNotes || []);
+      const unassigned = subjects.flatMap((subject) => subject.unassignedRows || []);
+      const notesHtml = [
+        ...notes.map((note) => paragraphsHtml(note.paragraphs, note.text)),
+        ...unassigned.map((row) => row.cells
+          .filter((cell) => cell.text)
+          .map((cell) => paragraphsHtml(cell.paragraphs, cell.text))
+          .join('')),
+      ].join('');
+      return `
+        <section class="lsa_card" aria-labelledby="lsa-unnamed-title">
+          <div class="lsa_section_head"><h2 class="lsa_card_title" id="lsa-unnamed-title">More from the agenda</h2>${icon('alert')}</div>
+          <p class="lsa_dim">Part of this agenda had no class heading, so LSA couldn’t
+            tell which class it belongs to. It’s kept here exactly as written —
+            check the original if needed.</p>
+          ${dayGroups}
+          ${notesHtml ? `<div class="lsa_source_block">${notesHtml}</div>` : ''}
+        </section>`;
     }
 
     function daySelectorHtml(week, action) {
@@ -796,6 +869,7 @@
           ${daySubjectsHtml(week, selected.id, weekKey)}
           ${turnedOffHtml(week)}
         </section>
+        ${unnamedHtml(week)}
         ${schoolNewsHtml(week)}
         ${worthRememberingHtml(week)}`;
     }
@@ -822,7 +896,12 @@
       }
       const current = state();
       const week = current.week;
-      const { chosen } = weekClasses(week, settings);
+      const { classes, chosen } = weekClasses(week, settings);
+      const heroText = !classes.length
+        ? 'No class headings could be read this week. Everything from the agenda '
+          + 'is kept below, exactly as written.'
+        : `${chosen.length} ${chosen.length === 1 ? 'class' : 'classes'} chosen for Levi, `
+          + 'Monday to Friday. Pick a day below to see what’s coming.';
       const title = current.freshness === 'stale'
         ? 'The newest week in the document'
         : current.freshness === 'future' ? 'Coming week' : 'Your week ahead';
@@ -831,7 +910,7 @@
         <section class="lsa_hero" aria-labelledby="lsa-hero-title">
           <p class="lsa_hero_eyebrow">${icon('calendar')}This week</p>
           <h3 class="lsa_hero_title" id="lsa-hero-title">${escapeHtml(formatWeekRange(week) || week.label || 'This week’s agenda')}</h3>
-          <p class="lsa_hero_text">${chosen.length} ${chosen.length === 1 ? 'class' : 'classes'} chosen for Levi, Monday to Friday. Pick a day below to see what’s coming.</p>
+          <p class="lsa_hero_text">${escapeHtml(heroText)}</p>
           <div class="lsa_hero_actions">
             ${refreshButton('lsa_btn lsa_btn--mint')}
             ${originalLink('lsa_btn lsa_btn--hero')}
@@ -900,6 +979,7 @@
             <button type="button" class="lsa_btn" data-lsa-action="tab-week">See the whole week</button>
           </div>
         </section>
+        ${unnamedHtml(week)}
         ${schoolNewsHtml(week)}`;
     }
 
@@ -1001,8 +1081,12 @@
           + 'on this device came from a different link. Load the agenda from the link '
           + 'above first — classes from another agenda are never used for setup.</p>';
       } else if (!opts.length) {
-        classesBody = '<p class="lsa_dim">No classes could be read yet. Refresh the agenda, '
-          + 'The original document is still one tap away from My week.</p>';
+        classesBody = unnamedSubjects(outcome?.currentWeek).length
+          ? '<p class="lsa_dim">No class headings could be read, so there are no '
+            + 'classes to choose. The agenda’s content is kept in My week under '
+            + '“More from the agenda”, exactly as written.</p>'
+          : '<p class="lsa_dim">No classes could be read yet. Refresh the agenda — '
+            + 'the original document is still one tap away from My week.</p>';
       } else {
         classesBody = `
           <p class="lsa_dim">${chosen} of ${opts.length} ${opts.length === 1 ? 'class' : 'classes'} chosen for Levi.`
@@ -1175,8 +1259,11 @@
           : 'The link could not be saved on this device, but the agenda will load for now.',
         saved ? 'info' : 'error');
         loadAgenda().then(() => {
-          if (agendaLoaded(outcome)) {
+          if (agendaLoaded(outcome) && options().length) {
             setNotice('Agenda loaded. Choose Levi’s classes below.');
+          } else if (agendaLoaded(outcome)) {
+            setNotice('Agenda loaded, but no class headings could be read. '
+              + 'Its content is kept in My week, exactly as written.');
           } else if (sourceMismatch()) {
             setNotice('The link is saved, but the agenda couldn’t be downloaded into the app. '
               + 'Classes from the previous link are not shown. “Open the original” still works.', 'error');
@@ -1260,6 +1347,7 @@
     formatWeekRange,
     weekDays,
     weekClasses,
+    unnamedSubjects,
     pastWeeks,
     todayState,
     agendaState,

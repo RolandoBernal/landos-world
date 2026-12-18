@@ -260,31 +260,21 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
 
   // A fresh (uncached) two-week document download, so My week / Today /
   // History render from the real parser exactly as on a phone.
-  function syntheticDocx() {
-    const esc = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const para = (text, bold = false) => `<w:p><w:r>${bold ? '<w:rPr><w:b/></w:rPr>' : ''}`
-      + `<w:t xml:space="preserve">${esc(text)}</w:t></w:r></w:p>`;
-    const cell = (text) => `<w:tc>${para(text)}</w:tc>`;
-    const table = (rows) => `<w:tbl>${rows.map((row) => `<w:tr>${row.join('')}</w:tr>`).join('')}</w:tbl>`;
-    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-    const subject = (heading, note, entries) => [
-      table([[cell(heading)]]),
-      ...(note ? [para(note)] : []),
-      table([days.map(cell), entries.map(cell)]),
-    ].join('');
+  const escXml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const paraXml = (text, bold = false) => `<w:p><w:r>${bold ? '<w:rPr><w:b/></w:rPr>' : ''}`
+    + `<w:t xml:space="preserve">${escXml(text)}</w:t></w:r></w:p>`;
+  const cellXml = (text) => `<w:tc>${paraXml(text)}</w:tc>`;
+  const tableXml = (rows) => `<w:tbl>${rows.map((row) => `<w:tr>${row.join('')}</w:tr>`).join('')}</w:tbl>`;
+  const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+  const subjectXml = (heading, note, entries) => [
+    tableXml([[cellXml(heading)]]),
+    ...(note ? [paraXml(note)] : []),
+    tableXml([DAY_NAMES.map(cellXml), entries.map(cellXml)]),
+  ].join('');
+  function docxFromBody(bodyXml) {
     const xml = '<?xml version="1.0" encoding="UTF-8"?>'
       + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
-      + para('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', true)
-      + para('Friday is a half day before the break.')
-      + subject('Science – Ms. Example', 'Bring a charged laptop all week.',
-        ['Read pp. 40–42', 'Lab: density', 'Graph practice', 'Review sheet due', 'Quiz: chapter 4'])
-      + subject('English Language Arts – Ms. Example', '',
-        ['Reading log', 'Essay draft due', 'Peer review', 'The Giver activity', 'Vocabulary check'])
-      + subject('Art (Coach Example)', '',
-        ['Sketchbook check', 'Color study', 'Studio time', 'Studio time', 'Gallery walk'])
-      + para('Grade Weekly Agenda / Q2, Week 8: Dec. 7–11', true)
-      + subject('Science – Ms. Example', '',
-        ['Old Monday', 'Old Tuesday', 'Old Wednesday', 'Old Thursday', 'Old Friday'])
+      + bodyXml
       + '</w:body></w:document>';
     // Stored (uncompressed) zip with the one part the engine reads.
     const name = Buffer.from('word/document.xml');
@@ -311,11 +301,46 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     return Buffer.concat([local, name, data, central, name, eocd]);
   }
 
-  async function seedFresh(page, fixedTime) {
+  function syntheticDocx() {
+    return docxFromBody(
+      paraXml('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', true)
+      + paraXml('Friday is a half day before the break.')
+      + subjectXml('Science – Ms. Example', 'Bring a charged laptop all week.',
+        ['Read pp. 40–42', 'Lab: density', 'Graph practice', 'Review sheet due', 'Quiz: chapter 4'])
+      + subjectXml('English Language Arts – Ms. Example', '',
+        ['Reading log', 'Essay draft due', 'Peer review', 'The Giver activity', 'Vocabulary check'])
+      + subjectXml('Art (Coach Example)', '',
+        ['Sketchbook check', 'Color study', 'Studio time', 'Studio time', 'Gallery walk'])
+      + paraXml('Grade Weekly Agenda / Q2, Week 8: Dec. 7–11', true)
+      + subjectXml('Science – Ms. Example', '',
+        ['Old Monday', 'Old Tuesday', 'Old Wednesday', 'Old Thursday', 'Old Friday']),
+    );
+  }
+
+  // Review-finding scenarios: a day table before any subject heading
+  // (unnamed content) and the same subject heading twice (repeated
+  // sections whose entries must all survive under one preference).
+  function unnamedAndRepeatedDocx() {
+    return docxFromBody(
+      paraXml('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', true)
+      + tableXml([
+        DAY_NAMES.map(cellXml),
+        ['Mystery Monday work', '', 'Mystery Wednesday work', '', ''].map(cellXml),
+      ])
+      + subjectXml('Science – Ms. Example', '',
+        ['Cells reading', '', '', 'Review sheet due', ''])
+      + subjectXml('Art (Coach Example)', '',
+        ['Sketchbook check', '', '', 'Studio time', ''])
+      + subjectXml('Science – Ms. Example', 'Second section note.',
+        ['Lab safety sheet', 'Density lab', '', '', '']),
+    );
+  }
+
+  async function seedFresh(page, fixedTime, docx = syntheticDocx()) {
     await page.clock.setFixedTime(fixedTime);
     await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
       contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      body: syntheticDocx(),
+      body: docx,
     }));
     await page.goto('/#/');
     await page.evaluate(({ settingsKey, sourceUrl }) => {
@@ -427,6 +452,52 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await root.getByRole('button', { name: 'History', exact: true }).click();
     await expect(root).toContainText('Past weeks aren’t in the saved copy');
     await expect(root).toContainText('Current week');
+  });
+
+  test('unnamed content kept with warning; repeated subject sections both show', async ({ page }) => {
+    await mockWeather(page);
+    await seedFresh(page, new Date(2026, 11, 17, 9, 0), unnamedAndRepeatedDocx());
+    const root = page.locator('#levi-school-agenda-root');
+
+    // Heading-less content is visible in its fallback section with the
+    // parser warning in plain language — not dropped, not a class.
+    await expect(root.getByRole('heading', { name: 'More from the agenda' })).toBeVisible();
+    await expect(root).toContainText('had no class heading');
+    await expect(root).toContainText('Mystery Monday work');
+    await expect(root).toContainText('Mystery Wednesday work');
+    // Thursday (today) still shows the named classes; counts ignore unnamed.
+    await expect(root).toContainText('Review sheet due');
+    await expect(root).toContainText('2 classes found · 2 chosen for Levi');
+
+    // Both Science sections' Monday entries show in the one merged class.
+    await root.getByRole('button', { name: /Monday, December 14/ }).click();
+    await expect(root.locator('.lsa_subjects')).toContainText('Cells reading');
+    await expect(root.locator('.lsa_subjects')).toContainText('Lab safety sheet');
+    await root.getByRole('button', { name: /Tuesday, December 15/ }).click();
+    await expect(root.locator('.lsa_subjects')).toContainText('Density lab');
+
+    // Today keeps the fallback section too.
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'More from the agenda' })).toBeVisible();
+    await expect(root).toContainText('Mystery Wednesday work');
+
+    // Settings: exactly one row for the repeated class, none for unnamed.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.locator('.lsa_class')).toHaveCount(2);
+    await expect(root.locator('.lsa_class', { hasText: 'Science' })).toHaveCount(1);
+    await expect(root).toContainText('2 of 2 classes chosen for Levi');
+
+    // Turning Science off hides both sections and counts it once; the
+    // unnamed fallback is not a class and stays visible.
+    await root.getByRole('button', { name: 'Science is chosen for Levi' }).click();
+    await root.getByRole('button', { name: 'My week', exact: true }).click();
+    await root.getByRole('button', { name: /Monday, December 14/ }).click();
+    await expect(root.locator('.lsa_subjects')).not.toContainText('Cells reading');
+    await expect(root.locator('.lsa_subjects')).not.toContainText('Lab safety sheet');
+    await expect(root).toContainText('2 classes found · 1 chosen for Levi');
+    await expect(root).toContainText('1 turned off in Settings');
+    await expect(root.getByRole('heading', { name: 'More from the agenda' })).toBeVisible();
+    await expect(root).toContainText('Mystery Monday work');
   });
 
   test('launcher card and My Apps include LSA; hiding it there hides the card', async ({ page }) => {

@@ -316,6 +316,109 @@ test('personalized classes: turned-off counted; highlights chosen-only and verba
     && highlight.dayLabel === null));
 });
 
+test('repeated subject sections merge under one saved preference, nothing dropped', () => {
+  const entry = (text, order) => ({ text, paragraphs: [], order });
+  const week = {
+    subjects: [
+      {
+        name: 'Science – Ms. Example',
+        teacherNotes: [{ text: 'First section note.', paragraphs: [], order: 2 }],
+        days: { monday: [entry('Cells reading', 3)], tuesday: [], wednesday: [], thursday: [], friday: [] },
+        unassignedRows: [{ cells: [{ text: 'First loose row' }], order: 4 }],
+        order: 1,
+      },
+      {
+        name: 'Art (Coach Example)',
+        teacherNotes: [],
+        days: { monday: [entry('Sketchbook check', 6)], tuesday: [], wednesday: [], thursday: [], friday: [] },
+        unassignedRows: [],
+        order: 5,
+      },
+      {
+        // Same class, heading differs only in case/spacing: still one class.
+        name: 'science  –  ms. example',
+        teacherNotes: [{ text: 'Second section note. Quiz Friday.', paragraphs: [], order: 8 }],
+        days: { monday: [entry('Lab safety sheet', 9)], tuesday: [entry('Density lab', 10)], wednesday: [], thursday: [], friday: [] },
+        unassignedRows: [{ cells: [{ text: 'Second loose row' }], order: 11 }],
+        order: 7,
+      },
+    ],
+  };
+
+  const { classes, chosen } = app.weekClasses(week, app.defaultSettings());
+  assert.equal(classes.length, 2);
+  const science = chosen.find((item) => item.option.className === 'Science');
+  assert.deepEqual(plain(science.subject.days.monday.map((item) => item.text)),
+    ['Cells reading', 'Lab safety sheet']);
+  assert.deepEqual(plain(science.subject.days.tuesday.map((item) => item.text)), ['Density lab']);
+  assert.deepEqual(plain(science.subject.teacherNotes.map((note) => note.text)),
+    ['First section note.', 'Second section note. Quiz Friday.']);
+  assert.deepEqual(
+    plain(science.subject.unassignedRows.map((row) => row.cells[0].text)),
+    ['First loose row', 'Second loose row'],
+  );
+  // Parsed subjects are not mutated by the merge.
+  assert.equal(week.subjects[0].days.monday.length, 1);
+  assert.equal(week.subjects[2].teacherNotes.length, 1);
+  // Settings still shows exactly one row for the repeated class.
+  assert.equal(app.classOptions(week.subjects, app.defaultSettings()).length, 2);
+  // Highlights from the second section match by class key, not exact heading.
+  const highlights = app.weekHighlights(engine, week, app.defaultSettings());
+  assert.ok(highlights.some((highlight) => highlight.text === 'Quiz Friday.'
+    && highlight.className === 'Science'));
+
+  // The one saved preference governs the merged class: turned off hides
+  // both sections and counts once.
+  const off = app.withClassChoice(app.defaultSettings(), science.option.key,
+    { selected: false, teacher: 'Ms. Example', period: null });
+  const offResult = app.weekClasses(week, off);
+  assert.deepEqual(plain(offResult.chosen.map((item) => item.option.className)), ['Art']);
+  assert.equal(offResult.turnedOff.length, 1);
+  assert.deepEqual(plain(offResult.turnedOff[0].subject.days.monday.map((item) => item.text)),
+    ['Cells reading', 'Lab safety sheet']);
+});
+
+test('unnamed subjects are kept for the fallback section, never classes', () => {
+  const entry = (text, order) => ({ text, paragraphs: [], order });
+  const week = {
+    subjects: [
+      {
+        name: '',
+        teacherNotes: [{ text: 'Heading-less note.', paragraphs: [], order: 2 }],
+        days: { monday: [entry('Mystery Monday work', 3)], tuesday: [], wednesday: [], thursday: [], friday: [] },
+        unassignedRows: [],
+        order: 1,
+      },
+      {
+        name: 'Science – Ms. Example',
+        teacherNotes: [],
+        days: { monday: [entry('Cells reading', 5)], tuesday: [], wednesday: [], thursday: [], friday: [] },
+        unassignedRows: [],
+        order: 4,
+      },
+      {
+        name: '   ',
+        teacherNotes: [],
+        days: { monday: [], tuesday: [entry('Mystery Tuesday work', 7)], wednesday: [], thursday: [], friday: [] },
+        unassignedRows: [],
+        order: 6,
+      },
+    ],
+  };
+  const unnamed = app.unnamedSubjects(week);
+  assert.equal(unnamed.length, 2);
+  assert.equal(unnamed[0].days.monday[0].text, 'Mystery Monday work');
+  assert.equal(unnamed[1].days.tuesday[0].text, 'Mystery Tuesday work');
+  // Unnamed content gets no Settings row and no class counts.
+  assert.equal(app.classOptions(week.subjects, app.defaultSettings()).length, 1);
+  const { classes, chosen, turnedOff } = app.weekClasses(week, app.defaultSettings());
+  assert.equal(classes.length, 1);
+  assert.equal(chosen.length, 1);
+  assert.equal(turnedOff.length, 0);
+  assert.deepEqual(plain(app.unnamedSubjects(null)), []);
+  assert.deepEqual(plain(app.unnamedSubjects({ subjects: [] })), []);
+});
+
 test('history: earlier weeks only; cached copy and wrong source offer none', () => {
   const pastWeek = { ...syntheticWeek, mondayIso: '2026-12-07', fridayIso: '2026-12-11' };
   const fresh = { sourceMatches: true, fromCache: false, weeks: [syntheticWeek, pastWeek] };
