@@ -9,7 +9,7 @@ const projectRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 const read = (file) => fs.readFileSync(path.join(projectRoot, file), 'utf8');
 
 function loadApp() {
-  const sandbox = { console, URL, module: { exports: {} } };
+  const sandbox = { console, URL, atob, Blob, module: { exports: {} } };
   sandbox.window = undefined;
   vm.createContext(sandbox);
   vm.runInContext(read('js/levi-school-agenda.js'), sandbox, { filename: 'js/levi-school-agenda.js' });
@@ -507,4 +507,93 @@ test('LSA uses the spec font stack, not the ecosystem Montserrat', () => {
   const css = read('css/levi-school-agenda.css');
   assert.match(css, /--lsa-font:\s*Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;/);
   assert.doesNotMatch(css, /Montserrat/);
+});
+
+// ------------------------------------------------- Phase 3.1 retrieval --
+test('native HTTP adapter: base64 and defensive data shapes decode', async () => {
+  const bytes = [80, 75, 3, 4, 20, 0, 8, 0];
+  const base64 = Buffer.from(bytes).toString('base64');
+  const shapes = [
+    base64,
+    `data:application/octet-stream;base64,${base64}`,
+    bytes,
+    Uint8Array.from(bytes).buffer,
+    Uint8Array.from([9, 9, ...bytes, 9]).subarray(2, 2 + bytes.length),
+    new Blob([Uint8Array.from(bytes)]),
+    { arrayBuffer: async () => Uint8Array.from(bytes).buffer },
+  ];
+  for (const shape of shapes) {
+    const buffer = await app.nativeDataToArrayBuffer(shape);
+    assert.deepEqual([...new Uint8Array(buffer)], bytes);
+  }
+  await assert.rejects(() => app.nativeDataToArrayBuffer('not!base64'));
+  await assert.rejects(() => app.nativeDataToArrayBuffer([256]));
+  await assert.rejects(() => app.nativeDataToArrayBuffer(null));
+  await assert.rejects(() => app.nativeDataToArrayBuffer({ data: base64 }));
+});
+
+test('native HTTP adapter: request shape, status, and failure propagation', async () => {
+  const calls = [];
+  const plugin = {
+    request: async (options) => {
+      calls.push(options);
+      return { status: 200, data: Buffer.from([80, 75]).toString('base64') };
+    },
+  };
+  const fetchImpl = app.createNativeFetch(plugin);
+  const response = await fetchImpl('https://example.org/agenda?download=1', { signal: null });
+  assert.equal(response.ok, true);
+  assert.equal(response.status, 200);
+  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [80, 75]);
+  assert.deepEqual(plain(calls), [{
+    url: 'https://example.org/agenda?download=1',
+    method: 'GET',
+    responseType: 'arraybuffer',
+    connectTimeout: app.NATIVE_HTTP_TIMEOUT_MS,
+    readTimeout: app.NATIVE_HTTP_TIMEOUT_MS,
+  }]);
+  assert.equal(app.NATIVE_HTTP_TIMEOUT_MS, 20000, 'matches the engine budget');
+
+  const httpError = app.createNativeFetch({
+    request: async () => ({ status: 403, data: 'forbidden' }),
+  });
+  const refused = await httpError('https://example.org/agenda');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.status, 403);
+
+  const offline = app.createNativeFetch({
+    request: async () => { throw new Error('network down'); },
+  });
+  await assert.rejects(() => offline('https://example.org/agenda'), /network down/);
+});
+
+test('agenda state: an imported agenda shows with no link; a link cache does not', () => {
+  const imported = {
+    status: 'structured', origin: 'import', sourceMatches: true,
+    fromCache: true, currentWeek: syntheticWeek,
+  };
+  const ready = app.agendaState({
+    settings: app.defaultSettings(), outcome: imported, loading: false,
+    assessment: { state: 'current' },
+  });
+  assert.equal(ready.kind, 'ready');
+
+  const linkCache = { ...imported, origin: 'link' };
+  assert.equal(app.agendaState({
+    settings: app.defaultSettings(), outcome: linkCache, loading: false,
+  }).kind, 'no-source');
+});
+
+test('Phase 3.1 surface: native HTTP isolated to LSA, import fallback present', () => {
+  const js = read('js/levi-school-agenda.js');
+  assert.match(js, /CapacitorHttp/);
+  assert.match(js, /isNativePlatform/);
+  assert.match(js, /Import agenda file \(\.docx\)/);
+  assert.match(js, /imported on/);
+  // No global fetch patching: the Capacitor config must not enable
+  // CapacitorHttp (that would reroute every fetch, Supabase included).
+  const config = JSON.parse(read('capacitor.config.json'));
+  assert.equal(config.plugins?.CapacitorHttp?.enabled, undefined);
+  // Production copy never claims to detect CORS specifically.
+  assert.doesNotMatch(js, /CORS|cross-origin/i);
 });

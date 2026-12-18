@@ -1,5 +1,6 @@
 (() => {
-  // LSA — Levi's School Agenda, Phase 3 views + Settings.
+  // LSA — Levi's School Agenda, Phase 3 views + Settings, Phase 3.1
+  // retrieval: native HTTP in the iOS app, manual .docx import fallback.
   //
   // My week / Today / History / Settings on top of the Phase 1 engine
   // (window.LandoLSA) and the Phase 2 settings: the agenda source link
@@ -10,6 +11,15 @@
   // chosen and anything turned off stays listed with a visible count, so
   // a subject never silently disappears (spec §6). Guided review and
   // Sunday notifications are later phases and are not implemented here.
+  //
+  // Retrieval (Phase 3.1): a browser fetch to the school link can be
+  // refused even though the same link opens fine as a page navigation,
+  // so in the native app LSA — and only LSA — downloads
+  // through CapacitorHttp instead of the web view's fetch. There is no
+  // global fetch patching and no proxy: the document still goes straight
+  // from the school link to this device. Everywhere (PWA included) a
+  // parent can also import the downloaded .docx by hand; the file is
+  // parsed on-device and its provenance is labeled honestly.
 
   const SETTINGS_KEY = 'lando-world:levi-school-agenda:settings:v1';
   const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -98,6 +108,72 @@
       url.searchParams.set('download', '1');
     }
     return url.toString();
+  }
+
+  // -------------------------------------------------- native HTTP (3.1) --
+  // CapacitorHttp is bundled with @capacitor/core and reached the same
+  // way as every other native plugin here (window.Capacitor.Plugins),
+  // because the web code does not bundle @capacitor/core JS. Only LSA's
+  // own download uses it; capacitor.config.json keeps fetch patching
+  // off, so Supabase and every other fetch are untouched.
+  //
+  // With responseType 'arraybuffer' the bridge returns the body as a
+  // base64 string. The other shapes are handled defensively so a bridge
+  // change degrades to a clear load failure, never a corrupt parse.
+  const NATIVE_HTTP_TIMEOUT_MS = 20000;
+
+  function base64ToArrayBuffer(text) {
+    const cleaned = String(text)
+      .replace(/^data:[^,]*,/, '')
+      .replace(/\s+/g, '');
+    if (!cleaned || cleaned.length % 4 === 1
+      || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+      throw new Error('The agenda download returned unreadable data.');
+    }
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  async function nativeDataToArrayBuffer(data) {
+    if (typeof data === 'string') return base64ToArrayBuffer(data);
+    if (data instanceof ArrayBuffer
+      || Object.prototype.toString.call(data) === '[object ArrayBuffer]') return data;
+    if (ArrayBuffer.isView(data)) {
+      return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    }
+    if (Array.isArray(data)) {
+      if (!data.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+        throw new Error('The agenda download returned unreadable data.');
+      }
+      return Uint8Array.from(data).buffer;
+    }
+    if (data && typeof data.arrayBuffer === 'function') return data.arrayBuffer();
+    throw new Error('The agenda download returned unreadable data.');
+  }
+
+  // Adapt CapacitorHttp.request to the { ok, status, arrayBuffer() }
+  // shape the engine already expects from fetch. Timeouts match the
+  // engine's 20s budget; an AbortController signal cannot cancel a
+  // native request, so loadAgenda's stale-source discard remains the
+  // guard when the configured link changes mid-load.
+  function createNativeFetch(plugin, { timeoutMs = NATIVE_HTTP_TIMEOUT_MS } = {}) {
+    return async function nativeFetch(url) {
+      const response = await plugin.request({
+        url,
+        method: 'GET',
+        responseType: 'arraybuffer',
+        connectTimeout: timeoutMs,
+        readTimeout: timeoutMs,
+      });
+      const status = Number(response?.status) || 0;
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        arrayBuffer: () => nativeDataToArrayBuffer(response?.data),
+      };
+    };
   }
 
   // ------------------------------------------------------ class options --
@@ -359,7 +435,14 @@
   // One honest state for the whole agenda, driving every view's banners.
   // `assessment` comes from the engine when available.
   function agendaState({ settings, outcome, loading, assessment }) {
-    if (!settings?.sourceUrl) return { kind: 'no-source' };
+    // An imported agenda stands on its own: with no link configured it
+    // still shows (labeled as imported), instead of dead-ending at
+    // setup. A link cache without its link is never shown this way.
+    const importedOutcome = Boolean(outcome
+      && outcome.origin === 'import'
+      && outcome.status !== 'unavailable'
+      && outcome.sourceMatches !== false);
+    if (!settings?.sourceUrl && !importedOutcome) return { kind: 'no-source' };
     if (loading && !outcome) return { kind: 'loading' };
     if (!outcome) return { kind: 'not-loaded' };
     if (outcome.sourceMatches === false) return { kind: 'source-mismatch', outcome };
@@ -444,6 +527,18 @@
     return `${day} ${time}`;
   }
 
+  // Full provenance stamp for an imported copy: "Thu, Dec 18, 9:00 AM".
+  function formatSavedAt(iso) {
+    if (!iso) return '';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    const day = date.toLocaleDateString(undefined, {
+      weekday: 'short', month: 'short', day: 'numeric',
+    });
+    const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return `${day}, ${time}`;
+  }
+
   const ICON_PATHS = {
     calendar: '<rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path>',
     sun: '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>',
@@ -463,6 +558,7 @@
     check: '<path d="M20 6 9 17l-5-5"></path>',
     alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><path d="M12 9v4M12 17h.01"></path>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m17 8-5-5-5 5M12 3v12"></path>',
     chevron: '<path d="m9 18 6-6-6-6"></path>',
   };
 
@@ -492,6 +588,11 @@
     let tab = 'week';
     let outcome = null;
     let loading = false;
+    let importing = false;
+    // Bumped by a successful import so a download already in flight
+    // cannot overwrite the imported agenda in the UI when it settles
+    // (a failed download's cache fallback predates the import).
+    let loadGeneration = 0;
     let notice = '';
     let noticeKind = 'info';
     let selectedDay = weekdayIdForDate(new Date()) || 'monday';
@@ -530,36 +631,72 @@
       return agendaState({ settings, outcome, loading, assessment: assessment() });
     }
 
+    // Native app only: download through CapacitorHttp, isolated to LSA.
+    // On the web/PWA this is undefined and the engine uses browser fetch,
+    // with manual import as the fallback when that is refused.
+    function nativeFetchImpl() {
+      try {
+        if (!window.Capacitor?.isNativePlatform?.()) return undefined;
+        const plugin = window.Capacitor.Plugins?.CapacitorHttp;
+        return plugin?.request ? createNativeFetch(plugin) : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+
     async function loadAgenda() {
       if (!settings.sourceUrl || loading || !engine) return;
       loading = true;
       render();
+      const generation = loadGeneration;
       try {
         // The configured source can change while a fetch is in flight
         // (another tab, link removed). A result is only ever kept for the
         // exact source it was requested from: if that no longer matches
         // the configured source when it settles, discard it and load the
         // newly configured source instead. Callers awaiting loadAgenda
-        // therefore always see the outcome for the current source.
+        // therefore always see the outcome for the current source. The
+        // same discard applies if an import landed mid-load: the import
+        // is the newer explicit choice and stays on screen.
         while (settings.sourceUrl) {
           const requestedSource = settings.sourceUrl;
+          const fetchImpl = nativeFetchImpl();
           let result = null;
           try {
-            result = await engine.fetchAgenda({ sourceUrl: downloadUrlFor(requestedSource) });
+            result = await engine.fetchAgenda({
+              sourceUrl: downloadUrlFor(requestedSource),
+              ...(fetchImpl ? { fetchImpl } : {}),
+            });
           } catch {
             result = null;
           }
+          if (loadGeneration !== generation) break;
           if (settings.sourceUrl !== requestedSource) {
-            outcome = null;
+            if (outcome?.origin !== 'import') outcome = null;
             continue;
           }
           outcome = result;
           break;
         }
-        if (!settings.sourceUrl) outcome = null;
+        if (!settings.sourceUrl && outcome?.origin !== 'import') outcome = null;
       } finally {
         loading = false;
         render();
+      }
+    }
+
+    // No link configured: an imported agenda saved on this device still
+    // shows. Anything else (no cache, a link cache) stays "not set up".
+    async function loadCachedImport() {
+      if (settings.sourceUrl || loading || !engine) return;
+      try {
+        const result = await engine.fetchAgenda({});
+        if (result?.origin === 'import' && result.status !== 'unavailable') {
+          outcome = result;
+          render();
+        }
+      } catch {
+        // No readable import; the setup state already says what to do.
       }
     }
 
@@ -572,6 +709,10 @@
 
     function refreshButton(className = 'lsa_btn lsa_btn--primary') {
       return `<button type="button" class="${className}" data-lsa-action="refresh"${loading ? ' disabled' : ''}>${icon('refresh')}${loading ? 'Loading…' : 'Refresh agenda'}</button>`;
+    }
+
+    function importButton(className = 'lsa_btn') {
+      return `<button type="button" class="${className}" data-lsa-action="import-agenda"${loading || importing ? ' disabled' : ''}>${icon('upload')}${importing ? 'Importing…' : 'Import agenda file (.docx)'}</button>`;
     }
 
     // The one-line freshness/status chip under the header. Honest in
@@ -590,6 +731,16 @@
       if (current.kind === 'not-loaded') {
         return `<p class="lsa_status">${icon('clock')}<span>Agenda not loaded yet.</span></p>`;
       }
+      if (outcome.origin === 'import') {
+        const stamp = formatSavedAt(outcome.importedAt || outcome.fetchedAt);
+        if (!settings.sourceUrl) {
+          return `<p class="lsa_status">${icon('check')}<span>Showing the agenda imported on ${escapeHtml(stamp)}, saved on this device. Add the link in Settings to refresh it automatically.</span></p>`;
+        }
+        if (outcome.fromCache) {
+          return `<p class="lsa_status lsa_status--warn">${icon('clock')}<span>Couldn’t refresh — showing the agenda imported on ${escapeHtml(stamp)}, saved on this device.</span></p>`;
+        }
+        return `<p class="lsa_status">${icon('check')}<span>Agenda imported on ${escapeHtml(stamp)} — saved on this device.</span></p>`;
+      }
       if (outcome.fromCache) {
         return `<p class="lsa_status lsa_status--warn">${icon('clock')}<span>Couldn’t refresh — showing the last agenda saved on this device${outcome.fetchedAt ? `, fetched ${escapeHtml(formatFetchedAt(outcome.fetchedAt))}` : ''}.</span></p>`;
       }
@@ -607,32 +758,37 @@
       if (current.kind === 'no-source') {
         title = 'Not set up yet';
         lines = ['A parent adds the school agenda link in Settings. '
-          + 'Then LSA loads the current week and Levi’s classes can be chosen.'];
-        actions = '<button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="open-settings">Go to Settings</button>';
+          + 'Then LSA loads the current week and Levi’s classes can be chosen. '
+          + 'Or import the agenda file (.docx) directly — it is read on this '
+          + 'device only.'];
+        actions = '<button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="open-settings">Go to Settings</button>'
+          + importButton();
       } else if (current.kind === 'loading') {
         title = 'Loading the agenda…';
         lines = ['One moment — fetching the school document.'];
       } else if (current.kind === 'not-loaded') {
         title = 'Agenda not loaded yet';
-        lines = ['Tap Refresh agenda to load it.'];
-        actions = `${refreshButton()}${originalLink()}`;
+        lines = ['Tap Refresh agenda to load it, or import the agenda file.'];
+        actions = `${refreshButton()}${importButton()}${originalLink()}`;
       } else if (current.kind === 'source-mismatch') {
         title = 'The agenda couldn’t be downloaded into the app';
         lines = [
           'The agenda saved on this device came from a different link, so it is not '
             + 'shown here and its classes cannot be chosen.',
           'The link may still be correct — school links can open fine in a browser '
-            + 'while refusing to download into an app. “Open the original” still works.',
+            + 'while refusing to download into an app. “Open the original” still works. '
+            + 'You can also download the agenda file in your browser and import it here.',
         ];
-        actions = `${refreshButton()}${originalLink()}`;
+        actions = `${refreshButton()}${importButton()}${originalLink()}`;
       } else if (current.kind === 'unavailable') {
         title = 'The agenda couldn’t be downloaded into the app';
         lines = [
           'The link may still be correct — school links can open fine in a browser '
             + 'while refusing to download into an app. “Open the original” still works, '
-            + 'and Refresh agenda tries the download again.',
+            + 'and Refresh agenda tries the download again. You can also download '
+            + 'the agenda file in your browser and import it here.',
         ];
-        actions = `${refreshButton()}${originalLink()}`;
+        actions = `${refreshButton()}${importButton()}${originalLink()}`;
       } else {
         // Readable but unstructured: show the document in source order
         // with the warning standing, never as a verified week (spec §5).
@@ -640,7 +796,7 @@
         lines = ['The document format could not be split into days and classes, '
           + 'so here it is in the teachers’ own order. The original document '
           + 'is still one tap away.'];
-        actions = `${refreshButton()}${originalLink()}`;
+        actions = `${refreshButton()}${importButton()}${originalLink()}`;
         const blocks = (outcome.sourceOrder || [])
           .map((block) => `<div class="lsa_source_block">${paragraphsHtml(block.paragraphs, block.text)}</div>`)
           .join('');
@@ -1072,8 +1228,9 @@
       const opts = options();
       const chosen = opts.filter((option) => option.selected).length;
       let classesBody;
-      if (!settings.sourceUrl) {
-        classesBody = '<p class="lsa_dim">Save the agenda link above and load the agenda to choose Levi’s classes.</p>';
+      if (!settings.sourceUrl && !opts.length) {
+        classesBody = '<p class="lsa_dim">Save the agenda link above and load the agenda, '
+          + 'or import the agenda file, to choose Levi’s classes.</p>';
       } else if (loading && !outcome) {
         classesBody = '<p class="lsa_dim">Loading the agenda…</p>';
       } else if (sourceMismatch()) {
@@ -1085,8 +1242,9 @@
           ? '<p class="lsa_dim">No class headings could be read, so there are no '
             + 'classes to choose. The agenda’s content is kept in My week under '
             + '“More from the agenda”, exactly as written.</p>'
-          : '<p class="lsa_dim">No classes could be read yet. Refresh the agenda — '
-            + 'the original document is still one tap away from My week.</p>';
+          : '<p class="lsa_dim">No classes could be read yet. Refresh the agenda '
+            + 'or import the agenda file. The original document is still one tap '
+            + 'away from My week.</p>';
       } else {
         classesBody = `
           <p class="lsa_dim">${chosen} of ${opts.length} ${opts.length === 1 ? 'class' : 'classes'} chosen for Levi.`
@@ -1109,6 +1267,18 @@
             ${settings.sourceUrl ? '<button type="button" class="lsa_btn lsa_btn--quiet" data-lsa-action="remove-link">Remove link</button>' : ''}
           </div>
           ${storageOk ? '' : '<p class="lsa_error">Settings could not be saved on this device. Changes apply until the app closes.</p>'}
+        </section>
+        <section class="lsa_card" aria-labelledby="lsa-import-title">
+          <h2 class="lsa_card_title" id="lsa-import-title">Import agenda file</h2>
+          <p class="lsa_dim">If the link won’t download into the app, download the
+            agenda file (.docx) in your browser and import it here. The file is
+            read on this device only — nothing is uploaded. A newer download
+            from the link replaces an imported agenda, and a failed download
+            never erases one.</p>
+          ${outcome?.origin === 'import'
+            ? `<p class="lsa_dim">Current agenda: imported on ${escapeHtml(formatSavedAt(outcome.importedAt || outcome.fetchedAt))}.</p>`
+            : ''}
+          <div class="lsa_actions">${importButton()}</div>
         </section>
         <section class="lsa_card" aria-labelledby="lsa-classes-title">
           <h2 class="lsa_card_title" id="lsa-classes-title">Levi’s classes</h2>
@@ -1151,6 +1321,9 @@
           ${statusChipHtml()}
           ${notice ? `<p class="lsa_notice lsa_notice--${noticeKind}" role="status">${escapeHtml(notice)}</p>` : ''}
           <main class="lsa_main">${body}</main>
+          <input type="file" id="lsa-import-file" class="lsa_file_input"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            aria-label="Import agenda .docx file" tabindex="-1">
           <nav class="lsa_tabbar" aria-label="Levi’s School Agenda">
             ${TABS.map((item) => `
               <button type="button" class="lsa_tab${tab === item.id ? ' is-active' : ''}"
@@ -1202,6 +1375,35 @@
       if (!persist()) setNotice('That change could not be saved on this device.', 'error');
     }
 
+    async function handleImport(file) {
+      if (!file || !engine?.importDocx || importing) return;
+      importing = true;
+      setNotice('Importing the agenda file…');
+      render();
+      try {
+        const buffer = await file.arrayBuffer();
+        const result = await engine.importDocx({ buffer });
+        if (!result || result.error || result.status === 'unavailable') {
+          // The agenda already on screen (if any) is untouched.
+          setNotice(result?.error?.message
+            || 'That file could not be read as the school agenda. '
+              + 'The agenda already saved on this device was kept.', 'error');
+        } else {
+          loadGeneration += 1;
+          outcome = result;
+          historyIndex = null;
+          setNotice(tab === 'settings'
+            ? 'Agenda imported and saved on this device. Choose Levi’s classes below.'
+            : 'Agenda imported and saved on this device.');
+        }
+      } catch {
+        setNotice('That file could not be read. Pick the agenda .docx file and try again.', 'error');
+      } finally {
+        importing = false;
+        render();
+      }
+    }
+
     root.addEventListener('click', (event) => {
       const periodButton = event.target.closest('[data-lsa-period]');
       if (periodButton) {
@@ -1240,6 +1442,9 @@
       }
       if (action === 'history-list') { historyIndex = null; render(); }
       if (action === 'refresh') { setNotice(''); loadAgenda(); }
+      if (action === 'import-agenda') {
+        document.getElementById('lsa-import-file')?.click();
+      }
       if (action === 'toggle-class') {
         const option = currentOption(button.dataset.lsaKey);
         if (option) saveChoice(option.key, { selected: !option.selected });
@@ -1259,7 +1464,13 @@
           : 'The link could not be saved on this device, but the agenda will load for now.',
         saved ? 'info' : 'error');
         loadAgenda().then(() => {
-          if (agendaLoaded(outcome) && options().length) {
+          if (agendaLoaded(outcome) && outcome.origin === 'import' && outcome.fromCache) {
+            setNotice('The link is saved, but the agenda couldn’t be downloaded into '
+              + 'the app. Showing the imported agenda saved on this device'
+              + (options().length
+                ? ' — choose Levi’s classes below.'
+                : ', exactly as written in My week.'), 'error');
+          } else if (agendaLoaded(outcome) && options().length) {
             setNotice('Agenda loaded. Choose Levi’s classes below.');
           } else if (agendaLoaded(outcome)) {
             setNotice('Agenda loaded, but no class headings could be read. '
@@ -1279,15 +1490,25 @@
       }
       if (action === 'remove-link') {
         settings = { ...settings, sourceUrl: '' };
-        outcome = null;
+        // An imported agenda is not the link's, so it stays.
+        if (outcome?.origin !== 'import') outcome = null;
         historyIndex = null;
         persist();
-        setNotice('Agenda link removed from this device. Class choices are kept.');
+        setNotice(outcome?.origin === 'import'
+          ? 'Agenda link removed from this device. The imported agenda and class choices are kept.'
+          : 'Agenda link removed from this device. Class choices are kept.');
         render();
+        loadCachedImport();
       }
     });
 
     root.addEventListener('change', (event) => {
+      if (event.target.id === 'lsa-import-file') {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        handleImport(file);
+        return;
+      }
       const input = event.target.closest('[data-lsa-teacher]');
       if (!input) return;
       saveChoice(input.dataset.lsaKey, { teacher: input.value.trim() });
@@ -1303,7 +1524,8 @@
         // or configuring its classes under the new one. If a fetch for the
         // old link is still in flight, loadAgenda discards its result and
         // loads this source instead (maybeLoad below is then a no-op).
-        outcome = null;
+        // An imported agenda belongs to no link, so it stays.
+        if (outcome?.origin !== 'import') outcome = null;
         historyIndex = null;
         render();
         maybeLoad();
@@ -1316,8 +1538,11 @@
       if (window.location.hash !== '#/levi-school-agenda') return;
       // Spec §4: fetch on open. The first entry and every return to the
       // route refresh; the engine falls back to cache if that fails.
+      // With no link, a saved import is shown instead.
       if (settings.sourceUrl && !loading) {
         loadAgenda();
+      } else if (!settings.sourceUrl) {
+        loadCachedImport();
       }
     }
     window.addEventListener('hashchange', maybeLoad);
@@ -1335,6 +1560,10 @@
     parseSettings,
     validateSourceUrl,
     downloadUrlFor,
+    NATIVE_HTTP_TIMEOUT_MS,
+    nativeDataToArrayBuffer,
+    createNativeFetch,
+    formatSavedAt,
     classKey,
     splitSubjectHeading,
     classOptions,
