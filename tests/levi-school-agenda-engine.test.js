@@ -746,3 +746,32 @@ test('regression: named-month ranges support two-digit years', () => {
     { startIso: '2026-12-14', endIso: '2026-12-18' },
   );
 });
+
+test('regression (real document): "Week 1Oct. 19 - 23" dates parse', () => {
+  // The real agenda's oldest week runs the week number into the month
+  // with no space; the month must still be found.
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Q2, Week 1Oct. 19 - 23', new Date(2026, 9, 18))),
+    { startIso: '2026-10-19', endIso: '2026-10-23' },
+  );
+});
+
+test('regression (real document): week label includes its date line', () => {
+  // Real heading form: title paragraph, then a separate
+  // "Q2, Week 9 Dec. 14 - 18" line. The label carries both, and the
+  // date line does not also sit in intro.
+  const xml = documentXml([
+    para('7th Grade Weekly Agenda', { style: 'Heading1' }),
+    para('Q2, Week 9 Dec. 14 - 18'),
+    para('Welcome to the week.'),
+    para('Art', { bold: true }),
+    table([
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => cell(d)),
+      [cell('Sketch'), cell(''), cell(''), cell(''), cell('')],
+    ]),
+  ]);
+  const result = LSA.parseDocumentXml(xml, { referenceDate: REFERENCE });
+  assert.equal(result.currentWeek.label, '7th Grade Weekly Agenda — Q2, Week 9 Dec. 14 - 18');
+  assert.equal(result.currentWeek.mondayIso, '2026-12-14');
+  assert.deepEqual(plain(result.currentWeek.intro.map((b) => b.text)), ['Welcome to the week.']);
+});

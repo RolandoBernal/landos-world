@@ -487,7 +487,7 @@
     const cleaned = foldAccents(text).replace(/\./g, ' ');
     const monthNames = Object.keys(MONTH_LOOKUP).join('|');
     const named = new RegExp(
-      `\\b(${monthNames})\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{4}|\\d{2})(?!\\d))?\\s*[-–—]\\s*(?:(${monthNames})\\s+)?(\\d{1,2})(?:\\s*,?\\s*(\\d{4}|\\d{2})(?!\\d))?`,
+      `(?<![A-Za-z])(${monthNames})\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{4}|\\d{2})(?!\\d))?\\s*[-–—]\\s*(?:(${monthNames})\\s+)?(\\d{1,2})(?:\\s*,?\\s*(\\d{4}|\\d{2})(?!\\d))?`,
       'i',
     );
     const numeric = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–—]\s*(?:(\d{1,2})\/)?(\d{1,2})(?:\/(\d{2,4}))?/;
@@ -678,15 +678,24 @@
       everythingElse: [],
       warnings: [],
     };
-    // Dates may sit in the heading itself or in the intro lines under it.
-    const dateSources = [label];
-    for (const block of blocks.slice(0, 3)) {
-      if (block.kind === 'paragraph' && block.text) dateSources.push(block.text);
-    }
-    let range = null;
-    for (const source of dateSources) {
-      range = parseDateRange(source, referenceDate);
-      if (range) break;
+    // Dates may sit in the heading itself or in a short date line under
+    // it ("Q2, Week 9 Dec. 14 - 18" as its own paragraph). That line is
+    // part of the label, not intro prose.
+    let range = parseDateRange(label, referenceDate);
+    let labelLineIndex = -1;
+    if (!range) {
+      for (let i = 0; i < Math.min(blocks.length, 3); i += 1) {
+        const block = blocks[i];
+        if (block.kind !== 'paragraph' || !block.text) continue;
+        const candidate = parseDateRange(block.text, referenceDate);
+        if (!candidate) continue;
+        range = candidate;
+        if (block.text.length <= 48 && /week/i.test(block.text)) {
+          labelLineIndex = i;
+          week.label = label ? `${label} — ${block.text}` : block.text;
+        }
+        break;
+      }
     }
     if (range) {
       week.weekStartIso = range.startIso;
@@ -705,6 +714,7 @@
     let order = 0;
     blocks.forEach((block, index) => {
       order += 1;
+      if (index === labelLineIndex) return;
       if (block.kind === 'table') {
         const hasWeekdayHeader = block.rows.some((row) => weekdayHeader(row));
         if (hasWeekdayHeader) {
