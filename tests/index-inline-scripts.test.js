@@ -31,3 +31,11 @@ test('every gear icon path in index.html is token-identical', () => {
   const canonical = tokenize(paths[0]);
   for (const d of paths) assert.deepEqual(tokenize(d), canonical);
 });
+
+// App appearance overrides resolve by route, so the Settings rows must key
+// each option by app.route — keying by app.id would silently break for a
+// future registry app whose id differs from its route.
+test('app appearance options are keyed by route, not app id', () => {
+  assert.match(html, /option\.dataset\.appAppearanceFor = app\.route;/);
+  assert.doesNotMatch(html, /option\.dataset\.appAppearanceFor = app\.id;/);
+});

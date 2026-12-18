@@ -423,7 +423,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
   </div>
   <div class="pwa_network_status" id="pwa-network-status" role="status" aria-live="polite" hidden></div>
   <div class="pwa_toast" id="pwa-toast" role="status" aria-live="polite" hidden></div>
-  <script src="js/weather-service.js?v=20260801-1"></script>
+  <script src="js/weather-service.js?v=20261218-1"></script>
   <script src="js/lee-lees-tracker-config.js?v=20260804-1"></script>
   <script src="js/landos-world-supabase-client.js?v=20261215-1"></script>
   <script src="js/lee-lees-tracker-sync.js?v=20260917-1"></script>
@@ -1359,6 +1359,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       // Rows come from the app registry, so a future app gets a row
       // automatically. Apps opt out with appearanceOverride: false
       // (Death on Notecards); routeless/external apps never get a row.
+      // Overrides are keyed by route, matching theme resolution.
       APP_CARDS
         .filter((app) => app.route && app.appearanceOverride !== false)
         .forEach((app) => {
@@ -1382,7 +1383,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
             const option = document.createElement('button');
             option.type = 'button';
             option.className = 'appearance_option';
-            option.dataset.appAppearanceFor = app.id;
+            option.dataset.appAppearanceFor = app.route;
             option.dataset.appAppearanceOption = value;
             option.setAttribute('role', 'radio');
             option.setAttribute('aria-checked', value === 'default' ? 'true' : 'false');

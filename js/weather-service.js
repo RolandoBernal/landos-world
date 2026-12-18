@@ -21,10 +21,9 @@
 
   function getLocationPreferences() {
     const prefs = readJson(PREFERENCES_KEY, {});
-    const briefing = readJson('daily_chief_briefing_documents_v1', {});
     return {
       ...prefs,
-      location: normalizeLocationQuery(prefs.location || briefing.preferences?.preferredLocation || 'Nashville, Tennessee').slice(0, 90),
+      location: normalizeLocationQuery(prefs.location || 'Nashville, Tennessee').slice(0, 90),
       weatherLocationMode: prefs.weatherLocationMode === 'current' ? 'current' : 'saved',
     };
   }

@@ -64,6 +64,8 @@ test('landing launcher has no briefing scaffolding and starts with Digital Clock
   const appCardsSource = entryHtml.slice(appCardsStart, appCardsEnd);
   assert.doesNotMatch(appCardsSource, /id: 'daily-chief-briefing'/);
   assert.doesNotMatch(entryHtml, /daily-chief-briefing/);
+  const weatherService = readFileSync(new URL('../js/weather-service.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(weatherService, /daily_chief_briefing/);
   assert.match(appCardsSource, /id: 'weather'/);
   assert.ok(appCardsSource.indexOf("id: 'digital-clock'") < appCardsSource.indexOf("id: 'weather'"));
 });
