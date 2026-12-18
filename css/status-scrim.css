@@ -18,8 +18,8 @@
 :root[data-status-app="lwvd"][data-theme="dark"] { --status-surface: #21192c; }
 :root[data-status-app="lwwt"] { --status-surface: #101613; }
 :root[data-theme="light"][data-status-app="lwwt"] { --status-surface: #f5f4ee; }
-:root[data-status-app="lsa"] { --status-surface: #f4f1e8; }
-:root[data-status-app="lsa"][data-theme="dark"] { --status-surface: #12152a; }
+:root[data-status-app="lsa"] { --status-surface: #f4f6fa; }
+:root[data-status-app="lsa"][data-theme="dark"] { --status-surface: #0d1626; }
 :root[data-status-app] body::after {
   content: ""; position: fixed; inset: 0 0 auto; height: var(--status-inset);
   background: var(--status-surface);

@@ -71,7 +71,7 @@ async function seedConfigured(page, cachedWeek = week) {
   return requested;
 }
 
-test.describe("Levi's School Agenda (LSA) Phase 2", () => {
+test.describe("Levi's School Agenda (LSA) Phase 3", () => {
   test('not set up: shell explains setup and Settings saves the link locally', async ({ page }) => {
     await mockWeather(page);
     await page.goto('/#/levi-school-agenda');
@@ -182,16 +182,19 @@ test.describe("Levi's School Agenda (LSA) Phase 2", () => {
       .fill('https://school.example.sharepoint.com/:w:/g/personal/example/other-agenda?e=synthetic');
     await root.getByRole('button', { name: 'Save and load agenda' }).click();
 
-    await expect(root).toContainText('could not be loaded from it');
+    await expect(root).toContainText('couldn’t be downloaded into the app');
     await expect(root).toContainText('Classes from the previous link are not shown');
     await expect(root).not.toContainText('Agenda loaded. Choose');
     await expect(root).toContainText('came from a different link');
     await expect(root.locator('.lsa_class')).toHaveCount(0);
     await expect(root.getByRole('heading', { name: 'Science' })).toHaveCount(0);
 
-    await root.getByRole('button', { name: 'Agenda', exact: true }).click();
-    await expect(root).toContainText('The agenda could not be loaded');
+    await root.getByRole('button', { name: 'My week', exact: true }).click();
+    await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
     await expect(root).toContainText('came from a different link');
+    await expect(root).toContainText('The link may still be correct');
+    await expect(root).toContainText('“Open the original” still works');
+    await expect(root).not.toContainText('Ask Mom or Dad');
     await expect(root).not.toContainText('classes found');
     await expect(root).not.toContainText('Grade Weekly Agenda');
   });
@@ -245,7 +248,7 @@ test.describe("Levi's School Agenda (LSA) Phase 2", () => {
     // that load also fails, so the old cache is a source mismatch and
     // none of its classes may be shown or configured.
     releaseOldFetch();
-    await expect(root).toContainText('The agenda could not be loaded');
+    await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
     await expect(root).toContainText('came from a different link');
     await expect(root).not.toContainText('classes found');
     expect(requested.some((url) => url.includes('other-agenda'))).toBe(true);
@@ -253,6 +256,248 @@ test.describe("Levi's School Agenda (LSA) Phase 2", () => {
     await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
     await expect(root.locator('.lsa_class')).toHaveCount(0);
     await expect(root.getByLabel('School agenda link')).toHaveValue(newSource);
+  });
+
+  // A fresh (uncached) two-week document download, so My week / Today /
+  // History render from the real parser exactly as on a phone.
+  const escXml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const paraXml = (text, bold = false) => `<w:p><w:r>${bold ? '<w:rPr><w:b/></w:rPr>' : ''}`
+    + `<w:t xml:space="preserve">${escXml(text)}</w:t></w:r></w:p>`;
+  const cellXml = (text) => `<w:tc>${paraXml(text)}</w:tc>`;
+  const tableXml = (rows) => `<w:tbl>${rows.map((row) => `<w:tr>${row.join('')}</w:tr>`).join('')}</w:tbl>`;
+  const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+  const subjectXml = (heading, note, entries) => [
+    tableXml([[cellXml(heading)]]),
+    ...(note ? [paraXml(note)] : []),
+    tableXml([DAY_NAMES.map(cellXml), entries.map(cellXml)]),
+  ].join('');
+  function docxFromBody(bodyXml) {
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>'
+      + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+      + bodyXml
+      + '</w:body></w:document>';
+    // Stored (uncompressed) zip with the one part the engine reads.
+    const name = Buffer.from('word/document.xml');
+    const data = Buffer.from(xml);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(central.length + name.length, 12);
+    eocd.writeUInt32LE(local.length + name.length + data.length, 16);
+    return Buffer.concat([local, name, data, central, name, eocd]);
+  }
+
+  function syntheticDocx() {
+    return docxFromBody(
+      paraXml('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', true)
+      + paraXml('Friday is a half day before the break.')
+      + subjectXml('Science – Ms. Example', 'Bring a charged laptop all week.',
+        ['Read pp. 40–42', 'Lab: density', 'Graph practice', 'Review sheet due', 'Quiz: chapter 4'])
+      + subjectXml('English Language Arts – Ms. Example', '',
+        ['Reading log', 'Essay draft due', 'Peer review', 'The Giver activity', 'Vocabulary check'])
+      + subjectXml('Art (Coach Example)', '',
+        ['Sketchbook check', 'Color study', 'Studio time', 'Studio time', 'Gallery walk'])
+      + paraXml('Grade Weekly Agenda / Q2, Week 8: Dec. 7–11', true)
+      + subjectXml('Science – Ms. Example', '',
+        ['Old Monday', 'Old Tuesday', 'Old Wednesday', 'Old Thursday', 'Old Friday']),
+    );
+  }
+
+  // Review-finding scenarios: a day table before any subject heading
+  // (unnamed content) and the same subject heading twice (repeated
+  // sections whose entries must all survive under one preference).
+  function unnamedAndRepeatedDocx() {
+    return docxFromBody(
+      paraXml('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', true)
+      + tableXml([
+        DAY_NAMES.map(cellXml),
+        ['Mystery Monday work', '', 'Mystery Wednesday work', '', ''].map(cellXml),
+      ])
+      + subjectXml('Science – Ms. Example', '',
+        ['Cells reading', '', '', 'Review sheet due', ''])
+      + subjectXml('Art (Coach Example)', '',
+        ['Sketchbook check', '', '', 'Studio time', ''])
+      + subjectXml('Science – Ms. Example', 'Second section note.',
+        ['Lab safety sheet', 'Density lab', '', '', '']),
+    );
+  }
+
+  async function seedFresh(page, fixedTime, docx = syntheticDocx()) {
+    await page.clock.setFixedTime(fixedTime);
+    await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
+      contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      body: docx,
+    }));
+    await page.goto('/#/');
+    await page.evaluate(({ settingsKey, sourceUrl }) => {
+      window.localStorage.setItem(settingsKey, JSON.stringify({
+        version: 1, sourceUrl, classes: {},
+      }));
+    }, { settingsKey: SETTINGS_KEY, sourceUrl: SOURCE_URL });
+    await page.goto('/#/levi-school-agenda');
+    await page.reload();
+  }
+
+  test('My week: day selector, teacher notes, school news, worth remembering', async ({ page }) => {
+    await mockWeather(page);
+    // Thursday of the synthetic week.
+    await seedFresh(page, new Date(2026, 11, 17, 9, 0));
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root.getByRole('heading', { name: 'Your week ahead' })).toBeVisible();
+    await expect(root).toContainText('December 14–18, 2026');
+    await expect(root).toContainText('Agenda fetched');
+    // Thursday is preselected as today; no review mechanics anywhere.
+    await expect(root.getByRole('button', { name: /Thursday, December 17 \(today\)/ }))
+      .toHaveAttribute('aria-pressed', 'true');
+    await expect(root).toContainText('Review sheet due');
+    await expect(root).toContainText('The Giver activity');
+    await expect(root).not.toContainText('Review my week');
+    await expect(root).not.toContainText('reviewed');
+
+    // Pick Tuesday; entries follow the selected day.
+    await root.getByRole('button', { name: /Tuesday, December 15/ }).click();
+    await expect(root.getByRole('heading', { name: 'Tuesday, December 15' })).toBeVisible();
+    await expect(root).toContainText('Lab: density');
+    await expect(root.locator('.lsa_subjects')).not.toContainText('Review sheet due');
+
+    // Teacher notes expand in place, verbatim.
+    const notesToggle = root.getByRole('button', { name: 'Weekly teacher notes' }).first();
+    await expect(notesToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(root.locator('.lsa_subjects')).not.toContainText('Bring a charged laptop all week.');
+    await notesToggle.click();
+    await expect(notesToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(root.locator('.lsa_subjects')).toContainText('Bring a charged laptop all week.');
+
+    // School news and extractive highlights with day/subject, no labels.
+    await expect(root.getByRole('heading', { name: 'School news' })).toBeVisible();
+    await expect(root).toContainText('Friday is a half day before the break.');
+    await expect(root.getByRole('heading', { name: 'Worth remembering' })).toBeVisible();
+    await expect(root).toContainText('not a complete list');
+    await expect(root).toContainText('Quiz: chapter 4');
+    await expect(root).toContainText('Friday · Science');
+    await expect(root).toContainText('3 classes found · 3 chosen for Levi');
+  });
+
+  test('Today: weekday classes, weekend honesty, turned-off classes counted', async ({ page }) => {
+    await mockWeather(page);
+    await seedFresh(page, new Date(2026, 11, 17, 9, 0));
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'Today’s classes' })).toBeVisible();
+    await expect(root).toContainText('Thursday, December 17, 2026');
+    await expect(root).toContainText('Review sheet due');
+    await expect(root).not.toContainText('Lab: density');
+
+    // Turn Art off in Settings; Today counts it instead of hiding it.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await root.getByRole('button', { name: 'Art is chosen for Levi' }).click();
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root).toContainText('1 turned off in Settings');
+    await expect(root).not.toContainText('Gallery walk');
+  });
+
+  test('Today on a weekend and History past weeks stay honest', async ({ page }) => {
+    await mockWeather(page);
+    // Saturday after the synthetic week.
+    await seedFresh(page, new Date(2026, 11, 19, 9, 0));
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root).toContainText('No school agenda for Saturday');
+    await expect(root).not.toContainText('Review sheet due');
+    await root.getByRole('button', { name: 'See My week' }).click();
+    await expect(root.getByRole('heading', { name: 'Daily agenda' })).toBeVisible();
+
+    await root.getByRole('button', { name: 'History', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'Past weeks' })).toBeVisible();
+    await expect(root).toContainText('Current week');
+    await expect(root).toContainText('December 7–11, 2026');
+    await expect(root).not.toContainText('reviewed');
+    await root.getByRole('button', { name: /December 7–11, 2026/ }).click();
+    await expect(root.getByRole('heading', { name: 'Past agenda' })).toBeVisible();
+    await expect(root).toContainText('not the current week');
+    await expect(root).toContainText('Old Monday');
+    // Past view keeps History active, not My week.
+    await expect(root.getByRole('button', { name: 'History', exact: true }))
+      .toHaveAttribute('aria-current', 'page');
+    await root.getByRole('button', { name: /Past weeks/ }).click();
+    await expect(root.getByRole('heading', { name: 'Past weeks' })).toBeVisible();
+  });
+
+  test('cached copy: current week shows, History explains past weeks need a load', async ({ page }) => {
+    await mockWeather(page);
+    await page.clock.setFixedTime(new Date(2026, 11, 17, 9, 0));
+    const cachedWeek = {
+      ...week,
+      label: 'Grade Weekly Agenda / Q2, Week 9: Dec. 14–18',
+      mondayIso: '2026-12-14',
+      fridayIso: '2026-12-18',
+    };
+    await seedConfigured(page, cachedWeek);
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('last agenda saved on this device');
+    await root.getByRole('button', { name: 'History', exact: true }).click();
+    await expect(root).toContainText('Past weeks aren’t in the saved copy');
+    await expect(root).toContainText('Current week');
+  });
+
+  test('unnamed content kept with warning; repeated subject sections both show', async ({ page }) => {
+    await mockWeather(page);
+    await seedFresh(page, new Date(2026, 11, 17, 9, 0), unnamedAndRepeatedDocx());
+    const root = page.locator('#levi-school-agenda-root');
+
+    // Heading-less content is visible in its fallback section with the
+    // parser warning in plain language — not dropped, not a class.
+    await expect(root.getByRole('heading', { name: 'More from the agenda' })).toBeVisible();
+    await expect(root).toContainText('had no class heading');
+    await expect(root).toContainText('Mystery Monday work');
+    await expect(root).toContainText('Mystery Wednesday work');
+    // Thursday (today) still shows the named classes; counts ignore unnamed.
+    await expect(root).toContainText('Review sheet due');
+    await expect(root).toContainText('2 classes found · 2 chosen for Levi');
+
+    // Both Science sections' Monday entries show in the one merged class.
+    await root.getByRole('button', { name: /Monday, December 14/ }).click();
+    await expect(root.locator('.lsa_subjects')).toContainText('Cells reading');
+    await expect(root.locator('.lsa_subjects')).toContainText('Lab safety sheet');
+    await root.getByRole('button', { name: /Tuesday, December 15/ }).click();
+    await expect(root.locator('.lsa_subjects')).toContainText('Density lab');
+
+    // Today keeps the fallback section too.
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'More from the agenda' })).toBeVisible();
+    await expect(root).toContainText('Mystery Wednesday work');
+
+    // Settings: exactly one row for the repeated class, none for unnamed.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.locator('.lsa_class')).toHaveCount(2);
+    await expect(root.locator('.lsa_class', { hasText: 'Science' })).toHaveCount(1);
+    await expect(root).toContainText('2 of 2 classes chosen for Levi');
+
+    // Turning Science off hides both sections and counts it once; the
+    // unnamed fallback is not a class and stays visible.
+    await root.getByRole('button', { name: 'Science is chosen for Levi' }).click();
+    await root.getByRole('button', { name: 'My week', exact: true }).click();
+    await root.getByRole('button', { name: /Monday, December 14/ }).click();
+    await expect(root.locator('.lsa_subjects')).not.toContainText('Cells reading');
+    await expect(root.locator('.lsa_subjects')).not.toContainText('Lab safety sheet');
+    await expect(root).toContainText('2 classes found · 1 chosen for Levi');
+    await expect(root).toContainText('1 turned off in Settings');
+    await expect(root.getByRole('heading', { name: 'More from the agenda' })).toBeVisible();
+    await expect(root).toContainText('Mystery Monday work');
   });
 
   test('launcher card and My Apps include LSA; hiding it there hides the card', async ({ page }) => {
