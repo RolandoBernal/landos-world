@@ -21,13 +21,18 @@
 
   function normalizeClassChoice(value) {
     if (!value || typeof value !== 'object') return null;
-    const period = Number.isInteger(value.period) && PERIODS.includes(value.period)
-      ? value.period : null;
-    return {
-      selected: value.selected !== false,
-      teacher: typeof value.teacher === 'string' ? value.teacher.slice(0, 120) : '',
-      period,
-    };
+    const choice = { selected: value.selected !== false };
+    // Teacher/period keys are preserved only when present, so an explicit
+    // clear ('' / null) stays distinguishable from "never set" — the latter
+    // still falls back to the document heading in classOptions.
+    if ('teacher' in value) {
+      choice.teacher = typeof value.teacher === 'string' ? value.teacher.slice(0, 120) : '';
+    }
+    if ('period' in value) {
+      choice.period = Number.isInteger(value.period) && PERIODS.includes(value.period)
+        ? value.period : null;
+    }
+    return choice;
   }
 
   function normalizeSettings(value) {
@@ -145,7 +150,10 @@
 
   // Parsed subjects + saved choices -> the Settings list. A class with no
   // saved choice starts chosen; a renamed heading is a new key and also
-  // starts chosen, so a teacher change can never hide a subject.
+  // starts chosen, so a teacher change can never hide a subject. A saved
+  // choice is authoritative field by field: an explicitly cleared teacher
+  // ('') or period (null) stays cleared instead of reverting to whatever
+  // the document heading suggested.
   function classOptions(subjects, settings) {
     const seen = new Set();
     const options = [];
@@ -163,16 +171,36 @@
         parsedTeacher: split.teacher,
         parsedPeriod: split.period,
         selected: saved ? saved.selected !== false : true,
-        teacher: saved && saved.teacher ? saved.teacher : split.teacher,
-        period: saved && saved.period ? saved.period : split.period,
+        teacher: saved && 'teacher' in saved
+          ? (typeof saved.teacher === 'string' ? saved.teacher : '')
+          : split.teacher,
+        period: saved && 'period' in saved
+          ? (PERIODS.includes(saved.period) ? saved.period : null)
+          : split.period,
       });
     });
     return options;
   }
 
+  // The engine falls back to the last readable cache on any fetch failure
+  // and labels it with sourceMatches. A cache from a different link must
+  // never be presented as this link's agenda, and its classes must never
+  // be configurable as Levi's — setup only ever uses a matching source.
+  function usableSubjects(outcome) {
+    if (!outcome || outcome.sourceMatches === false) return [];
+    return outcome.currentWeek?.subjects || [];
+  }
+
+  function agendaLoaded(outcome) {
+    return Boolean(outcome
+      && outcome.status !== 'unavailable'
+      && outcome.sourceMatches !== false
+      && usableSubjects(outcome).length);
+  }
+
   function withClassChoice(settings, key, patch) {
     const next = normalizeSettings(settings);
-    const current = next.classes[key] || { selected: true, teacher: '', period: null };
+    const current = next.classes[key] || { selected: true };
     next.classes[key] = normalizeClassChoice({ ...current, ...patch }) || current;
     return next;
   }
@@ -225,7 +253,11 @@
     }
 
     function subjects() {
-      return outcome?.currentWeek?.subjects || [];
+      return usableSubjects(outcome);
+    }
+
+    function sourceMismatch() {
+      return Boolean(outcome && outcome.sourceMatches === false);
     }
 
     function options() {
@@ -264,6 +296,17 @@
           lines: [
             outcome.error?.message || 'Check the agenda link in Settings, then try again.',
             'Ask Mom or Dad to check the agenda link if it keeps failing.',
+          ],
+        };
+      }
+      if (sourceMismatch()) {
+        return {
+          title: 'The agenda could not be loaded',
+          lines: [
+            outcome.error?.message || 'Check the agenda link in Settings, then try again.',
+            'The agenda saved on this device came from a different link, so it is not '
+              + 'shown here and its classes cannot be chosen. Ask Mom or Dad to check '
+              + 'the agenda link if it keeps failing.',
           ],
         };
       }
@@ -367,6 +410,10 @@
         classesBody = '<p class="lsa_dim">Save the agenda link above and load the agenda to choose Levi’s classes.</p>';
       } else if (loading) {
         classesBody = '<p class="lsa_dim">Loading the agenda…</p>';
+      } else if (sourceMismatch()) {
+        classesBody = '<p class="lsa_dim">Classes are not shown because the agenda saved '
+          + 'on this device came from a different link. Load the agenda from the link '
+          + 'above first — classes from another agenda are never used for setup.</p>';
       } else if (!opts.length) {
         classesBody = '<p class="lsa_dim">No classes could be read yet. Refresh the agenda, '
           + 'or check the link above. The original document is still one tap away from the Agenda tab.</p>';
@@ -494,10 +541,16 @@
           : 'The link could not be saved on this device, but the agenda will load for now.',
         saved ? 'info' : 'error');
         loadAgenda().then(() => {
-          if (outcome && outcome.status !== 'unavailable' && subjects().length) {
+          if (agendaLoaded(outcome)) {
             setNotice('Agenda loaded. Choose Levi’s classes below.');
-          } else if (outcome?.status === 'unavailable') {
+          } else if (sourceMismatch()) {
+            setNotice('The link is saved, but the agenda could not be loaded from it. '
+              + 'Classes from the previous link are not shown. Check the link and try again.', 'error');
+          } else if (outcome?.status === 'unavailable' || !outcome) {
             setNotice('The link is saved, but the agenda could not be loaded. Check the link and try again.', 'error');
+          } else {
+            setNotice('The link is saved and the agenda loaded, but its classes could not be read. '
+              + 'Check the link and try again.', 'error');
           }
           render();
         });
@@ -521,7 +574,16 @@
 
     window.addEventListener('storage', (event) => {
       if (event.key !== SETTINGS_KEY) return;
+      const previousSource = settings.sourceUrl;
       settings = parseSettings(event.newValue);
+      if (settings.sourceUrl !== previousSource) {
+        // The loaded outcome belongs to the old link; never keep showing
+        // or configuring its classes under the new one.
+        outcome = null;
+        render();
+        maybeLoad();
+        return;
+      }
       render();
     });
 
@@ -550,6 +612,8 @@
     classKey,
     splitSubjectHeading,
     classOptions,
+    usableSubjects,
+    agendaLoaded,
     withClassChoice,
   };
   if (typeof window !== 'undefined') {

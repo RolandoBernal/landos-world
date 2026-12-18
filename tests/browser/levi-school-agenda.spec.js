@@ -43,7 +43,7 @@ async function mockWeather(page) {
 // The agenda download fails, so the engine serves the seeded cache — the
 // same path a phone takes offline. The request URL also proves the stored
 // view link is fetched in its download form.
-async function seedConfigured(page) {
+async function seedConfigured(page, cachedWeek = week) {
   const requested = [];
   await page.route('https://school.example.sharepoint.com/**', (route) => {
     requested.push(route.request().url());
@@ -65,7 +65,7 @@ async function seedConfigured(page) {
         weeks: [cachedWeek], currentWeek: cachedWeek, sourceOrder: [], error: null,
       },
     }));
-  }, { settingsKey: SETTINGS_KEY, cacheKey: CACHE_KEY, sourceUrl: SOURCE_URL, cachedWeek: week });
+  }, { settingsKey: SETTINGS_KEY, cacheKey: CACHE_KEY, sourceUrl: SOURCE_URL, cachedWeek });
   await page.goto('/#/levi-school-agenda');
   await page.reload();
   return requested;
@@ -125,6 +125,75 @@ test.describe("Levi's School Agenda (LSA) Phase 2", () => {
     await page.reload();
     await expect(root).toContainText('3 classes found · 2 chosen for Levi');
     await expect(root).toContainText('1 turned off in Settings');
+  });
+
+  test('cleared teacher and period stay cleared instead of reverting to the heading', async ({ page }) => {
+    await mockWeather(page);
+    const historyWeek = {
+      ...week,
+      subjects: [
+        { name: 'History Period 2 – Mr. Example', teacherNotes: [], days: {}, unassignedRows: [], order: 1 },
+      ],
+    };
+    await seedConfigured(page, historyWeek);
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    const card = root.locator('.lsa_class', { hasText: 'History' });
+    await expect(card.locator('[data-lsa-teacher]')).toHaveValue('Mr. Example');
+    await expect(card.getByRole('button', { name: 'Period 2 for History' }))
+      .toHaveAttribute('aria-pressed', 'true');
+
+    // Clear both fields; neither may snap back to the heading defaults.
+    await card.locator('[data-lsa-teacher]').fill('');
+    await card.locator('[data-lsa-teacher]').blur();
+    await expect(card.locator('[data-lsa-teacher]')).toHaveValue('');
+    await card.getByRole('button', { name: 'No period for History' }).click();
+    await expect(card.getByRole('button', { name: 'No period for History' }))
+      .toHaveAttribute('aria-pressed', 'true');
+    await expect(card.getByRole('button', { name: 'Period 2 for History' }))
+      .toHaveAttribute('aria-pressed', 'false');
+    await expect(card.locator('[data-lsa-teacher]')).toHaveValue('');
+
+    const saved = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), SETTINGS_KEY);
+    expect(Object.values(saved.classes)).toContainEqual(
+      { selected: true, teacher: '', period: null },
+    );
+
+    // And they stay cleared after a reload.
+    await page.reload();
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    const reloadedCard = root.locator('.lsa_class', { hasText: 'History' });
+    await expect(reloadedCard.locator('[data-lsa-teacher]')).toHaveValue('');
+    await expect(reloadedCard.getByRole('button', { name: 'No period for History' }))
+      .toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('changing to a failing link never configures classes from the previous source cache', async ({ page }) => {
+    await mockWeather(page);
+    await seedConfigured(page);
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('3 classes found · 3 chosen for Levi');
+
+    // Point Settings at a different (also failing) link. The engine falls
+    // back to the previous source's cache with sourceMatches=false; that
+    // must not be reported as a successful load or offer its classes.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await root.getByLabel('School agenda link')
+      .fill('https://school.example.sharepoint.com/:w:/g/personal/example/other-agenda?e=synthetic');
+    await root.getByRole('button', { name: 'Save and load agenda' }).click();
+
+    await expect(root).toContainText('could not be loaded from it');
+    await expect(root).toContainText('Classes from the previous link are not shown');
+    await expect(root).not.toContainText('Agenda loaded. Choose');
+    await expect(root).toContainText('came from a different link');
+    await expect(root.locator('.lsa_class')).toHaveCount(0);
+    await expect(root.getByRole('heading', { name: 'Science' })).toHaveCount(0);
+
+    await root.getByRole('button', { name: 'Agenda', exact: true }).click();
+    await expect(root).toContainText('The agenda could not be loaded');
+    await expect(root).toContainText('came from a different link');
+    await expect(root).not.toContainText('classes found');
+    await expect(root).not.toContainText('Grade Weekly Agenda');
   });
 
   test('launcher card and My Apps include LSA; hiding it there hides the card', async ({ page }) => {

@@ -105,6 +105,61 @@ test('class options default chosen; saved choices win; renamed headings start ch
   assert.equal(renamed[0].selected, true);
 });
 
+test('explicitly cleared teacher/period stay cleared; unset fields use heading defaults', () => {
+  const subjects = [{ name: 'History Period 2 – Mr. Example' }];
+  const key = app.classKey(subjects[0].name);
+
+  // Clearing both fields in Settings persists '' / null; the heading's
+  // teacher and period must not come back on the next render or reload.
+  const cleared = app.withClassChoice(app.defaultSettings(), key,
+    { selected: true, teacher: '', period: null });
+  const [clearedOption] = app.classOptions(subjects, cleared);
+  assert.equal(clearedOption.teacher, '');
+  assert.equal(clearedOption.period, null);
+  // Same after a storage round-trip.
+  const reloaded = app.parseSettings(JSON.stringify(cleared));
+  const [reloadedOption] = app.classOptions(subjects, reloaded);
+  assert.equal(reloadedOption.teacher, '');
+  assert.equal(reloadedOption.period, null);
+
+  // Clearing only one field leaves the other saved value alone.
+  const teacherOnly = app.withClassChoice(app.defaultSettings(), key,
+    { selected: true, teacher: '', period: 4 });
+  assert.equal(app.classOptions(subjects, teacherOnly)[0].teacher, '');
+  assert.equal(app.classOptions(subjects, teacherOnly)[0].period, 4);
+  const periodOnly = app.withClassChoice(app.defaultSettings(), key,
+    { selected: true, teacher: 'Ms. Other', period: null });
+  assert.equal(app.classOptions(subjects, periodOnly)[0].teacher, 'Ms. Other');
+  assert.equal(app.classOptions(subjects, periodOnly)[0].period, null);
+
+  // A choice that never set teacher/period still gets the heading defaults.
+  const unset = app.withClassChoice(app.defaultSettings(), key, { selected: false });
+  const [unsetOption] = app.classOptions(subjects, unset);
+  assert.equal(unsetOption.selected, false);
+  assert.equal(unsetOption.teacher, 'Mr. Example');
+  assert.equal(unsetOption.period, 2);
+});
+
+test('cached agenda from a different source is never a successful load', () => {
+  const cachedWeek = { subjects: [{ name: 'Science – Ms. Example' }] };
+  const mismatched = {
+    status: 'structured', fromCache: true, sourceMatches: false,
+    currentWeek: cachedWeek, error: { code: 'fetch-failed', message: 'nope' },
+  };
+  assert.deepEqual(plain(app.usableSubjects(mismatched)), []);
+  assert.equal(app.agendaLoaded(mismatched), false);
+
+  const matchingCache = { ...mismatched, sourceMatches: true };
+  assert.equal(app.usableSubjects(matchingCache).length, 1);
+  assert.equal(app.agendaLoaded(matchingCache), true);
+
+  const fresh = { ...mismatched, fromCache: false, sourceMatches: true, error: null };
+  assert.equal(app.agendaLoaded(fresh), true);
+  assert.equal(app.agendaLoaded({ ...fresh, status: 'unavailable' }), false);
+  assert.equal(app.agendaLoaded(null), false);
+  assert.deepEqual(plain(app.usableSubjects(null)), []);
+});
+
 test('shipped surface: launcher, route, allowlist, precache, privacy', () => {
   const html = read('index.html');
   assert.match(html, /id: 'levi-school-agenda'/);
