@@ -622,3 +622,97 @@ test('fetch timeout is reported as a timeout, with cache fallback', async () => 
   assert.equal(outcome.fromCache, true);
   assert.equal(outcome.error.code, 'fetch-timeout');
 });
+
+// ------------------------------------------------------- PR #314 findings --
+test('regression: emails split across formatting runs are sanitized', () => {
+  const xml = documentXml([
+    para('Weekly Agenda: Dec. 14–18'),
+    para('Art', { bold: true }),
+    // Email split across three runs, one of them bold; mailto split too.
+    para([
+      run('Contact Ms. Example at '),
+      run('art.teacher@', { bold: true }),
+      run('example'),
+      run('.edu', { italic: true }),
+      run(' for questions.'),
+    ]),
+    para([run('Or write mail'), run('to:art.teacher@example.edu'), run(' anytime.')]),
+    table([
+      ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map((d) => cell(d)),
+      [cell([para([run('Email art.teacher@'), run('example.edu', { bold: true }), run(' before Friday')])]),
+        cell(''), cell(''), cell(''), cell('')],
+    ]),
+  ]);
+  const result = LSA.parseDocumentXml(xml, { referenceDate: REFERENCE });
+  const everything = JSON.stringify(result);
+  assert.ok(!everything.includes('@'), 'no @ survives in text or runs');
+  assert.ok(!/mailto/i.test(everything));
+  assert.ok(!everything.includes('art.teacher'));
+  const note = result.currentWeek.subjects[0].teacherNotes[0];
+  assert.equal(note.text, 'Contact Ms. Example at for questions.');
+  assert.equal(
+    note.paragraphs[0].runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim(),
+    'Contact Ms. Example at for questions.',
+    'runs cannot reconstruct the email',
+  );
+  const entry = result.currentWeek.subjects[0].days.monday[0];
+  assert.equal(entry.text, 'Email before Friday');
+  assert.ok(!entry.paragraphs[0].runs.some((r) => r.text.includes('@')));
+});
+
+test('regression: explicit start and end years are preserved independently', () => {
+  const ref = new Date(2025, 11, 28);
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29, 2025 – Jan. 2, 2026', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('December 29, 2025 - January 2, 2026', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('12/29/2025-1/2/2026', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('12/29/25-1/2/26', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  // Only one explicit year still anchors the other side correctly.
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29 – Jan. 2, 2026', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29, 2025 – Jan. 2', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+});
+
+test('regression: timeout stays active through arrayBuffer(); stalled body falls back to cache', async () => {
+  const storage = createStorage();
+  await LSA.fetchAgenda({
+    sourceUrl: SOURCE, fetchImpl: async () => docxResponse(), storage, now: REFERENCE,
+  });
+  const outcome = await LSA.fetchAgenda({
+    sourceUrl: SOURCE,
+    fetchImpl: async (url, init) => ({
+      ok: true,
+      status: 200,
+      // Headers arrive instantly; the body stalls until the abort fires.
+      arrayBuffer: () => new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          const error = new Error('aborted');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      }),
+    }),
+    storage,
+    now: new Date(2026, 11, 14),
+    timeoutMs: 10,
+  });
+  assert.equal(outcome.fromCache, true);
+  assert.equal(outcome.error.code, 'fetch-timeout');
+  assert.equal(outcome.currentWeek.mondayIso, '2026-12-14');
+});

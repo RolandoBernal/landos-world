@@ -268,6 +268,65 @@
   }
 
   // ------------------------------------------------------- document model ---
+  // Strip emails and mailto: references across run boundaries: Word freely
+  // splits one address over several formatting runs ("teacher@" + bold
+  // "example.edu"), so sanitizing run-by-run would leave fragments that
+  // reconstruct the address. Matches are found in the joined paragraph
+  // text and the matched character spans are removed from whichever runs
+  // they touch, preserving the formatting of everything that remains.
+  const EMAIL_OR_MAILTO = /mailto:[^\s)<>"']+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gi;
+  function sanitizeRuns(runs) {
+    const normalized = runs.map((run) => ({ ...run, text: run.text.replace(/\u00a0/g, ' ') }));
+    const joined = normalized.map((r) => r.text).join('');
+    const spans = [];
+    let match;
+    EMAIL_OR_MAILTO.lastIndex = 0;
+    while ((match = EMAIL_OR_MAILTO.exec(joined)) !== null) {
+      spans.push([match.index, match.index + match[0].length]);
+    }
+    let kept = normalized;
+    if (spans.length) {
+      kept = [];
+      let offset = 0;
+      for (const run of normalized) {
+        const start = offset;
+        const end = offset + run.text.length;
+        offset = end;
+        let text = '';
+        let cursor = start;
+        for (const [spanStart, spanEnd] of spans) {
+          if (spanEnd <= cursor || spanStart >= end) continue;
+          if (spanStart > cursor) text += joined.slice(cursor, Math.min(spanStart, end));
+          cursor = Math.max(cursor, Math.min(spanEnd, end));
+        }
+        if (cursor < end) text += joined.slice(cursor, end);
+        if (text) kept.push({ ...run, text });
+      }
+      // A separator that only existed to introduce a trailing address
+      // ("Ms. Example – <email>") goes with it.
+      const emailAtEnd = /^[\s).]*$/.test(joined.slice(spans[spans.length - 1][1]));
+      while (emailAtEnd && kept.length && /[\s–—\-:,]+$/.test(kept[kept.length - 1].text)
+        && kept.map((r) => r.text).join('').trim()) {
+        const last = kept[kept.length - 1];
+        const trimmed = last.text.replace(/[\s–—\-:,]+$/, '');
+        if (trimmed) { kept[kept.length - 1] = { ...last, text: trimmed }; break; }
+        kept.pop();
+      }
+    }
+    // Per-run cleanup for anything the span pass cannot see (leftover
+    // punctuation), keeping boundary spacing between runs intact.
+    const cleanRuns = [];
+    for (const run of kept) {
+      const text = stripEmailsKeepSpacing(run.text);
+      if (!text && run.text.trim()) {
+        if (/^\s+$/.test(run.text)) cleanRuns.push({ ...run, text: ' ' });
+        continue;
+      }
+      if (text) cleanRuns.push({ ...run, text });
+    }
+    return cleanRuns;
+  }
+
   // A paragraph becomes { text, runs: [{ text, bold, italic, href? }], style }
   // with emails stripped. Runs keep only meaningful formatting.
   function paragraphFromXml(pNode, rels) {
@@ -307,18 +366,7 @@
       }
     };
     walk(pNode, null);
-    // Strip emails run-by-run and in the joined text; a run that was only an
-    // email address (or a mailto link) disappears entirely.
-    const cleanRuns = [];
-    for (const run of runs) {
-      const text = stripEmailsKeepSpacing(run.text.replace(/\u00a0/g, ' '));
-      if (!text && run.text.trim()) {
-        // Keep spacing-only runs out; drop email-only runs.
-        if (/^\s+$/.test(run.text)) cleanRuns.push({ ...run, text: ' ' });
-        continue;
-      }
-      if (text) cleanRuns.push({ ...run, text });
-    }
+    const cleanRuns = sanitizeRuns(runs);
     const text = cleanText(cleanRuns.map((r) => r.text).join(''));
     return { text, runs: cleanRuns, style };
   }
@@ -443,35 +491,59 @@
       'i',
     );
     const numeric = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–—]\s*(?:(\d{1,2})\/)?(\d{1,2})(?:\/(\d{2,4}))?/;
-    let startMonth; let startDay; let endMonth; let endDay; let year;
+    let startMonth; let startDay; let endMonth; let endDay;
+    let explicitStartYear = null; let explicitEndYear = null;
+    const toYear = (raw) => (raw
+      ? (String(raw).length === 2 ? 2000 + Number(raw) : Number(raw))
+      : null);
     const namedMatch = cleaned.match(named);
     if (namedMatch) {
       startMonth = MONTH_LOOKUP[namedMatch[1].toLowerCase()];
       startDay = Number(namedMatch[2]);
+      explicitStartYear = toYear(namedMatch[3]);
       endMonth = namedMatch[4] ? MONTH_LOOKUP[namedMatch[4].toLowerCase()] : startMonth;
       endDay = Number(namedMatch[5]);
-      year = namedMatch[6] ? Number(namedMatch[6]) : (namedMatch[3] ? Number(namedMatch[3]) : null);
+      explicitEndYear = toYear(namedMatch[6]);
     } else {
       const numericMatch = cleaned.match(numeric);
       if (!numericMatch) return null;
       startMonth = Number(numericMatch[1]) - 1;
       startDay = Number(numericMatch[2]);
+      explicitStartYear = toYear(numericMatch[3]);
       endMonth = numericMatch[4] ? Number(numericMatch[4]) - 1 : startMonth;
       endDay = Number(numericMatch[5]);
-      const rawYear = numericMatch[6] || numericMatch[3];
-      year = rawYear ? (rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear)) : null;
+      explicitEndYear = toYear(numericMatch[6]);
     }
     if (startMonth < 0 || startMonth > 11 || endMonth < 0 || endMonth > 11) return null;
     if (startDay < 1 || startDay > 31 || endDay < 1 || endDay > 31) return null;
+    // Explicit years are preserved independently: a range spanning New Year
+    // ("Dec. 29, 2025 – Jan. 2, 2026") keeps both. A single explicit year
+    // anchors the other side across the year boundary when needed.
+    const crossesYear = endMonth < startMonth;
+    if (explicitStartYear && explicitEndYear) {
+      return {
+        startIso: isoDate(explicitStartYear, startMonth, startDay),
+        endIso: isoDate(explicitEndYear, endMonth, endDay),
+      };
+    }
+    if (explicitEndYear) {
+      return {
+        startIso: isoDate(crossesYear ? explicitEndYear - 1 : explicitEndYear, startMonth, startDay),
+        endIso: isoDate(explicitEndYear, endMonth, endDay),
+      };
+    }
+    if (explicitStartYear) {
+      return {
+        startIso: isoDate(explicitStartYear, startMonth, startDay),
+        endIso: isoDate(crossesYear ? explicitStartYear + 1 : explicitStartYear, endMonth, endDay),
+      };
+    }
     const reference = isDateLike(referenceDate) ? referenceDate : new Date();
-    const candidates = year
-      ? [year]
-      : [reference.getFullYear() - 1, reference.getFullYear(), reference.getFullYear() + 1];
+    const candidates = [reference.getFullYear() - 1, reference.getFullYear(), reference.getFullYear() + 1];
     let best = null;
     for (const candidateYear of candidates) {
       const startIso = isoDate(candidateYear, startMonth, startDay);
-      const endYear = endMonth < startMonth ? candidateYear + 1 : candidateYear;
-      const endIso = isoDate(endYear, endMonth, endDay);
+      const endIso = isoDate(crossesYear ? candidateYear + 1 : candidateYear, endMonth, endDay);
       const distance = Math.abs(parseIsoDate(startIso).getTime()
         - Date.UTC(reference.getFullYear(), reference.getMonth(), reference.getDate()));
       if (!best || distance < best.distance) best = { startIso, endIso, distance };
@@ -981,23 +1053,23 @@
       return cachedOutcome(error) || { ...unavailableResult(error.code, error.message), fetchedAt: null, fromCache: false };
     }
 
+    // The timeout covers the whole download, headers and body: it stays
+    // armed until arrayBuffer() settles, so a stalled body aborts and
+    // falls back to cache instead of hanging the open.
+    let timer = null;
     try {
-      let response;
+      let signal;
       if (typeof AbortController !== 'undefined' && timeoutMs > 0) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-          response = await fetchImpl(sourceUrl, { signal: controller.signal, credentials: 'omit' });
-        } finally {
-          clearTimeout(timer);
-        }
-      } else {
-        response = await fetchImpl(sourceUrl, { credentials: 'omit' });
+        signal = controller.signal;
+        timer = setTimeout(() => controller.abort(), timeoutMs);
       }
+      const response = await fetchImpl(sourceUrl, { signal, credentials: 'omit' });
       if (!response || !response.ok) {
         throw engineError('fetch-failed', `The agenda could not be downloaded (status ${response ? response.status : 'unknown'}).`);
       }
       const buffer = await response.arrayBuffer();
+      if (timer) { clearTimeout(timer); timer = null; }
       const result = await parseDocx(buffer, { referenceDate: now });
       if (result.status === 'unavailable') {
         throw engineError(result.error.code, result.error.message);
@@ -1011,6 +1083,7 @@
       });
       return { ...result, fetchedAt, fromCache: false, sourceMatches: true, error: null };
     } catch (error) {
+      if (timer) clearTimeout(timer);
       const failure = {
         code: error.code || 'network-failure',
         message: error.name === 'AbortError'
