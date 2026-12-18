@@ -2602,6 +2602,26 @@
     downloadJson(`workout-tracker-stored-${todayISO()}.json`, raw, '[data-wt-export-status]');
   }
 
+  // A successful import replaces the stored sessions underneath any
+  // edit draft preserved under the Settings overlay. That draft is a
+  // snapshot of the pre-import session: saving it afterwards would
+  // silently overwrite the imported version of the same session ID
+  // (or resurrect a session the replacement removed). Discard the
+  // edit draft instead, and say so in the import message — the
+  // imported data wins, nothing is lost silently. A live (new)
+  // workout draft is untouched: it has no stored session to clobber.
+  function invalidateEditDraftAfterImport(importedSessions, replacedAll) {
+    if (!draft || draft.sessionId == null) return false;
+    if (!replacedAll && !importedSessions.some((x) => x.id === draft.sessionId)) return false;
+    draft = null;
+    draftError = '';
+    confirmDeleteId = null;
+    resetFitState();
+    clearRestTimer();
+    savedFlash = false;
+    return true;
+  }
+
   async function handleImportFile(file) {
     pendingImport = null;
     let value;
@@ -2636,7 +2656,8 @@
       return;
     }
     store = { status: 'ok', data: prepared.data };
-    settingsMsg = `Imported ${prepared.data.sessions.length} session${prepared.data.sessions.length === 1 ? '' : 's'}.`;
+    const draftDiscarded = invalidateEditDraftAfterImport(prepared.data.sessions, false);
+    settingsMsg = `Imported ${prepared.data.sessions.length} session${prepared.data.sessions.length === 1 ? '' : 's'}.${draftDiscarded ? ' The session you were editing was replaced by this import, so that edit draft was discarded to avoid overwriting the imported version.' : ''}`;
     render();
   }
 
@@ -2657,7 +2678,8 @@
       return;
     }
     store = { status: 'ok', data: prepared.data };
-    settingsMsg = `Imported ${prepared.data.sessions.length} session${prepared.data.sessions.length === 1 ? '' : 's'} — previous sessions were replaced.`;
+    const draftDiscarded = invalidateEditDraftAfterImport(prepared.data.sessions, true);
+    settingsMsg = `Imported ${prepared.data.sessions.length} session${prepared.data.sessions.length === 1 ? '' : 's'} — previous sessions were replaced.${draftDiscarded ? ' The session you were editing was replaced by this import, so that edit draft was discarded to avoid overwriting the imported version.' : ''}`;
     render();
   }
 
@@ -2665,6 +2687,13 @@
   // Draft, logged sets, FIT state and a running rest timer all survive
   // the round-trip untouched; closing returns to exactly what was open.
   function toggleSettings() {
+    // Returning from Settings to an already-expired timer replays the
+    // Ready pulse (pill + frame), same as returning from another LsW
+    // app — whether it expired before Settings opened or while it was
+    // open. Opening Settings never pulses.
+    if (settingsOpen && draft && restRemainingMs() != null && restRemainingMs() <= 0) {
+      restPulseRequested = true;
+    }
     settingsOpen = !settingsOpen;
     const gear = document.getElementById('lwwt_settings_toggle');
     if (gear) gear.setAttribute('aria-expanded', String(settingsOpen));

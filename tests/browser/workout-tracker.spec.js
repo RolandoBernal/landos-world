@@ -584,12 +584,12 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
     // Timer end also lights the full-screen green frame, pulsing
     // with the pill (Chief, 2026-12-18), never blocking taps.
-    await expect(frame).toHaveClass(/wt_rest_frame--on/);
-    await expect(frame).toHaveClass(/wt_rest_frame--pulse/);
     const frameStyle = await frame.evaluate((el) => {
       const cs = getComputedStyle(el);
-      return { pointerEvents: cs.pointerEvents, position: cs.position, animationName: cs.animationName, animationCount: cs.animationIterationCount };
+      return { className: el.className, pointerEvents: cs.pointerEvents, position: cs.position, animationName: cs.animationName, animationCount: cs.animationIterationCount };
     });
+    expect(frameStyle.className).toContain('wt_rest_frame--on');
+    expect(frameStyle.className).toContain('wt_rest_frame--pulse');
     expect(frameStyle.pointerEvents).toBe('none');
     expect(frameStyle.position).toBe('fixed');
     expect(frameStyle.animationName).toBe('wt_rest_frame_pulse');
@@ -821,6 +821,84 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByLabel('Exercise').selectOption('Dumbbell bench press');
     await expect(root(page)).toContainText('best load per hand');
     await expect(root(page)).toContainText('600 lb total');
+  });
+
+  test('replacement import invalidates a preserved edit draft for the same session', async ({ page }) => {
+    // P1 (review, 2026-12-18): editing a saved session, opening
+    // Settings over the edit draft, and confirming a replacement
+    // import containing the same session ID must not leave the stale
+    // draft alive — saving it would silently overwrite the imported
+    // version. The draft is discarded and the message says so.
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await root(page).getByLabel('Load in pounds, set 1 of Barbell back squat').fill('100');
+    await root(page).getByLabel('Reps, set 1 of Barbell back squat').fill('8');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+    await expect(root(page).getByRole('button', { name: 'Save changes' })).toBeVisible();
+    // Unsaved edit sitting in the preserved draft.
+    await root(page).getByLabel('Load in pounds, set 1 of Barbell back squat').fill('110');
+
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(root(page).getByRole('heading', { name: 'Settings' })).toBeVisible();
+    const payload = {
+      version: 1, exportedAt: '2026-12-18T00:00:00.000Z', sessionCount: 1, setCount: 1,
+      sessions: [{
+        id: 1, date: '2026-12-18', template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+        notes: 'Imported version.', feeling: '', durationMin: null, bikeTag: null,
+        createdAt: '2026-12-18T00:00:00.000Z',
+        exercises: [{ name: 'Barbell back squat', order: 0, sets: [{ setNumber: 1, loadLb: 90, reps: 8, minutes: null, watts: null, rpe: null, done: true }] }],
+      }],
+    };
+    await root(page).locator('[data-wt-import-file]').setInputFiles({ name: 'replace.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+    await root(page).getByRole('button', { name: /Replace everything/ }).click();
+    await expect(root(page)).toContainText('previous sessions were replaced');
+    await expect(root(page)).toContainText('that edit draft was discarded');
+
+    // Closing Settings lands on the imported session page, not the
+    // stale editor — there is no Save left to overwrite it with.
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(root(page).getByRole('button', { name: 'Save changes' })).toHaveCount(0);
+    await expect(root(page)).toContainText('Imported version.');
+    await expect(root(page)).toContainText('90 lb');
+    const stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    expect(JSON.parse(stored).sessions[0].exercises[0].sets[0].loadLb).toBe(90);
+  });
+
+  test('returning from Settings replays the Ready pulse on an expired timer', async ({ page }) => {
+    // P3 (review, 2026-12-18): the timer expired before Settings
+    // opened, so no pulse was pending — returning must still replay
+    // the pill + frame pulse, like returning from another LsW app.
+    await page.clock.install({ time: new Date('2026-12-18T10:00:00') });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await page.clock.pauseAt(new Date('2026-12-18T10:05:00'));
+    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    const bar = root(page).locator('[data-wt-rest]');
+    const frame = page.locator('[data-wt-rest-frame]');
+    await page.clock.fastForward(90_000);
+    await expect(bar).toContainText('Ready');
+    await expect(bar).toHaveClass(/wt_rest_bar--pulse/);
+    // An ordinary re-render settles both to steady, no pulse pending.
+    await root(page).getByRole('button', { name: 'Add set' }).first().click();
+    await expect(bar).not.toHaveClass(/wt_rest_bar--pulse/);
+    await expect(frame).toHaveClass(/wt_rest_frame--on/);
+    await expect(frame).not.toHaveClass(/wt_rest_frame--pulse/);
+
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(root(page).getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await page.locator('#lwwt_settings_toggle').click();
+    await expect(bar).toContainText('Ready');
+    // One atomic read: the pulse is finite (1.65s) and can finish
+    // between separate assertions on a loaded run.
+    const pulseClasses = await page.evaluate(() => ({
+      bar: document.querySelector('[data-wt-rest]')?.className || '',
+      frame: document.querySelector('[data-wt-rest-frame]')?.className || '',
+    }));
+    expect(pulseClasses.bar).toContain('wt_rest_bar--pulse');
+    expect(pulseClasses.frame).toContain('wt_rest_frame--pulse');
   });
 
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
