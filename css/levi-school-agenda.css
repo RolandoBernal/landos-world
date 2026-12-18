@@ -1,0 +1,343 @@
+/* LSA — Levi's School Agenda.
+   Notebook palette: navy ink on warm paper with an amber accent, scoped to
+   its view. Light is the default; the shell's dark appearance resolves
+   through :root[data-theme="dark"]. All text/background pairs are
+   contrast-checked in tests/levi-school-agenda.test.js. */
+
+.levi_school_agenda_view {
+  --lsa-bg: #f4f1e8;
+  --lsa-surface: #fffdf7;
+  --lsa-surface-2: #ece7d8;
+  --lsa-text: #1d2440;
+  --lsa-dim: #454e6e;
+  --lsa-border: #cfc8b2;
+  --lsa-accent: #3347b8;
+  --lsa-accent-ink: #ffffff;
+  --lsa-accent-soft-bg: #e0e5fb;
+  --lsa-accent-soft-text: #26327a;
+  --lsa-amber-bg: #f7e3b8;
+  --lsa-amber-text: #6b4503;
+  --lsa-error: #a3271f;
+  --lsa-error-bg: #fbe9e7;
+  --lsa-pill-bg: rgb(255 253 247 / 0.84);
+  --lsa-pill-border: rgb(207 200 178 / 0.7);
+  --lsa-pill-shadow: 0 10px 28px rgb(29 36 64 / 0.18), 0 2px 8px rgb(29 36 64 / 0.12);
+  --lsa-heading-font: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: var(--landos-page-top-space, 16px) 0 var(--landos-page-bottom-space, 16px);
+  background: var(--lsa-bg);
+  color: var(--lsa-text);
+  font-family: var(--lsa-heading-font);
+  color-scheme: light;
+}
+.levi_school_agenda_view input,
+.levi_school_agenda_view button {
+  font-family: inherit;
+}
+:root[data-theme="dark"] .levi_school_agenda_view {
+  --lsa-bg: #12152a;
+  --lsa-surface: #1c2038;
+  --lsa-surface-2: #262c52;
+  --lsa-text: #f2f0e6;
+  --lsa-dim: #c3c7de;
+  --lsa-border: #3a4170;
+  --lsa-accent: #8fa2ff;
+  --lsa-accent-ink: #141833;
+  --lsa-accent-soft-bg: #262c52;
+  --lsa-accent-soft-text: #cdd6ff;
+  --lsa-amber-bg: #4a380f;
+  --lsa-amber-text: #f7d488;
+  --lsa-error: #ffb4ab;
+  --lsa-error-bg: #47201d;
+  --lsa-pill-bg: rgb(28 32 56 / 0.84);
+  --lsa-pill-border: rgb(58 65 112 / 0.8);
+  --lsa-pill-shadow: 0 10px 28px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.45);
+  color-scheme: dark;
+}
+.levi_school_agenda_view input { color-scheme: light; }
+:root[data-theme="dark"] .levi_school_agenda_view input { color-scheme: dark; }
+
+/* Shell back link: LSA's view carries no app_theme class, so scope the link
+   to LSA's own tokens (same fix TPC needed). */
+.levi_school_agenda_view .ecosystem_nav_back { color: var(--lsa-text); }
+.levi_school_agenda_view .ecosystem_nav_back:hover { color: var(--lsa-accent); }
+.levi_school_agenda_view .ecosystem_nav_back:focus-visible { outline-color: var(--lsa-accent); }
+
+.levi_school_agenda_app {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 0 16px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.lsa_shell { padding-bottom: 6.5rem; }
+
+/* Top bar */
+.lsa_topbar {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+}
+.lsa_topbar_icon {
+  height: 40px;
+  width: 40px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+.lsa_title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--lsa-text);
+}
+.lsa_gear {
+  display: flex;
+  height: 44px;
+  width: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--lsa-border);
+  background: var(--lsa-surface);
+  color: var(--lsa-dim);
+  cursor: pointer;
+}
+.lsa_gear svg { height: 22px; width: 22px; }
+.lsa_gear:focus-visible,
+.lsa_btn:focus-visible,
+.lsa_toggle:focus-visible,
+.lsa_period:focus-visible,
+.lsa_pill:focus-visible,
+.lsa_input:focus-visible {
+  outline: 3px solid var(--lsa-accent);
+  outline-offset: 2px;
+}
+
+/* Cards and text */
+.lsa_card {
+  border: 1px solid var(--lsa-border);
+  border-radius: 16px;
+  background: var(--lsa-surface);
+  padding: 18px;
+  margin-top: 16px;
+}
+.lsa_hero {
+  border-color: var(--lsa-accent);
+  background: linear-gradient(160deg, var(--lsa-accent-soft-bg), var(--lsa-surface) 72%);
+}
+.lsa_eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--lsa-accent-soft-text);
+}
+.lsa_hero_title {
+  margin: 6px 0 0;
+  font-size: 21px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: var(--lsa-text);
+  overflow-wrap: anywhere;
+}
+.lsa_card_title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--lsa-text);
+}
+.lsa_dim {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--lsa-dim);
+}
+.lsa_error {
+  margin: 10px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lsa-error);
+}
+.lsa_notice {
+  margin: 14px 0 0;
+  border: 1px solid var(--lsa-border);
+  border-radius: 12px;
+  background: var(--lsa-amber-bg);
+  color: var(--lsa-amber-text);
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.lsa_notice--error {
+  background: var(--lsa-error-bg);
+  color: var(--lsa-error);
+}
+
+/* Buttons: one standard pill style, long labels stack full-width. */
+.lsa_actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+.lsa_btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 50px;
+  border-radius: 999px;
+  border: 1px solid var(--lsa-border);
+  background: var(--lsa-surface);
+  color: var(--lsa-text);
+  padding: 10px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.lsa_btn--primary {
+  border-color: var(--lsa-accent);
+  background: var(--lsa-accent);
+  color: var(--lsa-accent-ink);
+}
+.lsa_btn--quiet { color: var(--lsa-dim); }
+.lsa_btn[disabled] { opacity: 0.55; cursor: default; }
+
+/* Settings fields */
+.lsa_field {
+  display: block;
+  margin-top: 16px;
+}
+.lsa_field_label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--lsa-text);
+}
+.lsa_input {
+  width: 100%;
+  min-height: 50px;
+  box-sizing: border-box;
+  border: 1px solid var(--lsa-border);
+  border-radius: 12px;
+  background: var(--lsa-surface);
+  color: var(--lsa-text);
+  padding: 10px 14px;
+  font-size: 16px;
+}
+.lsa_input::placeholder { color: var(--lsa-dim); opacity: 1; }
+
+/* Class selection */
+.lsa_classes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+.lsa_class {
+  border: 1px solid var(--lsa-border);
+  border-radius: 14px;
+  background: var(--lsa-surface);
+  padding: 16px;
+}
+.lsa_class.is-off { background: var(--lsa-surface-2); }
+.lsa_class_head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.lsa_class_names { flex: 1; min-width: 0; }
+.lsa_class_name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--lsa-text);
+  overflow-wrap: anywhere;
+}
+.lsa_class_heading {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--lsa-dim);
+  overflow-wrap: anywhere;
+}
+.lsa_toggle {
+  flex-shrink: 0;
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--lsa-border);
+  background: var(--lsa-surface);
+  color: var(--lsa-dim);
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lsa_toggle.is-on {
+  border-color: var(--lsa-accent);
+  background: var(--lsa-accent-soft-bg);
+  color: var(--lsa-accent-soft-text);
+}
+.lsa_periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lsa_period {
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--lsa-border);
+  background: var(--lsa-surface);
+  color: var(--lsa-dim);
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lsa_period.is-selected {
+  border-color: var(--lsa-accent);
+  background: var(--lsa-accent);
+  color: var(--lsa-accent-ink);
+}
+
+/* Frosted floating pill nav (house chrome treatment). */
+.lsa_pillnav {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  z-index: 30;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  border: 1px solid var(--lsa-pill-border);
+  background: var(--lsa-pill-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: var(--lsa-pill-shadow);
+}
+.lsa_pill {
+  min-height: 44px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lsa-dim);
+  padding: 8px 24px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lsa_pill.is-active {
+  background: var(--lsa-accent);
+  color: var(--lsa-accent-ink);
+}

@@ -40,6 +40,7 @@ const PRECACHE_URLS = [
   './css/maintenance-total.css',
   './css/workout-tracker.css',
   './css/tire-pressure-calculator.css',
+  './css/levi-school-agenda.css',
   './violet-dineros/index.html',
   './violet-dineros/styles.css',
   './js/theme-manager.js',
@@ -68,6 +69,8 @@ const PRECACHE_URLS = [
   './js/maintenance-total-v2.js',
   './js/workout-tracker.js',
   './js/tire-pressure-calculator.js',
+  './js/levi-school-agenda-engine.js',
+  './js/levi-school-agenda.js',
   './violet-dineros/app.js',
   './violet-dineros/model.js',
   './violet-dineros/sync.js',
@@ -138,6 +141,8 @@ const PRECACHE_URLS = [
   './icons/workout-tracker.png',
   './icons/tire-pressure-calculator.svg',
   './icons/tire-pressure-calculator.png',
+  './icons/levi-school-agenda.svg',
+  './icons/levi-school-agenda.png',
 ];
 
 const WEATHER_HOSTS = new Set([
