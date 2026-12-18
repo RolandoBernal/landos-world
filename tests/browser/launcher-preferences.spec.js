@@ -223,7 +223,10 @@ test('ordering: touch handle drag and natural row scrolling use separate gesture
   await page.setViewportSize({ width: 390, height: 850 }); await open(page); await trackPreferenceWrites(page);
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-  const first = page.locator('[data-my-app-drag="digital-clock"]'); await first.scrollIntoViewIfNeeded();
+  const first = page.locator('[data-my-app-drag="digital-clock"]');
+  // Center the row: the App appearance panel above My Apps leaves the first
+  // row at the viewport's bottom edge, where drag edge-scroll overshoots.
+  await first.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const box = await first.boundingBox(); const target = await rows(page).nth(1).boundingBox();
   const x = box.x + 22; const y = box.y + 22; const end = target.y + target.height - 8;
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -440,6 +443,9 @@ test('LWVD: existing preferences, visibility, accessible ordering, official icon
 
 test('LWVD: drag ordering uses existing launcher controls', async ({ page }) => {
   await page.setViewportSize({width:390,height:1400}); await open(page);
+  // The App appearance panel above My Apps pushes the last row past a 1400px
+  // viewport; center it so the drag target is on screen.
+  await page.locator('[data-my-app-row="death-on-notecards"]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const box = await beginMouseDrag(page, 'violet-dineros');
   const previous = await page.locator('[data-my-app-row="death-on-notecards"]').boundingBox();
   await page.mouse.move(box.x + box.width / 2, previous.y + 4, {steps:12}); await page.mouse.up();

@@ -9,7 +9,6 @@ the approved design.
 Do not redraw, trace, reinterpret, recolor, simplify, or add text/badges.
 
 Files:
-- daily-chief-briefing.svg
 - digital-clock.svg
 - lee-lees-tracker.svg
 - violet-sprints.svg

@@ -20,7 +20,7 @@ function setup({ installed = true, media = false, pathname = '/', hash = '#/', v
 
 test('installed ecosystem routes receive presentation adapters without changing location', () => {
   const state = setup();
-  for (const route of ['', 'settings', 'daily-chief-briefing', 'weather', 'lee-lees-tracker',
+  for (const route of ['', 'settings', 'weather', 'lee-lees-tracker',
     'digital-clock', 'violet-sprints', 'violet-futbol-game-tracker', 'road-bike-checklist', 'maintenance-total', 'violet-dineros', 'workout-tracker', 'tire-pressure-calculator', 'levi-school-agenda']) {
     state.location.hash = `#/${route}`;
     state.events.hashchange();
@@ -28,6 +28,10 @@ test('installed ecosystem routes receive presentation adapters without changing 
     assert.equal(state.location.hash, `#/${route}`);
   }
   state.location.hash = '#/canceled-app';
+  state.events.hashchange();
+  assert.equal(state.root.dataset.statusApp, undefined);
+  // The removed briefing scaffolding route is unknown now, like any other.
+  state.location.hash = '#/daily-chief-briefing';
   state.events.hashchange();
   assert.equal(state.root.dataset.statusApp, undefined);
 });

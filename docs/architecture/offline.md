@@ -42,8 +42,6 @@ Digital Clock: works offline. Time and date are computed locally. Current weathe
 
 Weather: opens offline and displays the last downloaded forecast with an offline note.
 
-Daily Chief Briefing: opens offline and uses stored briefing data plus cached weather when available.
-
 Lee-Lee's Tracker: works offline from localStorage. Records, settings, insulin plans, history, export, and pending sync state are application data, not cache data.
 
 Violet Sprints: works offline from cached JavaScript/CSS and localStorage.
@@ -54,7 +52,7 @@ Death on Notecards: the launcher and icon are cached. The external GitHub Pages 
 
 `js/pwa-manager.js` listens for `online` and `offline` events. The status pill stays hidden when online and ready, and appears when useful, especially offline.
 
-When the connection returns, the PWA manager asks Weather and Daily Chief Briefing to refresh online data without interrupting the user.
+When the connection returns, the PWA manager asks Weather to refresh online data without interrupting the user.
 
 ## Install Flow
 

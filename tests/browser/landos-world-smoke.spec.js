@@ -54,16 +54,6 @@ const LOCAL_APP_ROUTES = [
     ],
   },
   {
-    name: 'daily chief briefing',
-    hash: '#/daily-chief-briefing',
-    root: '#daily-chief-briefing-view',
-    visible: [
-      { role: 'heading', name: 'Daily Chief Briefing' },
-      { text: 'Today' },
-      { text: 'Import Briefing' },
-    ],
-  },
-  {
     name: 'weather',
     hash: '#/weather',
     root: '#weather-view',

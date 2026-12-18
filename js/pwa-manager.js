@@ -1053,7 +1053,6 @@
       checkForDeployedRelease({ resurface: true });
       window.dispatchEvent(new CustomEvent('lando:online'));
       window.LandosWeatherApp?.loadWeather?.();
-      window.DailyChiefBriefing?.loadWeatherForBriefing?.();
     });
     window.addEventListener('offline', () => {
       latestRelease = null;

@@ -10,6 +10,10 @@ function createThemeRuntime(options = {}) {
   if (options.storedPreference) {
     store.set('landos_world_appearance_preference_v1', options.storedPreference);
   }
+  if (options.storedOverrides !== undefined) {
+    store.set('landos_world_app_appearance_overrides_v1', options.storedOverrides);
+  }
+  const dispatched = [];
   const listeners = new Set();
   const meta = {
     content: '',
@@ -24,9 +28,17 @@ function createThemeRuntime(options = {}) {
     },
   };
   const context = vm.createContext({
+    // Browsers expose window.CustomEvent as a global; mirror that here.
+    CustomEvent: class CustomEvent {
+      constructor(type, init) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
     localStorage: {
       getItem: (key) => (store.has(key) ? store.get(key) : null),
       setItem: (key, value) => store.set(key, String(value)),
+      removeItem: (key) => store.delete(key),
     },
     document: {
       documentElement: {
@@ -37,7 +49,8 @@ function createThemeRuntime(options = {}) {
     },
     window: {
       matchMedia: () => mediaQuery,
-      dispatchEvent: () => {},
+      location: { hash: options.hash || '' },
+      dispatchEvent: (event) => { dispatched.push(event); },
       CustomEvent: class CustomEvent {
         constructor(type, init) {
           this.type = type;
@@ -52,6 +65,7 @@ function createThemeRuntime(options = {}) {
     root: context.document.documentElement,
     meta,
     store,
+    dispatched,
     setSystemPrefersDark(value) {
       mediaQuery.matches = Boolean(value);
       listeners.forEach((callback) => callback({ matches: mediaQuery.matches }));
@@ -98,4 +112,161 @@ test('setPreference persists locally and reapplies the root theme attributes', (
   assert.equal(runtime.root.dataset.appearancePreference, 'dark');
   assert.equal(runtime.root.dataset.theme, 'dark');
   assert.equal(runtime.root.style.colorScheme, 'dark');
+});
+
+const OVERRIDES_KEY = 'landos_world_app_appearance_overrides_v1';
+
+test('deep-link into an overridden app paints its theme at init, not the global', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ 'levi-school-agenda': 'light' }),
+    hash: '#/levi-school-agenda',
+  });
+  const state = runtime.api.getState();
+  assert.equal(state.preference, 'dark');
+  assert.equal(state.effectiveTheme, 'light');
+  assert.equal(state.activeRoute, 'levi-school-agenda');
+  assert.deepEqual({ ...state.appOverrides }, { 'levi-school-agenda': 'light' });
+  assert.equal(runtime.root.dataset.theme, 'light');
+  assert.equal(runtime.root.dataset.appearancePreference, 'dark');
+  assert.equal(runtime.root.style.colorScheme, 'light');
+  assert.equal(runtime.meta.content, '#f6f8fb');
+});
+
+test('launcher, Settings and Death on Notecards always use the global preference', () => {
+  const storedOverrides = JSON.stringify({
+    home: 'light', settings: 'light',
+    'death-on-notecards': 'light', 'levi-school-agenda': 'light',
+  });
+  for (const hash of ['', '#/', '#/settings']) {
+    const runtime = createThemeRuntime({ storedPreference: 'dark', storedOverrides, hash });
+    assert.equal(runtime.api.getState().effectiveTheme, 'dark', `hash ${hash || '(empty)'}`);
+    // Non-override routes are pruned from the stored map on read.
+    assert.deepEqual({ ...runtime.api.getState().appOverrides }, { 'levi-school-agenda': 'light' });
+  }
+  const runtime = createThemeRuntime({ storedPreference: 'dark', storedOverrides });
+  runtime.api.setActiveRoute('death-on-notecards');
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+  assert.equal(runtime.api.getAppOverride('death-on-notecards'), 'default');
+});
+
+test('navigating app to launcher to another app flips the effective theme each time', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ 'levi-school-agenda': 'light', weather: 'dark' }),
+    systemPrefersDark: false,
+  });
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark'); // launcher
+  runtime.api.setActiveRoute('levi-school-agenda');
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+  assert.equal(runtime.meta.content, '#f6f8fb');
+  runtime.api.setActiveRoute('home');
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+  assert.equal(runtime.meta.content, '#000000');
+  runtime.api.setActiveRoute('weather');
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+  runtime.api.setActiveRoute('settings');
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+});
+
+test('setAppOverride persists per app, Default clears it, and the global is untouched', () => {
+  const runtime = createThemeRuntime({ storedPreference: 'dark' });
+  runtime.api.setAppOverride('levi-school-agenda', 'light');
+  assert.equal(runtime.api.getAppOverride('levi-school-agenda'), 'light');
+  assert.equal(runtime.store.get(OVERRIDES_KEY), JSON.stringify({ 'levi-school-agenda': 'light' }));
+  assert.equal(runtime.store.get(runtime.api.STORAGE_KEY), 'dark');
+  // Editing from Settings (global surface) does not flip the current theme.
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+  runtime.api.setActiveRoute('levi-school-agenda');
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+  runtime.api.setAppOverride('levi-school-agenda', 'default');
+  assert.equal(runtime.api.getAppOverride('levi-school-agenda'), 'default');
+  assert.equal(runtime.store.get(OVERRIDES_KEY), undefined);
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+});
+
+test('changing the global preference does not stomp an app override', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ 'levi-school-agenda': 'light' }),
+    hash: '#/levi-school-agenda',
+  });
+  runtime.api.setPreference('light');
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+  runtime.api.setPreference('dark');
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+  runtime.api.setActiveRoute('home');
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+});
+
+test('OS appearance changes only affect surfaces following System', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'system',
+    storedOverrides: JSON.stringify({ 'levi-school-agenda': 'light' }),
+    systemPrefersDark: false,
+    hash: '#/levi-school-agenda',
+  });
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+  runtime.setSystemPrefersDark(true);
+  assert.equal(runtime.api.getState().effectiveTheme, 'light'); // override wins over OS
+  runtime.api.setActiveRoute('weather'); // Default app follows System
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+  runtime.setSystemPrefersDark(false);
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+  runtime.api.setActiveRoute('levi-school-agenda');
+  assert.equal(runtime.api.getState().effectiveTheme, 'light');
+});
+
+test('corrupt or invalid stored overrides fall back to Default without throwing', () => {
+  for (const storedOverrides of ['{', '[]', '"light"', '42', 'null']) {
+    const runtime = createThemeRuntime({
+      storedPreference: 'dark', storedOverrides, hash: '#/levi-school-agenda',
+    });
+    assert.equal(runtime.api.getState().effectiveTheme, 'dark', storedOverrides);
+    assert.deepEqual({ ...runtime.api.getState().appOverrides }, {});
+  }
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({
+      'levi-school-agenda': 'purple', weather: 'system', '': 'light', 'violet-dineros': 'light',
+    }),
+    hash: '#/levi-school-agenda',
+  });
+  assert.equal(runtime.api.getState().effectiveTheme, 'dark');
+  assert.deepEqual({ ...runtime.api.getState().appOverrides }, { 'violet-dineros': 'light' });
+});
+
+test('setAppOverride ignores shell routes and bad ids; bad themes clear the override', () => {
+  const runtime = createThemeRuntime({ storedPreference: 'dark' });
+  for (const appId of ['home', 'settings', 'death-on-notecards', '', null, 42]) {
+    runtime.api.setAppOverride(appId, 'light');
+  }
+  assert.deepEqual({ ...runtime.api.getState().appOverrides }, {});
+  assert.equal(runtime.store.get(OVERRIDES_KEY), undefined);
+  runtime.api.setAppOverride('weather', 'light');
+  runtime.api.setAppOverride('weather', 'purple');
+  assert.equal(runtime.api.getAppOverride('weather'), 'default');
+});
+
+test('subscribers and appearancechange events see the effective theme per route', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ 'levi-school-agenda': 'light' }),
+  });
+  const seen = [];
+  runtime.api.subscribe((state) => seen.push(`${state.activeRoute}:${state.effectiveTheme}`));
+  runtime.api.setActiveRoute('levi-school-agenda');
+  runtime.api.setActiveRoute('home');
+  assert.deepEqual(seen, ['home:dark', 'levi-school-agenda:light', 'home:dark']);
+  const events = runtime.dispatched.filter((event) => event.type === 'landos:appearancechange');
+  assert.equal(events.at(-1).detail.effectiveTheme, 'dark');
+  assert.equal(events.at(-1).detail.preference, 'dark');
+});
+
+test('getState returns a copy of the overrides map', () => {
+  const runtime = createThemeRuntime({
+    storedOverrides: JSON.stringify({ weather: 'light' }),
+  });
+  runtime.api.getState().appOverrides.weather = 'dark';
+  assert.equal(runtime.api.getAppOverride('weather'), 'light');
 });
