@@ -716,3 +716,33 @@ test('regression: timeout stays active through arrayBuffer(); stalled body falls
   assert.equal(outcome.error.code, 'fetch-timeout');
   assert.equal(outcome.currentWeek.mondayIso, '2026-12-14');
 });
+
+test('regression: named-month ranges support two-digit years', () => {
+  const ref = new Date(2025, 11, 28);
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29, 25 – Jan. 2, 26', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('December 29, 25 - January 2, 26', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  // Single explicit two-digit year anchors the other side across New Year.
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29 – Jan. 2, 26', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29, 25 – Jan. 2', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  // Mixed two- and four-digit years, and a same-month two-digit range.
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 29, 25 – Jan. 2, 2026', ref)),
+    { startIso: '2025-12-29', endIso: '2026-01-02' },
+  );
+  assert.deepEqual(
+    plain(LSA.parseDateRange('Dec. 14–18, 26', new Date(2026, 11, 13))),
+    { startIso: '2026-12-14', endIso: '2026-12-18' },
+  );
+});

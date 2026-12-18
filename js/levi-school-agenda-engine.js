@@ -487,7 +487,7 @@
     const cleaned = foldAccents(text).replace(/\./g, ' ');
     const monthNames = Object.keys(MONTH_LOOKUP).join('|');
     const named = new RegExp(
-      `\\b(${monthNames})\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{4}))?\\s*[-–—]\\s*(?:(${monthNames})\\s+)?(\\d{1,2})(?:\\s*,?\\s*(\\d{4}))?`,
+      `\\b(${monthNames})\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{4}|\\d{2})(?!\\d))?\\s*[-–—]\\s*(?:(${monthNames})\\s+)?(\\d{1,2})(?:\\s*,?\\s*(\\d{4}|\\d{2})(?!\\d))?`,
       'i',
     );
     const numeric = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–—]\s*(?:(\d{1,2})\/)?(\d{1,2})(?:\/(\d{2,4}))?/;
