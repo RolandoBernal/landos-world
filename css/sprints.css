@@ -30,14 +30,6 @@
 }
 
 
-.clock_utility_card--briefing {
-  box-shadow: 0 10px 16px 0 rgb(255 255 255 / 10%),
-    0 6px 20px 0 rgb(255 255 255 / 10%),
-    0 0 26px 0 rgb(var(--app-accent-rgb, 45 212 191) / 18%);
-  background:
-    radial-gradient(circle at 20% 20%, rgb(var(--app-accent-rgb, 45 212 191) / 18%), transparent 40%),
-    linear-gradient(145deg, #051d1b, var(--app-accent-deep, #0f3d36));
-}
 
 .clock_utility_card--clock {
   box-shadow: 0 10px 16px 0 rgb(255 255 255 / 10%),

@@ -88,7 +88,6 @@ body {
 .digit_clocks_row,
 .lando_settings_shell,
 .app_theme .weather_app,
-.app_theme .daily_briefing_shell,
 .app_theme .lee_lee_diabetes_shell,
 .app_theme .llt_sensor_page,
 .app_theme .road_bike_shell,
@@ -568,6 +567,90 @@ body {
 .appearance_option:focus-visible {
   outline: 2px solid var(--app-accent, var(--color-text));
   outline-offset: 3px;
+}
+
+.lando_settings_help {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+/* Per-app appearance overrides reuse the Settings panel, segmented control,
+   and theme tokens above; only the collapsible header and rows are new. */
+.app_appearance_toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-accent-soft, var(--color-text-strong));
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app_appearance_toggle:focus-visible {
+  outline: 2px solid var(--app-accent, var(--color-text));
+  outline-offset: 3px;
+}
+
+.app_appearance_chevron {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 1.4rem;
+  font-weight: 400;
+  line-height: 1;
+  transition: transform 160ms ease;
+}
+
+.app_appearance_toggle[aria-expanded="true"] .app_appearance_chevron {
+  transform: rotate(90deg);
+}
+
+.app_appearance_body:not([hidden]) {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.app_appearance_list {
+  display: grid;
+  gap: 1rem;
+}
+
+.app_appearance_row {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.app_appearance_identity {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  color: var(--color-text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.app_appearance_identity img {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  object-fit: contain;
+}
+
+.app_appearance_identity span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .pwa_network_status {

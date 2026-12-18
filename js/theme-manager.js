@@ -1,6 +1,13 @@
 (() => {
   const STORAGE_KEY = 'landos_world_appearance_preference_v1';
+  const OVERRIDES_STORAGE_KEY = 'landos_world_app_appearance_overrides_v1';
   const PREFERENCES = new Set(['system', 'light', 'dark']);
+  const OVERRIDE_THEMES = new Set(['light', 'dark']);
+  // Shell surfaces that always follow the global preference: the launcher,
+  // LsW Settings (so there is always a way back), and Death on Notecards
+  // (external app, excluded from App appearance by Chief). Unknown routes
+  // render the launcher, and the router reports them as 'home'.
+  const NON_OVERRIDE_ROUTES = new Set(['home', 'settings', 'death-on-notecards']);
   const DARK_QUERY = '(prefers-color-scheme: dark)';
   const THEME_COLORS = {
     light: '#f6f8fb',
@@ -8,6 +15,8 @@
   };
 
   let preference = 'system';
+  let appOverrides = {};
+  let activeRoute = 'home';
   let effectiveTheme = 'light';
   let mediaQuery = null;
   const subscribers = new Set();
@@ -20,6 +29,33 @@
     const normalized = normalizePreference(nextPreference);
     if (normalized === 'light' || normalized === 'dark') return normalized;
     return systemPrefersDark ? 'dark' : 'light';
+  }
+
+  // Same hash semantics as the router's normalizeRouteFromHash in index.html:
+  // strip a leading '#' and '/', empty means the launcher ('home').
+  function normalizeRoute(value) {
+    const route = String(value ?? '').replace(/^#\/?/, '').replace(/^\//, '');
+    return route || 'home';
+  }
+
+  function routeFromHash() {
+    try {
+      return normalizeRoute(window.location?.hash);
+    } catch {
+      return 'home';
+    }
+  }
+
+  function normalizeOverrides(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    const normalized = {};
+    Object.entries(value).forEach(([appId, theme]) => {
+      if (typeof appId !== 'string' || !appId) return;
+      if (NON_OVERRIDE_ROUTES.has(appId)) return;
+      if (!OVERRIDE_THEMES.has(theme)) return;
+      normalized[appId] = theme;
+    });
+    return normalized;
   }
 
   function getSystemPrefersDark() {
@@ -51,6 +87,38 @@
     return normalized;
   }
 
+  function readStoredOverrides(storage = globalThis.localStorage) {
+    try {
+      const raw = storage?.getItem(OVERRIDES_STORAGE_KEY);
+      if (!raw) return {};
+      return normalizeOverrides(JSON.parse(raw));
+    } catch {
+      return {};
+    }
+  }
+
+  function writeStoredOverrides(nextOverrides, storage = globalThis.localStorage) {
+    const normalized = normalizeOverrides(nextOverrides);
+    try {
+      if (Object.keys(normalized).length) {
+        storage?.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(normalized));
+      } else {
+        storage?.removeItem(OVERRIDES_STORAGE_KEY);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    return normalized;
+  }
+
+  function resolveEffectiveTheme() {
+    if (!NON_OVERRIDE_ROUTES.has(activeRoute)) {
+      const override = appOverrides[activeRoute];
+      if (OVERRIDE_THEMES.has(override)) return override;
+    }
+    return resolveTheme(preference, getSystemPrefersDark());
+  }
+
   function updateThemeColor(theme) {
     if (typeof document === 'undefined') return;
     const color = THEME_COLORS[theme] || THEME_COLORS.light;
@@ -61,7 +129,7 @@
 
   function applyTheme(options = {}) {
     if (typeof document === 'undefined') return;
-    const nextEffectiveTheme = resolveTheme(preference, getSystemPrefersDark());
+    const nextEffectiveTheme = resolveEffectiveTheme();
     const root = document.documentElement;
     root.dataset.appearancePreference = preference;
     root.dataset.theme = nextEffectiveTheme;
@@ -88,11 +156,43 @@
     return getState();
   }
 
+  function getAppOverride(appId) {
+    return OVERRIDE_THEMES.has(appOverrides[appId]) ? appOverrides[appId] : 'default';
+  }
+
+  function setAppOverride(appId, theme) {
+    if (typeof appId !== 'string' || !appId || NON_OVERRIDE_ROUTES.has(appId)) {
+      return getState();
+    }
+    const nextOverrides = { ...appOverrides };
+    if (OVERRIDE_THEMES.has(theme)) {
+      nextOverrides[appId] = theme;
+    } else {
+      // 'default' (or anything unrecognized) clears the override so the app
+      // follows the global preference again.
+      delete nextOverrides[appId];
+    }
+    appOverrides = writeStoredOverrides(nextOverrides);
+    // Force a notification even when the effective theme is unchanged (the
+    // usual case: the override is edited from LsW Settings, which always
+    // shows the global theme) so the Settings rows re-sync.
+    applyTheme({ force: true });
+    return getState();
+  }
+
+  function setActiveRoute(route) {
+    activeRoute = normalizeRoute(route);
+    applyTheme();
+    return getState();
+  }
+
   function getState() {
     return {
       preference,
       effectiveTheme,
       systemPrefersDark: getSystemPrefersDark(),
+      activeRoute,
+      appOverrides: { ...appOverrides },
     };
   }
 
@@ -105,6 +205,9 @@
 
   function handleSystemThemeChange() {
     if (preference !== 'system') return;
+    // applyTheme resolves through the active route's override, so an
+    // overridden app does not flip when the OS appearance changes, while
+    // Default surfaces (and the launcher/Settings) follow the OS.
     applyTheme();
   }
 
@@ -122,7 +225,13 @@
 
   function init() {
     preference = readStoredPreference();
-    effectiveTheme = resolveTheme(preference, getSystemPrefersDark());
+    appOverrides = readStoredOverrides();
+    // This script loads in <head>, before first paint, so reading the hash
+    // here means a refresh or deep-link straight into an overridden app
+    // paints in that app's theme with no flash of the global theme. The
+    // router re-affirms the route via setActiveRoute on every navigation.
+    activeRoute = routeFromHash();
+    effectiveTheme = resolveEffectiveTheme();
     applyTheme({ force: true });
     bindSystemThemeListener();
     return getState();
@@ -130,13 +239,20 @@
 
   const api = {
     STORAGE_KEY,
+    OVERRIDES_STORAGE_KEY,
     PREFERENCES: Array.from(PREFERENCES),
     normalizePreference,
+    normalizeOverrides,
     resolveTheme,
     readStoredPreference,
     writeStoredPreference,
+    readStoredOverrides,
+    writeStoredOverrides,
     getState,
     setPreference,
+    getAppOverride,
+    setAppOverride,
+    setActiveRoute,
     subscribe,
     init,
   };

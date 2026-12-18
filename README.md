@@ -1,6 +1,6 @@
 # Lando's World
 
-Lando's World is a static GitHub Pages app that hosts several small family tools, including Digital Clock, Weather, Daily Chief Briefing, Violet Sprints, Death on Notecards, and Lee-Lee's Tracker.
+Lando's World is a static GitHub Pages app that hosts several small family tools, including Digital Clock, Weather, Violet Sprints, Death on Notecards, and Lee-Lee's Tracker.
 
 ## Lee-Lee's Tracker Shared Data
 
