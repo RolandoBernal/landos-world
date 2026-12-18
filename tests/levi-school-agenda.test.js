@@ -9,7 +9,9 @@ const projectRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 const read = (file) => fs.readFileSync(path.join(projectRoot, file), 'utf8');
 
 function loadApp() {
-  const sandbox = { console, URL, atob, Blob, module: { exports: {} } };
+  const sandbox = {
+    console, URL, atob, Blob, setTimeout, clearTimeout, module: { exports: {} },
+  };
   sandbox.window = undefined;
   vm.createContext(sandbox);
   vm.runInContext(read('js/levi-school-agenda.js'), sandbox, { filename: 'js/levi-school-agenda.js' });
@@ -596,4 +598,41 @@ test('Phase 3.1 surface: native HTTP isolated to LSA, import fallback present', 
   assert.equal(config.plugins?.CapacitorHttp?.enabled, undefined);
   // Production copy never claims to detect CORS specifically.
   assert.doesNotMatch(js, /CORS|cross-origin/i);
+});
+
+test('native HTTP adapter: overall deadline bounds a hung native request', async () => {
+  let settleNative;
+  const hanging = {
+    request: () => new Promise((resolve) => { settleNative = resolve; }),
+  };
+  const fetchImpl = app.createNativeFetch(hanging, { timeoutMs: 25 });
+  const started = Date.now();
+  await assert.rejects(
+    () => fetchImpl('https://example.org/agenda', { signal: null }),
+    (error) => error.name === 'AbortError',
+  );
+  assert.ok(Date.now() - started < 5000, 'deadline fired instead of hanging');
+  // The late native result is ignored, never surfaced or thrown.
+  settleNative({ status: 200, data: Buffer.from([80, 75]).toString('base64') });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+});
+
+test('native HTTP adapter: engine AbortSignal settles the request', async () => {
+  let calls = 0;
+  const hanging = {
+    request: () => { calls += 1; return new Promise(() => {}); },
+  };
+  const fetchImpl = app.createNativeFetch(hanging, { timeoutMs: 60000 });
+  const controller = new AbortController();
+  const pending = fetchImpl('https://example.org/agenda', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, (error) => error.name === 'AbortError');
+  assert.equal(calls, 1);
+
+  // Already-aborted signal: no native request is started at all.
+  await assert.rejects(
+    () => fetchImpl('https://example.org/agenda', { signal: controller.signal }),
+    (error) => error.name === 'AbortError',
+  );
+  assert.equal(calls, 1, 'pre-aborted signal never reaches the plugin');
 });

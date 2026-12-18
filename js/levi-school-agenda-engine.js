@@ -989,11 +989,19 @@
     }
   }
 
-  function readCache(storage) {
+  function readCacheRaw(storage) {
     const store = storage || defaultStorage();
     if (!store) return null;
     try {
-      const raw = store.getItem(CACHE_KEY);
+      return store.getItem(CACHE_KEY) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function readCache(storage) {
+    try {
+      const raw = readCacheRaw(storage);
       if (!raw) return null;
       const cache = JSON.parse(raw);
       if (!cache || cache.version !== VERSION || !cache.result) return null;
@@ -1043,7 +1051,13 @@
   // An imported cache is never a wrong-source cache: the file was chosen
   // by hand, so it stays usable whatever link is configured (or none).
   // A link cache keeps the exact fingerprint rule. A successful fetch
-  // replaces an import; a failed fetch never erases one.
+  // replaces an import that was already saved when the download started;
+  // a failed fetch never erases one. If the saved agenda changes while a
+  // download is in flight (a manual import landing mid-load, say), the
+  // download is superseded: it must not overwrite the newer saved copy,
+  // and the outcome reports the copy actually saved. The failure
+  // fallback likewise re-reads the cache, so an import that landed
+  // during a failed download is what shows.
   async function fetchAgenda(options = {}) {
     const {
       sourceUrl,
@@ -1052,9 +1066,9 @@
       now = new Date(),
       timeoutMs = 20000,
     } = options;
-    const cache = readCache(storage);
+    const startRaw = readCacheRaw(storage);
     const fingerprint = sourceUrl ? sourceFingerprint(sourceUrl) : null;
-    const cachedOutcome = (error) => {
+    const cachedOutcome = (error, cache = readCache(storage)) => {
       if (!cache) return null;
       const origin = cacheOrigin(cache);
       return {
@@ -1099,6 +1113,13 @@
       const result = await parseDocx(buffer, { referenceDate: now });
       if (result.status === 'unavailable') {
         throw engineError(result.error.code, result.error.message);
+      }
+      // Superseded while downloading? The saved agenda changed under
+      // us (manual import, another tab's fetch): keep the newer saved
+      // copy and report it instead of overwriting it with this result.
+      if (readCacheRaw(storage) !== startRaw) {
+        const current = readCache(storage);
+        if (current) return { ...cachedOutcome(null, current), superseded: true };
       }
       const fetchedAt = now.toISOString();
       writeCache(storage, {

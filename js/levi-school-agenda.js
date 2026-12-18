@@ -154,25 +154,55 @@
   }
 
   // Adapt CapacitorHttp.request to the { ok, status, arrayBuffer() }
-  // shape the engine already expects from fetch. Timeouts match the
-  // engine's 20s budget; an AbortController signal cannot cancel a
-  // native request, so loadAgenda's stale-source discard remains the
-  // guard when the configured link changes mid-load.
+  // shape the engine already expects from fetch. The engine's overall
+  // download budget is enforced here, not just per phase: connect/read
+  // timeouts alone cannot bound a slow-drip body (each chunk resets the
+  // read clock) or a hung bridge, so the request races an overall
+  // deadline and the engine's AbortSignal. A native request cannot be
+  // cancelled once started; when the deadline or signal wins, the late
+  // native result is ignored here and the engine's superseded-download
+  // guard keeps it out of the cache. loadAgenda's stale-source discard
+  // remains the UI guard when the configured link changes mid-load.
   function createNativeFetch(plugin, { timeoutMs = NATIVE_HTTP_TIMEOUT_MS } = {}) {
-    return async function nativeFetch(url) {
-      const response = await plugin.request({
-        url,
-        method: 'GET',
-        responseType: 'arraybuffer',
-        connectTimeout: timeoutMs,
-        readTimeout: timeoutMs,
-      });
-      const status = Number(response?.status) || 0;
-      return {
-        ok: status >= 200 && status < 300,
-        status,
-        arrayBuffer: () => nativeDataToArrayBuffer(response?.data),
+    return async function nativeFetch(url, options = {}) {
+      const signal = options?.signal || null;
+      const abortError = () => {
+        const error = new Error('Downloading the agenda timed out.');
+        error.name = 'AbortError';
+        return error;
       };
+      if (signal?.aborted) throw abortError();
+      let timer = null;
+      let onAbort = null;
+      try {
+        const response = await Promise.race([
+          plugin.request({
+            url,
+            method: 'GET',
+            responseType: 'arraybuffer',
+            connectTimeout: timeoutMs,
+            readTimeout: timeoutMs,
+          }),
+          new Promise((resolve, reject) => {
+            if (timeoutMs > 0) timer = setTimeout(() => reject(abortError()), timeoutMs);
+            if (signal?.addEventListener) {
+              onAbort = () => reject(abortError());
+              signal.addEventListener('abort', onAbort, { once: true });
+            }
+          }),
+        ]);
+        const status = Number(response?.status) || 0;
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          arrayBuffer: () => nativeDataToArrayBuffer(response?.data),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (signal?.removeEventListener && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      }
     };
   }
 
@@ -1465,11 +1495,20 @@
         saved ? 'info' : 'error');
         loadAgenda().then(() => {
           if (agendaLoaded(outcome) && outcome.origin === 'import' && outcome.fromCache) {
-            setNotice('The link is saved, but the agenda couldn’t be downloaded into '
-              + 'the app. Showing the imported agenda saved on this device'
-              + (options().length
-                ? ' — choose Levi’s classes below.'
-                : ', exactly as written in My week.'), 'error');
+            // Superseded: the download finished, but an import landed
+            // while it ran and is the newer saved copy — kept, honestly.
+            setNotice(outcome.superseded
+              ? 'The link is saved. Showing the imported agenda saved on this '
+                + 'device — it is newer than the download that just finished'
+                + (options().length
+                  ? '. Choose Levi’s classes below.'
+                  : ', exactly as written in My week.')
+              : 'The link is saved, but the agenda couldn’t be downloaded into '
+                + 'the app. Showing the imported agenda saved on this device'
+                + (options().length
+                  ? ' — choose Levi’s classes below.'
+                  : ', exactly as written in My week.'),
+            outcome.superseded ? 'info' : 'error');
           } else if (agendaLoaded(outcome) && options().length) {
             setNotice('Agenda loaded. Choose Levi’s classes below.');
           } else if (agendaLoaded(outcome)) {

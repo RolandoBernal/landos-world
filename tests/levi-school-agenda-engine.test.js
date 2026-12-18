@@ -953,3 +953,68 @@ test('invalid and older imports preserve the saved agenda', async () => {
   assert.equal(sameWeek.status, 'structured');
   assert.equal(sameWeek.importedAt, new Date(2026, 11, 15).toISOString());
 });
+
+test('a download superseded by a mid-load import never overwrites the import', async () => {
+  const storage = createStorage();
+  // The download starts; while it is in flight the parent imports the
+  // agenda by hand; then the download lands. The import is the newer
+  // saved copy and must survive in cache and in the outcome.
+  let importedRaw = null;
+  const outcome = await LSA.fetchAgenda({
+    sourceUrl: SOURCE,
+    storage,
+    now: new Date(2026, 11, 14, 9, 0),
+    fetchImpl: async () => {
+      await LSA.importDocx({
+        buffer: docxBuffer(syntheticAgendaXml()),
+        storage,
+        now: new Date(2026, 11, 14, 9, 1),
+      });
+      importedRaw = storage.raw(LSA.CACHE_KEY);
+      return docxResponse();
+    },
+  });
+  assert.equal(outcome.superseded, true);
+  assert.equal(outcome.origin, 'import');
+  assert.equal(outcome.fromCache, true);
+  assert.equal(outcome.importedAt, new Date(2026, 11, 14, 9, 1).toISOString());
+  assert.equal(outcome.error, null);
+  assert.equal(storage.raw(LSA.CACHE_KEY), importedRaw,
+    'the superseded download left the imported cache byte-identical');
+
+  // A download that starts after the import still replaces it: only a
+  // change during the download supersedes.
+  const refresh = await LSA.fetchAgenda({
+    sourceUrl: SOURCE,
+    storage,
+    now: new Date(2026, 11, 14, 10, 0),
+    fetchImpl: async () => docxResponse(),
+  });
+  assert.equal(refresh.superseded, undefined);
+  assert.equal(refresh.origin, 'link');
+  assert.equal(refresh.fromCache, false);
+  assert.equal(JSON.parse(storage.raw(LSA.CACHE_KEY)).origin, 'link');
+});
+
+test('a download failing after a mid-load import falls back to the import', async () => {
+  const storage = createStorage();
+  const outcome = await LSA.fetchAgenda({
+    sourceUrl: SOURCE,
+    storage,
+    now: new Date(2026, 11, 14, 9, 0),
+    fetchImpl: async () => {
+      await LSA.importDocx({
+        buffer: docxBuffer(syntheticAgendaXml()),
+        storage,
+        now: new Date(2026, 11, 14, 9, 1),
+      });
+      throw new Error('offline');
+    },
+  });
+  assert.equal(outcome.fromCache, true);
+  assert.equal(outcome.origin, 'import',
+    'fallback re-reads the cache instead of the start-of-load snapshot');
+  assert.equal(outcome.importedAt, new Date(2026, 11, 14, 9, 1).toISOString());
+  assert.equal(outcome.error.code, 'network-failure');
+  assert.equal(JSON.parse(storage.raw(LSA.CACHE_KEY)).origin, 'import');
+});
