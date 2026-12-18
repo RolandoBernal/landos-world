@@ -989,11 +989,19 @@
     }
   }
 
-  function readCache(storage) {
+  function readCacheRaw(storage) {
     const store = storage || defaultStorage();
     if (!store) return null;
     try {
-      const raw = store.getItem(CACHE_KEY);
+      return store.getItem(CACHE_KEY) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function readCache(storage) {
+    try {
+      const raw = readCacheRaw(storage);
       if (!raw) return null;
       const cache = JSON.parse(raw);
       if (!cache || cache.version !== VERSION || !cache.result) return null;
@@ -1028,11 +1036,28 @@
     };
   }
 
+  // Where the saved copy came from: downloaded from the configured link,
+  // or imported by hand from a .docx file (Phase 3.1 fallback). Caches
+  // written before imports existed have no origin and are link caches.
+  function cacheOrigin(cache) {
+    return cache && cache.origin === 'import' ? 'import' : 'link';
+  }
+
   // Fetch + parse the configured agenda. On any failure, fall back to the
   // last readable cache (labeled with its fetch date and week) rather than
   // a blank screen; with no cache, report unavailable plainly. The result
   // always carries fetchedAt/fromCache/error so the UI can be honest about
   // freshness and never record a Done against unseen or stale content.
+  // An imported cache is never a wrong-source cache: the file was chosen
+  // by hand, so it stays usable whatever link is configured (or none).
+  // A link cache keeps the exact fingerprint rule. A successful fetch
+  // replaces an import that was already saved when the download started;
+  // a failed fetch never erases one. If the saved agenda changes while a
+  // download is in flight (a manual import landing mid-load, say), the
+  // download is superseded: it must not overwrite the newer saved copy,
+  // and the outcome reports the copy actually saved. The failure
+  // fallback likewise re-reads the cache, so an import that landed
+  // during a failed download is what shows.
   async function fetchAgenda(options = {}) {
     const {
       sourceUrl,
@@ -1041,15 +1066,20 @@
       now = new Date(),
       timeoutMs = 20000,
     } = options;
-    const cache = readCache(storage);
+    const startRaw = readCacheRaw(storage);
     const fingerprint = sourceUrl ? sourceFingerprint(sourceUrl) : null;
-    const cachedOutcome = (error) => {
+    const cachedOutcome = (error, cache = readCache(storage)) => {
       if (!cache) return null;
+      const origin = cacheOrigin(cache);
       return {
         ...cache.result,
         fetchedAt: cache.fetchedAt,
+        importedAt: origin === 'import' ? (cache.importedAt || cache.fetchedAt) : null,
+        origin,
         fromCache: true,
-        sourceMatches: cache.sourceFingerprint === fingerprint,
+        sourceMatches: origin === 'import'
+          ? true
+          : cache.sourceFingerprint === fingerprint,
         error,
       };
     };
@@ -1084,14 +1114,25 @@
       if (result.status === 'unavailable') {
         throw engineError(result.error.code, result.error.message);
       }
+      // Superseded while downloading? The saved agenda changed under
+      // us (manual import, another tab's fetch): keep the newer saved
+      // copy and report it instead of overwriting it with this result.
+      if (readCacheRaw(storage) !== startRaw) {
+        const current = readCache(storage);
+        if (current) return { ...cachedOutcome(null, current), superseded: true };
+      }
       const fetchedAt = now.toISOString();
       writeCache(storage, {
         version: VERSION,
         fetchedAt,
+        origin: 'link',
         sourceFingerprint: fingerprint,
         result: cacheableResult(result),
       });
-      return { ...result, fetchedAt, fromCache: false, sourceMatches: true, error: null };
+      return {
+        ...result, fetchedAt, importedAt: null, origin: 'link',
+        fromCache: false, sourceMatches: true, error: null,
+      };
     } catch (error) {
       if (timer) clearTimeout(timer);
       const failure = {
@@ -1104,6 +1145,79 @@
       return cachedOutcome(failure)
         || { ...unavailableResult(failure.code, failure.message), fetchedAt: null, fromCache: false };
     }
+  }
+
+  // Manual fallback (Phase 3.1): parse a .docx the parent picked by hand
+  // and save it as the on-device agenda, same cache and views as a
+  // download. The file never leaves the device. Rules, plainly:
+  // - a valid import replaces whatever agenda was saved (link or import);
+  // - an invalid file changes nothing and reports a clear error;
+  // - a file whose current week is strictly older than the saved week is
+  //   refused, so an accidental old download cannot replace a newer
+  //   agenda (same-week or newer imports replace; unknown dates on
+  //   either side cannot prove older, so they are not refused);
+  // - the import is not tied to the configured link (no fingerprint), so
+  //   it is never later treated as coming from the wrong source.
+  // fetchedAt stays "when this copy was saved on this device" for
+  // compatibility; importedAt/origin carry the honest provenance.
+  async function importDocx(options = {}) {
+    const {
+      buffer = options.arrayBuffer || null,
+      storage = null,
+      now = new Date(),
+    } = options;
+    const failure = (code, message) => ({
+      ...unavailableResult(code, message),
+      fetchedAt: null,
+      importedAt: null,
+      origin: 'import',
+      fromCache: false,
+      sourceMatches: true,
+    });
+    if (!buffer || typeof buffer.byteLength !== 'number' || buffer.byteLength === 0) {
+      return failure('import-empty', 'That file could not be read. Pick the agenda .docx file and try again.');
+    }
+    let result;
+    try {
+      result = await parseDocx(buffer, { referenceDate: now });
+    } catch (error) {
+      return failure(
+        error.code || 'import-failed',
+        'That file could not be read as the school agenda. '
+          + 'Pick the agenda .docx file — the agenda already saved on this device was kept.',
+      );
+    }
+    if (result.status === 'unavailable') {
+      return failure(result.error.code, result.error.message);
+    }
+    const cache = readCache(storage);
+    const savedMonday = cache?.result?.currentWeek?.mondayIso || null;
+    const importedMonday = result.currentWeek?.mondayIso || null;
+    if (savedMonday && importedMonday && importedMonday < savedMonday) {
+      return failure(
+        'import-older-week',
+        'That file is for an earlier week than the agenda already saved on '
+          + 'this device, so the saved agenda was kept.',
+      );
+    }
+    const importedAt = now.toISOString();
+    writeCache(storage, {
+      version: VERSION,
+      fetchedAt: importedAt,
+      importedAt,
+      origin: 'import',
+      sourceFingerprint: null,
+      result: cacheableResult(result),
+    });
+    return {
+      ...result,
+      fetchedAt: importedAt,
+      importedAt,
+      origin: 'import',
+      fromCache: false,
+      sourceMatches: true,
+      error: null,
+    };
   }
 
   const api = {
@@ -1120,6 +1234,7 @@
     reviewEligibility,
     extractHighlights,
     fetchAgenda,
+    importDocx,
     readCache,
     sourceFingerprint,
   };

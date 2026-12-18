@@ -453,6 +453,8 @@
 }
 .lsa_btn--quiet { color: var(--lsa-dim); }
 .lsa_btn[disabled] { opacity: 0.55; cursor: default; }
+/* The import picker is opened by the visible Import buttons. */
+.lsa_file_input { display: none; }
 
 /* Day selector */
 .lsa_days {

@@ -301,9 +301,9 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     return Buffer.concat([local, name, data, central, name, eocd]);
   }
 
-  function syntheticDocx() {
+  function syntheticDocx({ firstRange = 'Dec. 14–18', includePast = true } = {}) {
     return docxFromBody(
-      paraXml('Grade Weekly Agenda / Q2, Week 9: Dec. 14–18', true)
+      paraXml(`Grade Weekly Agenda / Q2, Week 9: ${firstRange}`, true)
       + paraXml('Friday is a half day before the break.')
       + subjectXml('Science – Ms. Example', 'Bring a charged laptop all week.',
         ['Read pp. 40–42', 'Lab: density', 'Graph practice', 'Review sheet due', 'Quiz: chapter 4'])
@@ -311,9 +311,11 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
         ['Reading log', 'Essay draft due', 'Peer review', 'The Giver activity', 'Vocabulary check'])
       + subjectXml('Art (Coach Example)', '',
         ['Sketchbook check', 'Color study', 'Studio time', 'Studio time', 'Gallery walk'])
-      + paraXml('Grade Weekly Agenda / Q2, Week 8: Dec. 7–11', true)
-      + subjectXml('Science – Ms. Example', '',
-        ['Old Monday', 'Old Tuesday', 'Old Wednesday', 'Old Thursday', 'Old Friday']),
+      + (includePast
+        ? paraXml('Grade Weekly Agenda / Q2, Week 8: Dec. 7–11', true)
+          + subjectXml('Science – Ms. Example', '',
+            ['Old Monday', 'Old Tuesday', 'Old Wednesday', 'Old Thursday', 'Old Friday'])
+        : ''),
     );
   }
 
@@ -514,5 +516,190 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await toggle.uncheck();
     await page.goto('/#/');
     await expect(page.locator('#open-levi-school-agenda')).toHaveCount(0);
+  });
+
+  // ------------------------------------------------ Phase 3.1 retrieval --
+  const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+  test('import fallback: load-failed card imports, provenance stays honest', async ({ page }) => {
+    await mockWeather(page);
+    await page.clock.setFixedTime(new Date(2026, 11, 17, 9, 0));
+    // Configured link, download refused, nothing saved yet.
+    await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
+      status: 500, body: 'synthetic failure',
+    }));
+    await page.goto('/#/');
+    await page.evaluate(({ settingsKey, sourceUrl }) => {
+      window.localStorage.setItem(settingsKey, JSON.stringify({
+        version: 1, sourceUrl, classes: {},
+      }));
+    }, { settingsKey: SETTINGS_KEY, sourceUrl: SOURCE_URL });
+    await page.goto('/#/levi-school-agenda');
+    await page.reload();
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
+    await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
+
+    await root.locator('#lsa-import-file').setInputFiles({
+      name: 'agenda.docx', mimeType: DOCX_MIME, buffer: syntheticDocx(),
+    });
+    await expect(root).toContainText('Agenda imported on');
+    await expect(root).toContainText('December 14–18, 2026');
+    await expect(root).toContainText('3 classes found · 3 chosen for Levi');
+    const cache = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), CACHE_KEY);
+    expect(cache.origin).toBe('import');
+    expect(cache.sourceFingerprint).toBeNull();
+
+    // Reload: the download still fails, the import is the saved agenda
+    // and is labeled as imported, never as fetched.
+    await page.reload();
+    await expect(root).toContainText('Couldn’t refresh — showing the agenda imported on');
+    await expect(root).toContainText('3 classes found · 3 chosen for Levi');
+
+    // An invalid file and an older-week file both keep the saved agenda.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.getByRole('heading', { name: 'Import agenda file' })).toBeVisible();
+    await expect(root).toContainText('Current agenda: imported on');
+    await root.locator('#lsa-import-file').setInputFiles({
+      name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a docx'),
+    });
+    await expect(root).toContainText('could not be read as the school agenda');
+    await expect(root).toContainText('3 of 3 classes chosen for Levi');
+    await root.locator('#lsa-import-file').setInputFiles({
+      name: 'old-agenda.docx',
+      mimeType: DOCX_MIME,
+      buffer: syntheticDocx({ firstRange: 'Dec. 7–11', includePast: false }),
+    });
+    await expect(root).toContainText('earlier week than the agenda already saved');
+    await expect(root).toContainText('3 of 3 classes chosen for Levi');
+  });
+
+  test('import with no link configured still shows the agenda', async ({ page }) => {
+    await mockWeather(page);
+    await page.clock.setFixedTime(new Date(2026, 11, 17, 9, 0));
+    await page.goto('/#/levi-school-agenda');
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('Not set up yet');
+    await root.locator('#lsa-import-file').setInputFiles({
+      name: 'agenda.docx', mimeType: DOCX_MIME, buffer: syntheticDocx(),
+    });
+    await expect(root).toContainText('Showing the agenda imported on');
+    await expect(root).toContainText('Add the link in Settings to refresh it automatically');
+    await expect(root).toContainText('3 classes found · 3 chosen for Levi');
+    // Classes are configurable from the import alone.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root).toContainText('3 of 3 classes chosen for Levi');
+    // And it survives a reload with still no link.
+    await page.reload();
+    await expect(root).toContainText('Showing the agenda imported on');
+  });
+
+  test('native app downloads through CapacitorHttp, not browser fetch', async ({ page }) => {
+    await mockWeather(page);
+    await page.clock.setFixedTime(new Date(2026, 11, 17, 9, 0));
+    const browserRequests = [];
+    await page.route('https://school.example.sharepoint.com/**', (route) => {
+      browserRequests.push(route.request().url());
+      return route.fulfill({ status: 500, body: 'browser fetch must not be used' });
+    });
+    await page.addInitScript((base64) => {
+      window.__lsaNativeCalls = [];
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => 'ios',
+        Plugins: {
+          CapacitorHttp: {
+            request: async (options) => {
+              window.__lsaNativeCalls.push(options);
+              return { status: 200, headers: {}, url: options.url, data: base64 };
+            },
+          },
+        },
+      };
+    }, syntheticDocx().toString('base64'));
+    await page.goto('/#/');
+    await page.evaluate(({ settingsKey, sourceUrl }) => {
+      window.localStorage.setItem(settingsKey, JSON.stringify({
+        version: 1, sourceUrl, classes: {},
+      }));
+    }, { settingsKey: SETTINGS_KEY, sourceUrl: SOURCE_URL });
+    await page.goto('/#/levi-school-agenda');
+    await page.reload();
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('Agenda fetched');
+    await expect(root).toContainText('December 14–18, 2026');
+    await expect(root).toContainText('3 classes found · 3 chosen for Levi');
+    expect(browserRequests).toEqual([]);
+    const calls = await page.evaluate(() => window.__lsaNativeCalls);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0].method).toBe('GET');
+    expect(calls[0].responseType).toBe('arraybuffer');
+    expect(calls[0].url).toContain('download=1');
+    expect(calls[0].connectTimeout).toBe(20000);
+    expect(calls[0].readTimeout).toBe(20000);
+  });
+
+  test('native stale-source result is discarded when the link changes mid-load', async ({ page }) => {
+    await mockWeather(page);
+    await page.addInitScript(() => {
+      window.__lsaNativeCalls = [];
+      window.__lsaReleaseNative = null;
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => 'ios',
+        Plugins: {
+          CapacitorHttp: {
+            request: async (options) => {
+              window.__lsaNativeCalls.push(options.url);
+              if (!options.url.includes('other-agenda')) {
+                await new Promise((resolve) => { window.__lsaReleaseNative = resolve; });
+              }
+              return { status: 500, headers: {}, url: options.url, data: '' };
+            },
+          },
+        },
+      };
+    });
+    await page.goto('/#/');
+    await page.evaluate(({ settingsKey, cacheKey, sourceUrl, cachedWeek }) => {
+      window.localStorage.setItem(settingsKey, JSON.stringify({
+        version: 1, sourceUrl, classes: {},
+      }));
+      window.localStorage.setItem(cacheKey, JSON.stringify({
+        version: 1,
+        fetchedAt: new Date().toISOString(),
+        origin: 'link',
+        sourceFingerprint: window.LandoLSA.sourceFingerprint(
+          window.LandoLSAApp.downloadUrlFor(sourceUrl),
+        ),
+        result: {
+          status: 'structured', boundary: 'confident', warnings: [],
+          weeks: [cachedWeek], currentWeek: cachedWeek, sourceOrder: [], error: null,
+        },
+      }));
+    }, {
+      settingsKey: SETTINGS_KEY, cacheKey: CACHE_KEY, sourceUrl: SOURCE_URL, cachedWeek: week,
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await page.goto('/#/levi-school-agenda');
+    await page.reload();
+    await expect(root).toContainText('Loading the agenda');
+
+    const newSource = 'https://school.example.sharepoint.com/:w:/g/personal/example/other-agenda?e=synthetic';
+    await page.evaluate(({ settingsKey, newSourceUrl }) => {
+      const next = JSON.stringify({ version: 1, sourceUrl: newSourceUrl, classes: {} });
+      window.localStorage.setItem(settingsKey, next);
+      window.dispatchEvent(new StorageEvent('storage', { key: settingsKey, newValue: next }));
+    }, { settingsKey: SETTINGS_KEY, newSourceUrl: newSource });
+    await page.evaluate(() => window.__lsaReleaseNative());
+
+    // The held native request settles as a failure for the old link; its
+    // cache must not be shown under the new link, and the new link is
+    // requested through the native plugin instead.
+    await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
+    await expect(root).toContainText('came from a different link');
+    await expect(root).not.toContainText('classes found');
+    const calls = await page.evaluate(() => window.__lsaNativeCalls);
+    expect(calls.some((url) => url.includes('other-agenda'))).toBe(true);
   });
 });
