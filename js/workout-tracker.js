@@ -9,7 +9,38 @@
   const PLACES = ['gym', 'home', 'trainer', 'outdoors'];
   const BIKE_TAGS = ['FTP1', 'FTP2', 'MAP1', 'MAP2', 'HM'];
   const PROGRESSION_TAGS = ['FTP1', 'FTP2', 'MAP1', 'MAP2'];
-  const FEELINGS = ['Strong', 'Solid', 'Steady', 'Tired legs', 'Cooked'];
+  // Multi-select (Chief, 2026-12-18): any combination, stored in this
+  // spectrum order as one comma-joined string ("Solid, Steady") in the
+  // existing feeling field — no schema change, and old single-value
+  // entries parse as a one-item selection. All seven joined is 53
+  // chars, inside the 60-char validation. Unknown/legacy tokens are
+  // preserved after the known ones rather than silently dropped on
+  // edit; if that pushes the string past 60 chars, save validation
+  // rejects it plainly and the draft stays put.
+  const FEELINGS = ['Strong', 'Solid', 'Steady', 'Flat', 'Tired legs', 'Sore', 'Cooked'];
+
+  function feelingTokens(value) {
+    if (typeof value !== 'string') return [];
+    return [...new Set(value.split(',').map((part) => part.trim()).filter(Boolean))];
+  }
+
+  function canonicalFeeling(value) {
+    const tokens = feelingTokens(value);
+    return [
+      ...FEELINGS.filter((f) => tokens.includes(f)),
+      ...tokens.filter((t) => !FEELINGS.includes(t)),
+    ].join(', ');
+  }
+
+  function toggleFeeling(value, feeling) {
+    if (!FEELINGS.includes(feeling)) return canonicalFeeling(value);
+    const tokens = feelingTokens(value);
+    const next = tokens.includes(feeling)
+      ? tokens.filter((t) => t !== feeling)
+      : [...tokens, feeling];
+    return canonicalFeeling(next.join(', '));
+  }
+
   const ROTATION = ['A', 'Bike1', 'B', 'Bike2', 'C'];
   const MAIN_LIFTS = [
     'Barbell back squat',
@@ -1569,7 +1600,7 @@
       week: d.week,
       phase: phaseForWeek(d.week).name,
       notes: d.notes.trim(),
-      feeling: d.feeling,
+      feeling: canonicalFeeling(d.feeling),
       durationMin: parse(d.durationMin),
       bikeTag: d.template === 'Bike1' ? d.bikeTag : null,
       ...rideMetricsToStore(d.template, d.ride),
@@ -2083,8 +2114,8 @@
       </div>
       <div class="wt_feeling_block">
         <span class="wt_label">How did it feel?</span>
-        <div class="wt_feelings" role="group" aria-label="Session feeling">
-          ${FEELINGS.map((f) => `<button type="button" class="wt_feeling${d.feeling === f ? ' wt_feeling--active' : ''}" data-wt-action="feeling" data-feeling="${esc(f)}" aria-pressed="${d.feeling === f}">${esc(f)}</button>`).join('')}
+        <div class="wt_feelings" role="group" aria-label="Session feeling — choose any that apply">
+          ${FEELINGS.map((f) => { const active = feelingTokens(d.feeling).includes(f); return `<button type="button" class="wt_feeling${active ? ' wt_feeling--active' : ''}" data-wt-action="feeling" data-feeling="${esc(f)}" aria-pressed="${active}">${esc(f)}</button>`; }).join('')}
         </div>
         <label class="wt_field wt_field--notes">
           <span class="wt_label">Notes</span>
@@ -2819,7 +2850,7 @@
         break;
       }
       case 'feeling':
-        draft.feeling = draft.feeling === el.dataset.feeling ? '' : el.dataset.feeling;
+        draft.feeling = toggleFeeling(draft.feeling, el.dataset.feeling);
         render();
         break;
       case 'fit-pick':
@@ -3089,6 +3120,10 @@
     sortSessionsDesc,
     exerciseConvention,
     volumeMultiplier,
+    FEELINGS,
+    feelingTokens,
+    canonicalFeeling,
+    toggleFeeling,
     fmtLast,
     REST_SECOND_OPTIONS,
     DEFAULT_REST_SECONDS,
