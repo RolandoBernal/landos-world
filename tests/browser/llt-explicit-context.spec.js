@@ -48,6 +48,11 @@ async function newEntry(page) {
 test('new entry requires context before focus handoff and blocks missing or invalid writes', async ({ page }) => {
   const remote = await open(page);
   await newEntry(page);
+  // While no context is chosen, a header tap must not close the panel:
+  // picking a context is the form's first job, not a 3-tap detour.
+  await contextHeader(page).click();
+  await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(contextButton(page, 'Correction')).toBeVisible();
   const before = await stored(page);
   await expect(contextButton(page, 'Correction')).toBeEnabled();
   expect(await page.evaluate(() => document.activeElement.matches('input, textarea'))).toBe(false);
@@ -72,6 +77,12 @@ test('new entry requires context before focus handoff and blocks missing or inva
   await expect(save(page)).toBeEnabled();
   await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(root(page).locator('[data-context-header-label]')).toHaveText('Correction');
+  // Once a context is chosen, the header toggles the panel as before.
+  await contextHeader(page).click();
+  await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(contextButton(page, 'Correction')).toBeVisible();
+  await contextHeader(page).click();
+  await expect(contextHeader(page)).toHaveAttribute('aria-expanded', 'false');
   await root(page).locator('[data-action=cancel]').click();
   await root(page).locator('.lee_lee_diabetes_bottom_nav [data-action=history]').click();
   await root(page).locator('.lee_lee_diabetes_bottom_nav [data-action=today]').click();
