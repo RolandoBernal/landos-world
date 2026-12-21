@@ -164,7 +164,12 @@
     if (typeof appId !== 'string' || !appId || NON_OVERRIDE_ROUTES.has(appId)) {
       return getState();
     }
-    const nextOverrides = { ...appOverrides };
+    // Re-read the stored map before applying this one change: another tab
+    // may have edited a different app since this tab loaded, and merging
+    // into the stale in-memory map would silently overwrite that edit.
+    // (The global preference needs no such guard — it is a single scalar,
+    // so last-writer-wins is already the correct outcome.)
+    const nextOverrides = readStoredOverrides();
     if (OVERRIDE_THEMES.has(theme)) {
       nextOverrides[appId] = theme;
     } else {

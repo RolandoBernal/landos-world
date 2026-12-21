@@ -36,6 +36,17 @@ test('every gear icon path in index.html is token-identical', () => {
 // each option by app.route — keying by app.id would silently break for a
 // future registry app whose id differs from its route.
 test('app appearance options are keyed by route, not app id', () => {
-  assert.match(html, /option\.dataset\.appAppearanceFor = app\.route;/);
-  assert.doesNotMatch(html, /option\.dataset\.appAppearanceFor = app\.id;/);
+  assert.match(html, /input\.dataset\.appAppearanceFor = app\.route;/);
+  assert.doesNotMatch(html, /input\.dataset\.appAppearanceFor = app\.id;/);
+});
+
+// Both appearance groups are native radio inputs so arrow-key navigation
+// and the single Tab stop come from the platform; button role=radio
+// stand-ins (no arrow keys, every option tabbable) must not return.
+test('appearance groups use native radio inputs, not role=radio buttons', () => {
+  assert.match(html, /<input type="radio" name="lando-appearance" value="system" data-appearance-option="system"/);
+  assert.match(html, /input\.type = 'radio';/);
+  assert.match(html, /input\.name = `app-appearance-\$\{app\.route\}`;/);
+  assert.doesNotMatch(html, /data-appearance-option[^>]*role="radio"/);
+  assert.doesNotMatch(html, /data-app-appearance-option[^>]*role/);
 });

@@ -980,18 +980,18 @@ test('appearance setting reflects the preference and applies immediately', async
 
   const dark = page.getByRole('radio', { name: 'Dark' });
   await dark.click();
-  await expect(dark).toHaveAttribute('aria-checked', 'true');
+  await expect(dark).toBeChecked();
   await expect(root).toHaveAttribute('data-appearance-preference', 'dark');
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#000000');
 
   await page.reload();
-  await expect(page.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();
   await expect(root).toHaveAttribute('data-appearance-preference', 'dark');
 
   const light = page.getByRole('radio', { name: 'Light' });
   await light.click();
-  await expect(light).toHaveAttribute('aria-checked', 'true');
+  await expect(light).toBeChecked();
   await expect(root).toHaveAttribute('data-theme', 'light');
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f6f8fb');
 });

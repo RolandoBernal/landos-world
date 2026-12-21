@@ -270,3 +270,59 @@ test('getState returns a copy of the overrides map', () => {
   runtime.api.getState().appOverrides.weather = 'dark';
   assert.equal(runtime.api.getAppOverride('weather'), 'light');
 });
+
+// Concurrent tabs share localStorage but each holds its own in-memory map.
+// Writing directly to the backing store after init simulates the other tab.
+test('setAppOverride preserves another tab\u2019s edit to a different app', () => {
+  const runtime = createThemeRuntime({ storedPreference: 'dark' });
+  runtime.store.set(OVERRIDES_KEY, JSON.stringify({ weather: 'light' }));
+  runtime.api.setAppOverride('levi-school-agenda', 'light');
+  assert.deepEqual(
+    JSON.parse(runtime.store.get(OVERRIDES_KEY)),
+    { weather: 'light', 'levi-school-agenda': 'light' },
+  );
+  assert.deepEqual(
+    { ...runtime.api.getState().appOverrides },
+    { weather: 'light', 'levi-school-agenda': 'light' },
+  );
+});
+
+test('clearing one override preserves another tab\u2019s edit', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ 'levi-school-agenda': 'light' }),
+  });
+  runtime.store.set(
+    OVERRIDES_KEY,
+    JSON.stringify({ 'levi-school-agenda': 'light', weather: 'dark' }),
+  );
+  runtime.api.setAppOverride('levi-school-agenda', 'default');
+  assert.deepEqual(JSON.parse(runtime.store.get(OVERRIDES_KEY)), { weather: 'dark' });
+  assert.deepEqual({ ...runtime.api.getState().appOverrides }, { weather: 'dark' });
+});
+
+test('concurrent edits to the same app resolve to the latest writer for that app only', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ weather: 'light', 'violet-dineros': 'light' }),
+  });
+  runtime.store.set(
+    OVERRIDES_KEY,
+    JSON.stringify({ weather: 'dark', 'violet-dineros': 'light' }),
+  );
+  runtime.api.setAppOverride('weather', 'light');
+  assert.deepEqual(
+    JSON.parse(runtime.store.get(OVERRIDES_KEY)),
+    { weather: 'light', 'violet-dineros': 'light' },
+  );
+});
+
+test('setAppOverride still normalizes a corrupt stored map written by another tab', () => {
+  const runtime = createThemeRuntime({ storedPreference: 'dark' });
+  runtime.store.set(OVERRIDES_KEY, '{');
+  runtime.api.setAppOverride('weather', 'light');
+  assert.deepEqual(JSON.parse(runtime.store.get(OVERRIDES_KEY)), { weather: 'light' });
+  runtime.store.set(OVERRIDES_KEY, JSON.stringify({ settings: 'light', weather: 'purple' }));
+  runtime.api.setAppOverride('levi-school-agenda', 'dark');
+  assert.deepEqual(JSON.parse(runtime.store.get(OVERRIDES_KEY)), { 'levi-school-agenda': 'dark' });
+});

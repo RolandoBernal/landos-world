@@ -39,8 +39,8 @@ test('App appearance is collapsed by default, lists 11 apps, and never Death on 
   await expect(row(page, 'levi-school-agenda')).toContainText("Levi's School Agenda (LSA)");
   await expect(row(page, 'lee-lees-tracker')).toContainText('Lee-Lee');
   // Every row starts on Default, following the global Dark preference.
-  await expect(option(page, 'levi-school-agenda', 'default')).toHaveAttribute('aria-checked', 'true');
-  await expect(option(page, 'levi-school-agenda', 'default')).toHaveClass(/is-selected/);
+  await expect(option(page, 'levi-school-agenda', 'default')).toBeChecked();
+  await expect(page.locator('label.appearance_option:has(> [data-app-appearance-for="levi-school-agenda"][data-app-appearance-option="default"])')).toHaveClass(/is-selected/);
   expect(await theme(page)).toBe('dark');
   await toggle.click();
   await expect(page.locator('#app-appearance-body')).toBeHidden();
@@ -51,7 +51,7 @@ test('LSA Light under a Dark global: app is light, launcher and Settings stay da
   await page.goto('/#/settings');
   await page.locator('#app-appearance-toggle').click();
   await option(page, 'levi-school-agenda', 'light').click();
-  await expect(option(page, 'levi-school-agenda', 'light')).toHaveAttribute('aria-checked', 'true');
+  await expect(option(page, 'levi-school-agenda', 'light')).toBeChecked();
   // Settings itself always shows the global theme.
   expect(await theme(page)).toBe('dark');
   expect(await page.evaluate((key) => localStorage.getItem(key), OVERRIDES_KEY))
@@ -79,7 +79,7 @@ test('LSA Light under a Dark global: app is light, launcher and Settings stay da
   await page.goto('/#/settings');
   await page.locator('#app-appearance-toggle').click();
   await option(page, 'levi-school-agenda', 'default').click();
-  await expect(option(page, 'levi-school-agenda', 'default')).toHaveAttribute('aria-checked', 'true');
+  await expect(option(page, 'levi-school-agenda', 'default')).toBeChecked();
   expect(await page.evaluate((key) => localStorage.getItem(key), OVERRIDES_KEY)).toBeNull();
   await page.goto('/#/levi-school-agenda');
   expect(await theme(page)).toBe('dark');
@@ -138,5 +138,76 @@ test('expanded App appearance fits a 320px viewport without horizontal overflow'
   await page.locator('#app-appearance-toggle').click();
   await expect(page.locator('[data-app-appearance-row]')).toHaveCount(11);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await theme(page)).toBe('light');
+});
+
+test('native radios: arrow keys move and select, one Tab stop per group', async ({ page }) => {
+  await seedAppearance(page); // global Dark
+  await page.goto('/#/settings');
+
+  // Global Appearance group (App appearance still collapsed, so these
+  // role queries are unambiguous).
+  const globalDark = page.getByRole('radio', { name: 'Dark' });
+  const globalLight = page.getByRole('radio', { name: 'Light' });
+  const globalSystem = page.getByRole('radio', { name: 'System' });
+  await expect(globalDark).toBeChecked();
+  await globalDark.focus();
+  await expect(globalDark).toBeFocused();
+
+  await page.keyboard.press('ArrowLeft');
+  await expect(globalLight).toBeChecked();
+  await expect(globalLight).toBeFocused();
+  expect(await theme(page)).toBe('light');
+
+  await page.keyboard.press('ArrowRight');
+  await expect(globalDark).toBeChecked();
+  await expect(globalDark).toBeFocused();
+  expect(await theme(page)).toBe('dark');
+
+  // ArrowDown wraps from the last option back to the first.
+  await page.keyboard.press('ArrowDown');
+  await expect(globalSystem).toBeChecked();
+  await expect(globalSystem).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(globalDark).toBeChecked();
+  expect(await theme(page)).toBe('dark');
+
+  // One Tab stop: Tab leaves the group entirely, Shift+Tab returns to the
+  // checked option (not to System or Light).
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.dataset?.appearanceOption)).toBeUndefined();
+  await page.keyboard.press('Shift+Tab');
+  await expect(globalDark).toBeFocused();
+
+  // Per-app row: Default -> Light -> Dark -> Light by arrow keys alone.
+  await page.locator('#app-appearance-toggle').click();
+  const lsaRow = row(page, 'levi-school-agenda');
+  const lsaDefault = lsaRow.getByRole('radio', { name: 'Default' });
+  const lsaLight = lsaRow.getByRole('radio', { name: 'Light' });
+  const lsaDark = lsaRow.getByRole('radio', { name: 'Dark' });
+  await expect(lsaDefault).toBeChecked();
+  await lsaDefault.focus();
+
+  await page.keyboard.press('ArrowRight');
+  await expect(lsaLight).toBeChecked();
+  await expect(lsaLight).toBeFocused();
+  expect(await page.evaluate((key) => localStorage.getItem(key), OVERRIDES_KEY))
+    .toBe(JSON.stringify({ 'levi-school-agenda': 'light' }));
+  // Settings itself still shows the Dark global.
+  expect(await theme(page)).toBe('dark');
+
+  await page.keyboard.press('ArrowRight');
+  await expect(lsaDark).toBeChecked();
+  expect(await page.evaluate((key) => localStorage.getItem(key), OVERRIDES_KEY))
+    .toBe(JSON.stringify({ 'levi-school-agenda': 'dark' }));
+
+  await page.keyboard.press('ArrowLeft');
+  await expect(lsaLight).toBeChecked();
+
+  // Tab leaves this group in one stop too.
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.name)).not.toBe('app-appearance-levi-school-agenda');
+
+  await page.goto('/#/levi-school-agenda');
   expect(await theme(page)).toBe('light');
 });

@@ -20,7 +20,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Lando's World">
   <meta name="theme-color" content="#000000">
-  <script src="js/theme-manager.js?v=20261218-1"></script>
+  <script src="js/theme-manager.js?v=20261221-1"></script>
   <script src="js/launcher-preferences.js?v=1"></script>
   <script src="js/landos-world-modal-utils.js?v=1"></script>
   <script src="js/landos-world-export.js?v=1"></script>
@@ -35,7 +35,7 @@ Weather: Open-Meteo (no API key). Optional future provider:
 <script>window.__WEATHER_API_KEY__ = 'your-key';</script>
 const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
 -->
-  <link rel="stylesheet" href="css/digital-clock.css?v=20261218-1">
+  <link rel="stylesheet" href="css/digital-clock.css?v=20261221-1">
   <link rel="stylesheet" href="css/app-themes.css?v=20261218-1">
   <link rel="stylesheet" href="css/weather-app.css?v=20260917-1">
   <link rel="stylesheet" href="css/lee-lee-diabetes.css?v=20261015-1">
@@ -123,9 +123,9 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         </div>
         <p class="lando_settings_help">The default for Lando's World. Every app follows this unless you pick a different appearance for it under App appearance.</p>
         <div class="appearance_segmented_control" role="radiogroup" aria-label="Appearance">
-          <button type="button" class="appearance_option" data-appearance-option="system" role="radio" aria-checked="true">System</button>
-          <button type="button" class="appearance_option" data-appearance-option="light" role="radio" aria-checked="false">Light</button>
-          <button type="button" class="appearance_option" data-appearance-option="dark" role="radio" aria-checked="false">Dark</button>
+          <label class="appearance_option"><input type="radio" name="lando-appearance" value="system" data-appearance-option="system" checked><span>System</span></label>
+          <label class="appearance_option"><input type="radio" name="lando-appearance" value="light" data-appearance-option="light"><span>Light</span></label>
+          <label class="appearance_option"><input type="radio" name="lando-appearance" value="dark" data-appearance-option="dark"><span>Dark</span></label>
         </div>
       </section>
       <section class="lando_settings_panel" aria-labelledby="app-appearance-title">
@@ -1339,17 +1339,21 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
     }
 
     function syncAppearanceControls(state = window.LandosTheme?.getState?.()) {
+      // Native radio inputs carry the state: checked drives both the
+      // accessibility tree and (via :has in CSS) the selected styling.
+      // is-selected is toggled as well so the visual state also holds in
+      // engines without :has support.
       const preference = state?.preference || 'system';
       document.querySelectorAll('[data-appearance-option]').forEach((option) => {
         const selected = option.dataset.appearanceOption === preference;
-        option.classList.toggle('is-selected', selected);
-        option.setAttribute('aria-checked', selected ? 'true' : 'false');
+        option.checked = selected;
+        option.closest('.appearance_option')?.classList.toggle('is-selected', selected);
       });
       const overrides = state?.appOverrides || {};
       document.querySelectorAll('[data-app-appearance-option]').forEach((option) => {
         const selected = option.dataset.appAppearanceOption === (overrides[option.dataset.appAppearanceFor] || 'default');
-        option.classList.toggle('is-selected', selected);
-        option.setAttribute('aria-checked', selected ? 'true' : 'false');
+        option.checked = selected;
+        option.closest('.appearance_option')?.classList.toggle('is-selected', selected);
       });
     }
 
@@ -1379,15 +1383,21 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
           control.className = 'appearance_segmented_control';
           control.setAttribute('role', 'radiogroup');
           control.setAttribute('aria-label', `${title} appearance`);
-          [['default', 'Default'], ['light', 'Light'], ['dark', 'Dark']].forEach(([value, label]) => {
-            const option = document.createElement('button');
-            option.type = 'button';
+          [['default', 'Default'], ['light', 'Light'], ['dark', 'Dark']].forEach(([value, labelText]) => {
+            // Native radios: arrow keys move and select within the group,
+            // and the group is a single Tab stop, for free.
+            const option = document.createElement('label');
             option.className = 'appearance_option';
-            option.dataset.appAppearanceFor = app.route;
-            option.dataset.appAppearanceOption = value;
-            option.setAttribute('role', 'radio');
-            option.setAttribute('aria-checked', value === 'default' ? 'true' : 'false');
-            option.textContent = label;
+            const input = document.createElement('input');
+            input.type = 'radio';
+            input.name = `app-appearance-${app.route}`;
+            input.value = value;
+            input.dataset.appAppearanceFor = app.route;
+            input.dataset.appAppearanceOption = value;
+            input.checked = value === 'default';
+            const label = document.createElement('span');
+            label.textContent = labelText;
+            option.append(input, label);
             control.appendChild(option);
           });
           row.append(identity, control);
@@ -1406,13 +1416,15 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         toggle.setAttribute('aria-expanded', String(!expanded));
         if (body) body.hidden = expanded;
       });
-      document.addEventListener('click', (event) => {
-        const appOption = event.target.closest('[data-app-appearance-option]');
+      // Native radios fire change on click and on arrow-key selection
+      // alike, so one handler path covers mouse, touch, and keyboard.
+      document.addEventListener('change', (event) => {
+        const appOption = event.target.closest?.('[data-app-appearance-option]');
         if (appOption) {
           window.LandosTheme?.setAppOverride?.(appOption.dataset.appAppearanceFor, appOption.dataset.appAppearanceOption);
           return;
         }
-        const option = event.target.closest('[data-appearance-option]');
+        const option = event.target.closest?.('[data-appearance-option]');
         if (!option) return;
         window.LandosTheme?.setPreference?.(option.dataset.appearanceOption);
       });
