@@ -901,6 +901,111 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(pulseClasses.frame).toContain('wt_rest_frame--pulse');
   });
 
+  test('feeling is multi-select: edit shows every active option, save keeps spectrum order', async ({ page }) => {
+    await openFresh(page);
+    // Seed a session whose stored feeling is out of spectrum order and
+    // carries an unknown legacy token.
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        sessions: [{
+          id: 1, date: '2026-12-17', template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+          notes: '', feeling: 'Steady, Solid, Custom note', durationMin: null, bikeTag: null,
+          createdAt: '2026-12-17T00:00:00.000Z',
+          exercises: [{ name: 'Barbell back squat', order: 0, sets: [{ setNumber: 1, loadLb: 100, reps: 8, minutes: null, watts: null, rpe: 7, done: true }] }],
+        }],
+      }));
+    }, STORAGE_KEY);
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'History', exact: true }).click();
+    await expect(root(page)).toContainText('Steady, Solid, Custom note');
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await expect(root(page)).toContainText('Steady, Solid, Custom note');
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+
+    const feelings = root(page).locator('.wt_feeling');
+    await expect(feelings).toHaveCount(7);
+    expect(await feelings.allTextContents()).toEqual(
+      ['Strong', 'Solid', 'Steady', 'Flat', 'Tired legs', 'Sore', 'Cooked'],
+    );
+    for (const name of ['Solid', 'Steady']) {
+      const btn = root(page).getByRole('button', { name, exact: true });
+      await expect(btn).toHaveAttribute('aria-pressed', 'true');
+      await expect(btn).toHaveClass(/wt_feeling--active/);
+    }
+    for (const name of ['Strong', 'Flat', 'Tired legs', 'Sore', 'Cooked']) {
+      await expect(root(page).getByRole('button', { name, exact: true }))
+        .toHaveAttribute('aria-pressed', 'false');
+    }
+
+    // Add one, remove one: the unknown token survives, order canonicalizes.
+    await root(page).getByRole('button', { name: 'Tired legs', exact: true }).click();
+    await root(page).getByRole('button', { name: 'Steady', exact: true }).click();
+    await expect(root(page).getByRole('button', { name: 'Solid', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true');
+    await root(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(root(page)).toContainText('Solid, Tired legs, Custom note');
+    let stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    expect(JSON.parse(stored).sessions[0].feeling).toBe('Solid, Tired legs, Custom note');
+
+    // A new session tapped out of order stores spectrum order too, and
+    // re-tapping deselects.
+    await root(page).getByRole('button', { name: 'Start', exact: true }).click();
+    await root(page).locator('[data-wt-action="start"][data-template="A"]').first().click();
+    for (const name of ['Cooked', 'Strong', 'Flat', 'Cooked']) {
+      await root(page).getByRole('button', { name, exact: true }).click();
+    }
+    await expect(root(page).getByRole('button', { name: 'Cooked', exact: true }))
+      .toHaveAttribute('aria-pressed', 'false');
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    await expect(root(page)).toContainText('Strong, Flat');
+    stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    const feelingsStored = JSON.parse(stored).sessions.map((x) => x.feeling);
+    expect(feelingsStored).toContain('Strong, Flat');
+  });
+
+  test('editing notes on a 60-char legacy feeling saves without expanding it', async ({ page }) => {
+    // Regression (review P2): canonicalizing this valid 60-char legacy
+    // value expands it to 66 chars (commas gain spaces), which used to
+    // fail validation and block an unrelated notes edit.
+    const legacy = 'Solid,Steady,Flat,Tired legs,Sore,Cooked,LegacyCustomNote123';
+    expect(legacy).toHaveLength(60);
+    await openFresh(page);
+    await page.evaluate(({ key, feeling }) => {
+      window.localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        sessions: [{
+          id: 1, date: '2026-12-17', template: 'A', place: 'gym', week: 1, phase: 'Foundation',
+          notes: 'Original note.', feeling, durationMin: null, bikeTag: null,
+          createdAt: '2026-12-17T00:00:00.000Z',
+          exercises: [{ name: 'Barbell back squat', order: 0, sets: [{ setNumber: 1, loadLb: 100, reps: 8, minutes: null, watts: null, rpe: 7, done: true }] }],
+        }],
+      }));
+    }, { key: STORAGE_KEY, feeling: legacy });
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'History', exact: true }).click();
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+    for (const name of ['Solid', 'Steady', 'Flat', 'Tired legs', 'Sore', 'Cooked']) {
+      await expect(root(page).getByRole('button', { name, exact: true }))
+        .toHaveAttribute('aria-pressed', 'true');
+    }
+    // Toggle Strong on and back off: selection unchanged, so the
+    // original string must survive byte-for-byte.
+    await root(page).getByRole('button', { name: 'Strong', exact: true }).click();
+    await root(page).getByRole('button', { name: 'Strong', exact: true }).click();
+    await root(page).getByLabel('Session notes').fill('Updated note.');
+    await root(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(root(page)).toContainText('Updated note.');
+    await expect(root(page)).not.toContainText("Couldn't save");
+    const stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    const session = JSON.parse(stored).sessions[0];
+    expect(session.notes).toBe('Updated note.');
+    expect(session.feeling).toBe(legacy);
+  });
+
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
