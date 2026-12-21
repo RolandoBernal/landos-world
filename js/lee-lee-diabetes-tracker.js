@@ -11034,11 +11034,6 @@
         pendingCarbCalculatorUsePointerId = event.pointerId;
         return;
       }
-      const target = eventTarget?.closest?.('[data-action="remove-carb-calculator-row"]');
-      if (!target || (!shouldShowProtectedApp() && !isLimitedMode())) return;
-      dismissCarbDiscoveryOutside(target);
-      event.preventDefault();
-      removeCarbCalculatorRowFromTarget(target, root);
     }, true);
     root.addEventListener('pointermove', trackCarbDiscoveryMovement, { passive: true });
     root.addEventListener('focusin', (event) => {
