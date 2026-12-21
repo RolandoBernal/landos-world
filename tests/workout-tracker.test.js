@@ -747,3 +747,31 @@ test('feeling is multi-select: seven options, canonical order, unknown tokens ke
   assert.equal(app.validateSession(makeSession({ feeling: all })), null);
   assert.equal(app.validateSession(makeSession({ feeling: 'Solid, Steady' })), null);
 });
+
+test('unchanged feeling selection preserves the original legacy string at the 60-char boundary', () => {
+  const app = loadModule();
+  // Valid legacy value: exactly 60 chars with tight commas. Canonical
+  // form gains a space after each comma and expands to 66 — over the
+  // validation limit — so canonicalizing an untouched feeling would
+  // block unrelated edits (e.g. notes) on this session.
+  const legacy = 'Solid,Steady,Flat,Tired legs,Sore,Cooked,LegacyCustomNote123';
+  assert.equal(legacy.length, 60);
+  assert.equal(app.canonicalFeeling(legacy).length, 66);
+  assert.equal(app.validateSession(makeSession({ feeling: legacy })), null);
+  assert.match(app.validateSession(makeSession({ feeling: app.canonicalFeeling(legacy) })), /invalid feeling/);
+  const edit = (feeling) => ({ sessionId: 1, feeling, originalFeeling: legacy });
+  // Untouched, and toggled on-and-back-off (same selection, canonical
+  // spacing): the original string is preserved byte-for-byte.
+  assert.equal(app.feelingForSave(edit(legacy)), legacy);
+  assert.equal(app.feelingForSave(edit(app.toggleFeeling(app.toggleFeeling(legacy, 'Strong'), 'Strong'))), legacy);
+  // A changed selection canonicalizes as before.
+  assert.equal(
+    app.feelingForSave(edit(app.toggleFeeling(legacy, 'Cooked'))),
+    'Solid, Steady, Flat, Tired legs, Sore, LegacyCustomNote123',
+  );
+  // New sessions have no original to preserve.
+  assert.equal(
+    app.feelingForSave({ sessionId: null, feeling: 'Steady,Solid', originalFeeling: null }),
+    'Solid, Steady',
+  );
+});

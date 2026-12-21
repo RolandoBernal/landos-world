@@ -15,8 +15,12 @@
   // entries parse as a one-item selection. All seven joined is 53
   // chars, inside the 60-char validation. Unknown/legacy tokens are
   // preserved after the known ones rather than silently dropped on
-  // edit; if that pushes the string past 60 chars, save validation
-  // rejects it plainly and the draft stays put.
+  // edit. Canonicalizing can expand a tight legacy value past 60
+  // chars (commas gain spaces), so an edit that leaves the selection
+  // unchanged keeps the original string byte-for-byte — an unrelated
+  // notes edit must never be blocked by a feeling it didn't touch.
+  // Only a changed selection canonicalizes, and if that exceeds 60
+  // chars save validation rejects it plainly, draft intact.
   const FEELINGS = ['Strong', 'Solid', 'Steady', 'Flat', 'Tired legs', 'Sore', 'Cooked'];
 
   function feelingTokens(value) {
@@ -39,6 +43,21 @@
       ? tokens.filter((t) => t !== feeling)
       : [...tokens, feeling];
     return canonicalFeeling(next.join(', '));
+  }
+
+  // The feeling to store for a draft. Editing a saved session whose
+  // selection is unchanged (same tokens, any order/spacing — including
+  // toggling an option on and back off) preserves the original stored
+  // string exactly; anything else canonicalizes.
+  function feelingForSave(d) {
+    if (d.sessionId != null && typeof d.originalFeeling === 'string') {
+      const current = feelingTokens(d.feeling);
+      const original = feelingTokens(d.originalFeeling);
+      if (current.length === original.length && current.every((t) => original.includes(t))) {
+        return d.originalFeeling;
+      }
+    }
+    return canonicalFeeling(d.feeling);
   }
 
   const ROTATION = ['A', 'Bike1', 'B', 'Bike2', 'C'];
@@ -1516,7 +1535,8 @@
         week: existing.week,
         bikeTag: existingTag,
         notes: existing.notes,
-        feeling: existing.feeling,
+        feeling: existing.feeling ?? '',
+        originalFeeling: existing.feeling ?? '',
         durationMin: numStr(existing.durationMin),
         ride: rideMetricsOf(existing),
         exercises: existing.exercises.map((e, i) => {
@@ -1564,7 +1584,7 @@
       });
       return {
         sessionId: null, scheduledTag: parseBike1Tag(tag) || 'FTP1', date: todayISO(), template,
-        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', durationMin: '', ride: null, exercises,
+        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, exercises,
       };
     }
     const tpl = templateById(template);
@@ -1586,7 +1606,7 @@
     }
     return {
       sessionId: null, scheduledTag: 'FTP1', date: todayISO(), template, place, week,
-      bikeTag: null, notes: '', feeling: '', durationMin: '', ride: null, exercises,
+      bikeTag: null, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, exercises,
     };
   }
 
@@ -1600,7 +1620,7 @@
       week: d.week,
       phase: phaseForWeek(d.week).name,
       notes: d.notes.trim(),
-      feeling: canonicalFeeling(d.feeling),
+      feeling: feelingForSave(d),
       durationMin: parse(d.durationMin),
       bikeTag: d.template === 'Bike1' ? d.bikeTag : null,
       ...rideMetricsToStore(d.template, d.ride),
@@ -3124,6 +3144,7 @@
     feelingTokens,
     canonicalFeeling,
     toggleFeeling,
+    feelingForSave,
     fmtLast,
     REST_SECOND_OPTIONS,
     DEFAULT_REST_SECONDS,
