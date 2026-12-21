@@ -8245,6 +8245,12 @@
     if (action === 'low-done') {
       const episodeId = currentEditor?.pendingTimerRecord?.id || currentEditor?.timer?.episodeId || currentEditor?.lowGlucoseClosureRecord?.id;
       if (currentEditor?.timer?.status === 'completed') window.LeeLeePreMealTimer?.dismiss();
+      // Dismiss the dialog and clear the background inert ourselves:
+      // renderHome may skip rendering when Today's markup is unchanged,
+      // so it can no longer be relied on to wipe the dialog away.
+      const dialogRoot = getRoot();
+      dialogRoot?.querySelector('[data-low-dialog]')?.remove();
+      if (dialogRoot) [...dialogRoot.children].forEach(child => { child.inert = false; });
       renderHome();
       const focus = [...(getRoot()?.querySelectorAll('button[data-id]') || [])].find(button => button.dataset.id === episodeId);
       (focus || getRoot()?.querySelector('[data-action="log-entry"]'))?.focus();

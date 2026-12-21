@@ -74,3 +74,62 @@ test('identical Today re-render preserves the + button node; changed data still 
   await expect(root(page).locator('[data-action="toggle-context-panel"]')).toHaveCSS('touch-action', 'manipulation');
   await expect(root(page).locator('[data-action="choose-context"]').first()).toHaveCSS('touch-action', 'manipulation');
 });
+
+test('canceling End Without Confirmed Recovery dismisses the dialog and un-inerts Today even when the re-render is skipped', async ({ page }) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await page.addInitScript(({ key, seed }) => { localStorage.setItem(key, JSON.stringify(seed)); }, { key, seed: seedDocument() });
+  await page.goto(`${baseURL}/#/lee-lees-tracker`);
+  await expect(page.locator('#lws-local-dev-badge')).toHaveText('LOCAL DEV');
+
+  // Create an open Low Glucose episode through the UI.
+  await plusButton(page).click();
+  await root(page).getByRole('button', { name: 'Low Glucose', exact: true }).click();
+  await root(page).locator('[name=bloodSugar]').fill('53');
+  await root(page).locator('[name=mealCarbs]').fill('15');
+  await root(page).locator('[data-save-record]').click();
+  await expect(page.getByRole('heading', { name: 'Episode Saved' })).toBeVisible();
+  await root(page).locator('[data-action="low-done"]').click();
+  await expect(root(page).locator('[data-low-dialog]')).toHaveCount(0);
+  await expect(root(page).locator('[data-low-glucose-episode]')).toContainText('Open');
+
+  const recordsBefore = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).records, key);
+  expect(recordsBefore).toHaveLength(1);
+  expect(recordsBefore[0].lowGlucoseEpisode.closure).toBeNull();
+
+  // Force one fresh Today render at the top via an external storage
+  // update (the status line changes, so it really re-renders). From here
+  // the markup renderHome regenerates is byte-identical, so Cancel takes
+  // the identical-markup skip path. Click via evaluate below so
+  // Playwright does not scroll the button into view and change the
+  // nav's scroll anchor in the regenerated markup.
+  await page.evaluate(key => {
+    window.scrollTo(0, 0);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }));
+  }, key);
+  await expect(root(page)).toContainText('Newer tracker data was loaded from this device.');
+  await rememberPlusButton(page);
+  await root(page).locator('[data-action="low-end-episode"]').evaluate(button => button.click());
+  await expect(page.getByRole('heading', { name: 'End Without Confirmed Recovery?' })).toBeVisible();
+  expect(await page.evaluate(() => [...document.querySelectorAll('#lee-lee-diabetes-root > *')]
+    .filter(child => !child.hasAttribute('data-low-dialog'))
+    .every(child => child.inert))).toBe(true);
+
+  // Cancel: Today's markup is unchanged, so renderHome skips the swap
+  // (the + node survives) — the dialog must still dismiss and the
+  // background must become interactive again.
+  await root(page).locator('[data-low-dialog] [data-action="low-done"]').click();
+  await expect(root(page).locator('[data-low-dialog]')).toHaveCount(0);
+  expect(await page.evaluate(() => [...document.querySelectorAll('#lee-lee-diabetes-root > *')]
+    .some(child => child.inert))).toBe(false);
+  expect(await plusButtonPreserved(page)).toBe(true);
+
+  // The active episode is untouched and Today fully works again.
+  await expect(root(page).locator('[data-low-glucose-episode]')).toContainText('Open');
+  const recordsAfter = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).records, key);
+  expect(recordsAfter).toEqual(recordsBefore);
+  // Focus restore scrolled the nav into its hidden state; back to the
+  // top it returns, and the + opens Log Entry with a real click.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await plusButton(page).click();
+  await expect(root(page).locator('[data-action="toggle-context-panel"]')).toBeVisible();
+});
