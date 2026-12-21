@@ -929,6 +929,40 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(await feelings.allTextContents()).toEqual(
       ['Strong', 'Solid', 'Steady', 'Flat', 'Tired legs', 'Sore', 'Cooked'],
     );
+
+    // Alignment regression: at a narrow phone width the buttons form a
+    // 4-over-3 grid — both rows span the container's full width with
+    // aligned edges, equal heights, and one-line labels.
+    await page.setViewportSize({ width: 320, height: 700 });
+    const geometry = await page.evaluate(() => {
+      const group = document.querySelector('.wt_feelings').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('.wt_feeling')].map((btn) => {
+        const rect = btn.getBoundingClientRect();
+        return {
+          left: rect.left, right: rect.right, top: rect.top,
+          width: rect.width, height: rect.height,
+          fits: btn.scrollWidth <= btn.clientWidth + 1,
+        };
+      });
+      return { group: { left: group.left, right: group.right }, buttons };
+    });
+    const [topRow, bottomRow] = [geometry.buttons.slice(0, 4), geometry.buttons.slice(4)];
+    for (const row of [topRow, bottomRow]) {
+      expect(Math.abs(row[0].left - geometry.group.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(row[row.length - 1].right - geometry.group.right)).toBeLessThanOrEqual(1);
+      for (const btn of row) {
+        expect(Math.abs(btn.top - row[0].top)).toBeLessThanOrEqual(1);
+        expect(Math.abs(btn.width - row[0].width)).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(bottomRow[0].top).toBeGreaterThan(topRow[0].top);
+    for (const btn of geometry.buttons) {
+      expect(btn.height).toBeGreaterThanOrEqual(44);
+      expect(Math.abs(btn.height - geometry.buttons[0].height)).toBeLessThanOrEqual(1);
+      expect(btn.fits).toBe(true);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+
     for (const name of ['Solid', 'Steady']) {
       const btn = root(page).getByRole('button', { name, exact: true });
       await expect(btn).toHaveAttribute('aria-pressed', 'true');
