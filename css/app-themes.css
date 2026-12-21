@@ -27,15 +27,6 @@
   text-align: left;
 }
 
-.app_theme--daily-chief-briefing {
-  --app-accent: #ffd400;
-  --app-accent-rgb: 255 212 0;
-  --app-accent-soft: #ffe566;
-  --app-accent-bg: #302800;
-  --app-accent-deep: #f5c400;
-  --app-accent-contrast: #171100;
-}
-
 .app_theme--weather {
   --app-accent: #ffd400;
   --app-accent-rgb: 255 212 0;
@@ -167,7 +158,6 @@
   --app-accent-contrast: #171a14;
 }
 
-:root[data-theme="light"] .app_theme--daily-chief-briefing,
 :root[data-theme="light"] .app_theme--weather {
   --app-accent: #a86f00;
   --app-accent-rgb: 168 111 0;
@@ -301,7 +291,6 @@
 }
 
 /* Launcher cards stay as branded app islands while opened apps honor the shell theme. */
-#lando-launcher .app_theme--daily-chief-briefing,
 #lando-launcher .app_theme--weather {
   --app-accent: #ffd400;
   --app-accent-rgb: 255 212 0;

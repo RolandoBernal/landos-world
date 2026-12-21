@@ -1,6 +1,6 @@
 # Weather App
 
-Lando's World now treats Weather as its own app experience. The old Daily Chief Briefing UI is not loaded from the launcher; the `#/weather` route opens the dedicated Weather surface.
+Lando's World now treats Weather as its own app experience. The `#/weather` route opens the dedicated Weather surface.
 
 ## Provider
 

@@ -48,7 +48,7 @@ test('PWA shell registers an offline-first service worker through the PWA manage
 });
 
 test('PWA shell loads the global theme manager before themed styles', () => {
-  assert.match(html, /<script src="js\/theme-manager\.js\?v=20260822-1"><\/script>/);
+  assert.match(html, /<script src="js\/theme-manager\.js\?v=20261221-2"><\/script>/);
   assert.ok(html.indexOf('js/theme-manager.js') < html.indexOf('css/digital-clock.css'));
   assert.match(readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8'), /\.\/js\/theme-manager\.js/);
 });
@@ -58,11 +58,14 @@ test('GitHub Pages entrypoint is the Lando World app shell', () => {
   assert.doesNotMatch(entryHtml, /index-digital-clock\.html/);
 });
 
-test('landing launcher omits Daily Chief Briefing and starts with Digital Clock', () => {
+test('landing launcher has no briefing scaffolding and starts with Digital Clock', () => {
   const appCardsStart = entryHtml.indexOf('const APP_CARDS = [');
   const appCardsEnd = entryHtml.indexOf('const WEATHER_CONFIG = [');
   const appCardsSource = entryHtml.slice(appCardsStart, appCardsEnd);
   assert.doesNotMatch(appCardsSource, /id: 'daily-chief-briefing'/);
+  assert.doesNotMatch(entryHtml, /daily-chief-briefing/);
+  const weatherService = readFileSync(new URL('../js/weather-service.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(weatherService, /daily_chief_briefing/);
   assert.match(appCardsSource, /id: 'weather'/);
   assert.ok(appCardsSource.indexOf("id: 'digital-clock'") < appCardsSource.indexOf("id: 'weather'"));
 });
@@ -77,7 +80,6 @@ test('legacy Digital Clock URL redirects to the root hash router', () => {
 
 test('active local apps expose the shared sticky ecosystem navigation', () => {
   [
-    ["id=\"daily-chief-briefing-view\"", 'Daily Chief Briefing'],
     ["id=\"weather-view\"", 'Weather'],
     ["id=\"lee-lees-tracker-view\"", 'Lee-Lee’s Tracker'],
     ["id=\"clock-view\"", 'Digital Clock'],
@@ -99,7 +101,7 @@ test('shared page container aligns ecosystem headers, navigation, and app shells
   assert.match(css, /--landos-page-max-width: 920px/);
   assert.match(css, /\.landos-page-container,/);
   assert.match(css, /\.app_theme \.weather_app,/);
-  assert.match(css, /\.app_theme \.daily_briefing_shell,/);
+  assert.doesNotMatch(css, /daily_briefing_shell/);
   assert.match(css, /\.app_theme \.lee_lee_diabetes_shell,/);
   assert.match(css, /\.app_theme \.road_bike_shell,/);
   assert.match(css, /\.app_theme \.sprints-app,/);
@@ -108,7 +110,7 @@ test('shared page container aligns ecosystem headers, navigation, and app shells
 
 test('shared app theme constrains iOS native date and time controls', () => {
   const themeCss = readFileSync(new URL('../css/app-themes.css', import.meta.url), 'utf8');
-  assert.match(html, /css\/app-themes\.css\?v=20260822-3/);
+  assert.match(html, /css\/app-themes\.css\?v=20261218-1/);
   assert.match(html, /app_theme app_theme--lee-lees-tracker/);
   assert.match(html, /app_theme app_theme--violet-futbol-game-tracker/);
   assert.match(themeCss, /\.app_theme :where\(input\[type="date"\], input\[type="time"\], input\[type="datetime-local"\]\) \{[\s\S]*inline-size: 100%[\s\S]*max-inline-size: 100%[\s\S]*min-inline-size: 0[\s\S]*-webkit-appearance: none[\s\S]*appearance: none/);

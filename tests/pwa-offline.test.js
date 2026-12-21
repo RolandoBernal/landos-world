@@ -8,7 +8,6 @@ const privacyPolicy = readFileSync(new URL('../privacy-policy.html', import.meta
 const sw = readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8');
 const pwaManager = readFileSync(new URL('../js/pwa-manager.js', import.meta.url), 'utf8');
 const digitalClockCss = readFileSync(new URL('../css/digital-clock.css', import.meta.url), 'utf8');
-const dailyChiefBriefingCss = readFileSync(new URL('../css/daily-chief-briefing.css', import.meta.url), 'utf8');
 const leeLeeDiabetesCss = readFileSync(new URL('../css/lee-lee-diabetes.css', import.meta.url), 'utf8');
 const sprintsCss = readFileSync(new URL('../css/sprints.css', import.meta.url), 'utf8');
 const vfgtCss = readFileSync(new URL('../css/violet-futbol-game-tracker.css', import.meta.url), 'utf8');
@@ -157,6 +156,10 @@ async function flushAsync() {
 }
 
 test('service worker precaches the app shell and app modules needed for offline launch', () => {
+  // Removed briefing scaffolding must not be precached or referenced:
+  // a stale precache entry for a deleted file can break SW install.
+  assert.doesNotMatch(sw, /daily-chief-briefing/);
+  assert.doesNotMatch(html, /daily-chief-briefing/);
   [
     './index.html',
     './index-digital-clock.html',
@@ -164,7 +167,6 @@ test('service worker precaches the app shell and app modules needed for offline 
     './css/digital-clock.css',
     './css/app-themes.css',
     './css/weather-app.css',
-    './css/daily-chief-briefing.css',
     './css/lee-lee-diabetes.css',
     './css/sprints.css',
     './css/violet-futbol-game-tracker.css',
@@ -173,7 +175,6 @@ test('service worker precaches the app shell and app modules needed for offline 
     './js/pwa-manager.js',
     './js/weather-service.js',
     './js/weather-app.js',
-    './js/daily-chief-briefing.js',
     './js/theme-manager.js',
     './js/landos-world-build-metadata.js',
     './js/lee-lee-pre-meal-timer.js',
@@ -316,15 +317,13 @@ test('auth preview never registers, unregisters, clears caches or fetches deploy
 
 test('app dropdowns use padded custom select arrows', () => {
   [
-    [html, /css\/daily-chief-briefing\.css\?v=20260917-1/],
     [html, /css\/lee-lee-diabetes\.css\?v=20261015-1/],
     [html, /js\/lee-lees-tracker-sync\.js\?v=20260917-1/],
     [html, /js\/lee-lee-diabetes-tracker\.js\?v=20261015-1/],
-    [html, /js\/pwa-manager\.js\?v=20260916-3/],
-    [html, /css\/sprints\.css\?v=20260825-1/],
+    [html, /js\/pwa-manager\.js\?v=20261218-1/],
+    [html, /css\/sprints\.css\?v=20261218-1/],
     [html, /css\/violet-futbol-game-tracker\.css\?v=20260919-2/],
     [html, /js\/violet-futbol-game-tracker\.js\?v=20260919-2/],
-    [dailyChiefBriefingCss, /\.daily_briefing_select \{[\s\S]*-webkit-appearance: none[\s\S]*appearance: none[\s\S]*background-image: linear-gradient[\s\S]*background-position: calc\(100% - 1\.45rem\) 50%, calc\(100% - 1\.05rem\) 50%[\s\S]*padding-inline-end: 3rem/],
     [leeLeeDiabetesCss, /\.lee_lee_diabetes_select \{[\s\S]*-webkit-appearance: none[\s\S]*appearance: none[\s\S]*background-image: linear-gradient[\s\S]*background-position: calc\(100% - 1\.45rem\) 50%, calc\(100% - 1\.05rem\) 50%[\s\S]*padding-inline-end: 3rem/],
     [sprintsCss, /\.sprints-select \{[\s\S]*-webkit-appearance: none[\s\S]*appearance: none[\s\S]*background-image: linear-gradient[\s\S]*background-position: calc\(100% - 1\.45rem\) 50%, calc\(100% - 1\.05rem\) 50%[\s\S]*padding-inline-end: 3rem/],
   ].forEach(([source, pattern]) => assert.match(source, pattern));
@@ -379,14 +378,14 @@ test('network status is hidden by centralized child-app state without changing P
 
 test('Application Status lives in the ecosystem settings view outside Digital Clock', () => {
   const settingsViewStart = html.indexOf('id="lando-settings-view"');
-  const dailyBriefingStart = html.indexOf('id="daily-chief-briefing-view"');
+  const weatherViewStart = html.indexOf('id="weather-view"');
   const clockViewStart = html.indexOf('id="clock-view"');
   const sprintsViewStart = html.indexOf('id="sprints-view"');
-  const settingsView = html.slice(settingsViewStart, dailyBriefingStart);
+  const settingsView = html.slice(settingsViewStart, weatherViewStart);
   const digitalClockView = html.slice(clockViewStart, sprintsViewStart);
 
   assert.ok(settingsViewStart > 0);
-  assert.ok(dailyBriefingStart > settingsViewStart);
+  assert.ok(weatherViewStart > settingsViewStart);
   assert.ok(sprintsViewStart > clockViewStart);
   assert.match(settingsView, /Lando's World Settings/);
   assert.match(settingsView, /id="pwa-offline-settings" aria-live="polite"/);
@@ -398,8 +397,8 @@ test('Application Status lives in the ecosystem settings view outside Digital Cl
 
 test('ecosystem settings links to the privacy policy', () => {
   const settingsViewStart = html.indexOf('id="lando-settings-view"');
-  const dailyBriefingStart = html.indexOf('id="daily-chief-briefing-view"');
-  const settingsView = html.slice(settingsViewStart, dailyBriefingStart);
+  const weatherViewStart = html.indexOf('id="weather-view"');
+  const settingsView = html.slice(settingsViewStart, weatherViewStart);
 
   assert.match(settingsView, /<a class="lando_privacy_policy_link" href="privacy-policy\.html">/);
   assert.match(settingsView, /<span class="lando_privacy_policy_title">Privacy Policy<\/span>/);

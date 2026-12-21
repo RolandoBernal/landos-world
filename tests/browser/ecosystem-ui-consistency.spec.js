@@ -38,7 +38,6 @@ for (const theme of ['light', 'dark', 'system']) {
       ['/#/lee-lees-tracker', '#lee_lee_settings_toggle'],
       ['/#/violet-futbol-game-tracker', '#vfgt_settings_toggle'],
       ['/#/maintenance-total', '#imt_settings_toggle'],
-      ['/#/daily-chief-briefing', '.daily_briefing_icon_button[data-briefing-action="open-settings"]'],
     ]) {
       await open(page, route);
       await page.evaluate(theme => window.LandosTheme.setPreference(theme), theme);
@@ -51,19 +50,15 @@ for (const theme of ['light', 'dark', 'system']) {
       await expect(close.locator('.settings_close_icon')).toBeVisible();
       const after = await close.boundingBox();
       expect(after.width).toBe(before.width); expect(after.height).toBe(before.height);
-      if (route.includes('daily-chief-briefing')) await page.locator('[data-briefing-action="close-dialog"]').filter({ visible: true }).click();
-      else await close.click();
+      await close.click();
       await expect(page.locator(selector).filter({ visible: true }).first().locator('.settings_close_icon')).toBeHidden();
       expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     }
   });
-  test(`${theme}: representative form actions in Briefing, Weather, Sprints, Checklist, iMT and VFGT`, async ({ page }) => {
+  test(`${theme}: representative form actions in Weather, Sprints, Checklist, iMT and VFGT`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 740 });
-    await open(page, '/#/daily-chief-briefing');
-    await page.evaluate(t => window.LandosTheme.setPreference(t), theme);
-    await page.locator('.daily_briefing_icon_button[data-briefing-action="open-settings"]').click();
-    await pair(page.locator('#daily-briefing-settings-dialog .daily_briefing_dialog_actions'));
-    await open(page, '/#/weather'); await page.locator('.weather_settings_toggle').click();
+    await open(page, '/#/weather');
+    await page.evaluate(t => window.LandosTheme.setPreference(t), theme); await page.locator('.weather_settings_toggle').click();
     const set = page.locator('.weather_settings_location_row > button');
     await expect(set).toHaveCSS('border-radius', '9999px');
     await open(page, '/#/violet-sprints'); await page.locator('[data-action="create"]').click();

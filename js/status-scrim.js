@@ -7,7 +7,7 @@
   // Presentation adapters only; the existing router continues to own navigation.
   const apps = new Map([
     ['', 'home'], ['/', 'home'], ['/settings', 'settings'],
-    ['/daily-chief-briefing', 'briefing'], ['/weather', 'weather'],
+    ['/weather', 'weather'],
     ['/lee-lees-tracker', 'llt'], ['/digital-clock', 'clock'],
     ['/violet-sprints', 'sprints'], ['/violet-futbol-game-tracker', 'vfgt'],
     ['/road-bike-checklist', 'checklist'], ['/maintenance-total', 'imt'],

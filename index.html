@@ -20,7 +20,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Lando's World">
   <meta name="theme-color" content="#000000">
-  <script src="js/theme-manager.js?v=20260822-1"></script>
+  <script src="js/theme-manager.js?v=20261221-2"></script>
   <script src="js/launcher-preferences.js?v=1"></script>
   <script src="js/landos-world-modal-utils.js?v=1"></script>
   <script src="js/landos-world-export.js?v=1"></script>
@@ -35,10 +35,9 @@ Weather: Open-Meteo (no API key). Optional future provider:
 <script>window.__WEATHER_API_KEY__ = 'your-key';</script>
 const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
 -->
-  <link rel="stylesheet" href="css/digital-clock.css?v=20261002-1">
-  <link rel="stylesheet" href="css/app-themes.css?v=20260822-3">
+  <link rel="stylesheet" href="css/digital-clock.css?v=20261221-1">
+  <link rel="stylesheet" href="css/app-themes.css?v=20261218-1">
   <link rel="stylesheet" href="css/weather-app.css?v=20260917-1">
-  <link rel="stylesheet" href="css/daily-chief-briefing.css?v=20260917-1">
   <link rel="stylesheet" href="css/lee-lee-diabetes.css?v=20261015-1">
   <script src="js/lee-lee-pre-meal-timer.js?v=20260921-1"></script>
   <script src="js/lee-lee-dexcom-sensor.js?v=20261003-14-5"></script>
@@ -46,7 +45,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
   <script src="js/lee-lee-sensor-sync.js?v=20261003-14-5"></script>
   <script src="js/lee-lee-sensor-ui.js?v=20261003-14-5"></script>
 
-  <link rel="stylesheet" href="css/sprints.css?v=20260825-1">
+  <link rel="stylesheet" href="css/sprints.css?v=20261218-1">
   <link rel="stylesheet" href="css/violet-futbol-game-tracker.css?v=20260919-2">
   <link rel="stylesheet" href="css/road-bike-checklist.css?v=20260822-4">
   <link rel="stylesheet" href="css/maintenance-total.css?v=20260918-1">
@@ -122,10 +121,21 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         <div class="lando_settings_panel_header">
           <h2 id="lando-appearance-title">Appearance</h2>
         </div>
+        <p class="lando_settings_help">The default for Lando's World. Every app follows this unless you pick a different appearance for it under App appearance.</p>
         <div class="appearance_segmented_control" role="radiogroup" aria-label="Appearance">
-          <button type="button" class="appearance_option" data-appearance-option="system" role="radio" aria-checked="true">System</button>
-          <button type="button" class="appearance_option" data-appearance-option="light" role="radio" aria-checked="false">Light</button>
-          <button type="button" class="appearance_option" data-appearance-option="dark" role="radio" aria-checked="false">Dark</button>
+          <label class="appearance_option"><input type="radio" name="lando-appearance" value="system" data-appearance-option="system" checked><span>System</span></label>
+          <label class="appearance_option"><input type="radio" name="lando-appearance" value="light" data-appearance-option="light"><span>Light</span></label>
+          <label class="appearance_option"><input type="radio" name="lando-appearance" value="dark" data-appearance-option="dark"><span>Dark</span></label>
+        </div>
+      </section>
+      <section class="lando_settings_panel" aria-labelledby="app-appearance-title">
+        <button type="button" class="app_appearance_toggle" id="app-appearance-toggle" aria-expanded="false" aria-controls="app-appearance-body">
+          <span id="app-appearance-title">App appearance</span>
+          <span class="app_appearance_chevron" aria-hidden="true">&#8250;</span>
+        </button>
+        <div class="app_appearance_body" id="app-appearance-body" hidden>
+          <p class="lando_settings_help">Give an app its own Light or Dark appearance, or leave it on Default to follow the Appearance setting above. Choices are saved on this device.</p>
+          <div class="app_appearance_list" id="app-appearance-list"></div>
         </div>
       </section>
       <section class="lando_settings_panel" aria-labelledby="my-apps-title">
@@ -151,26 +161,6 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
           <span class="lando_privacy_policy_chevron" aria-hidden="true">›</span>
         </a>
       </section>
-    </main>
-  </div>
-
-  <div class="digit_clock_app app_theme app_theme--daily-chief-briefing" id="daily-chief-briefing-view" hidden>
-    <nav class="ecosystem_nav" aria-label="Lando's World app navigation" data-ecosystem-nav>
-      <a class="ecosystem_nav_back" href="#/" aria-label="Return to Lando's World home">
-        <span class="ecosystem_nav_arrow" aria-hidden="true">←</span>
-        <span>Lando's World</span>
-      </a>
-    </nav>
-    <div class="digit_clock_header">
-      <div class="digit_clock_header_row">
-        <div class="digit_clock_brand lando_world_brand">
-          <img class="digit_clock_logo" src="icons/daily-chief-briefing.png" alt="" aria-hidden="true">
-          <span class="digit_clock_title">Daily Chief Briefing</span>
-        </div>
-      </div>
-    </div>
-    <main class="daily_briefing_shell" id="daily-chief-briefing-root" aria-labelledby="briefing-title">
-      <p class="daily_briefing_loading">Preparing briefing...</p>
     </main>
   </div>
 
@@ -433,7 +423,7 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
   </div>
   <div class="pwa_network_status" id="pwa-network-status" role="status" aria-live="polite" hidden></div>
   <div class="pwa_toast" id="pwa-toast" role="status" aria-live="polite" hidden></div>
-  <script src="js/weather-service.js?v=20260801-1"></script>
+  <script src="js/weather-service.js?v=20261218-1"></script>
   <script src="js/lee-lees-tracker-config.js?v=20260804-1"></script>
   <script src="js/landos-world-supabase-client.js?v=20261215-1"></script>
   <script src="js/lee-lees-tracker-sync.js?v=20260917-1"></script>
@@ -442,7 +432,6 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
     // const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
     const PREFERENCES_KEY = 'digit_clock_preferences_v1';
     const WEATHER_APP_PREFERENCES_KEY = 'weather_app_preferences_v1';
-    const DAILY_CHIEF_DOCUMENTS_KEY = 'daily_chief_briefing_documents_v1';
     document.getElementById('lando-copyright-year').textContent = String(new Date().getFullYear());
     const TRANSLATIONS = {
       en: {
@@ -706,6 +695,8 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
         buttonLabel: 'Open App',
         buttonAriaLabel: 'Open Death on Notecards',
         href: DEATH_ON_NOTECARDS_URL,
+        // External app: no per-app appearance override row in LsW Settings.
+        appearanceOverride: false,
         accent: 'notecards',
         theme: 'death-on-notecards',
       },
@@ -1160,7 +1151,6 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
 
     const LANDO_ACTIVE_ROUTES = new Set([
       'settings',
-      'daily-chief-briefing',
       'weather',
       'lee-lees-tracker',
       'digital-clock',
@@ -1183,7 +1173,6 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
       const views = {
         home: document.getElementById('lando-home-view'),
         settings: document.getElementById('lando-settings-view'),
-        'daily-chief-briefing': document.getElementById('daily-chief-briefing-view'),
         weather: document.getElementById('weather-view'),
         'lee-lees-tracker': document.getElementById('lee-lees-tracker-view'),
         'digital-clock': document.getElementById('clock-view'),
@@ -1205,7 +1194,6 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
 
     function getAppTitle(viewName) {
       if (viewName === 'settings') return "Lando's World Settings";
-      if (viewName === 'daily-chief-briefing') return 'Daily Chief Briefing';
       if (viewName === 'weather') return 'Weather';
       if (viewName === 'lee-lees-tracker') return 'Lee-Lee’s Tracker';
       if (viewName === 'digital-clock') return 'Digital Clock';
@@ -1288,6 +1276,8 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
 
     function handleRouteChange() {
       const route = normalizeRouteFromHash();
+      // Unknown routes render the launcher, so they also use its theme.
+      window.LandosTheme?.setActiveRoute?.(LANDO_ACTIVE_ROUTES.has(route) ? route : 'home');
       updateEcosystemAppState(route);
       const shouldResetScroll = shouldResetForInitialRoute(route);
       const enteringTracker = route === 'lee-lees-tracker'
@@ -1349,19 +1339,92 @@ const WEATHER_API_KEY = window.__WEATHER_API_KEY__ || 'REPLACE_ME';
     }
 
     function syncAppearanceControls(state = window.LandosTheme?.getState?.()) {
+      // Native radio inputs carry the state: checked drives both the
+      // accessibility tree and (via :has in CSS) the selected styling.
+      // is-selected is toggled as well so the visual state also holds in
+      // engines without :has support.
       const preference = state?.preference || 'system';
       document.querySelectorAll('[data-appearance-option]').forEach((option) => {
         const selected = option.dataset.appearanceOption === preference;
-        option.classList.toggle('is-selected', selected);
-        option.setAttribute('aria-checked', selected ? 'true' : 'false');
+        option.checked = selected;
+        option.closest('.appearance_option')?.classList.toggle('is-selected', selected);
+      });
+      const overrides = state?.appOverrides || {};
+      document.querySelectorAll('[data-app-appearance-option]').forEach((option) => {
+        const selected = option.dataset.appAppearanceOption === (overrides[option.dataset.appAppearanceFor] || 'default');
+        option.checked = selected;
+        option.closest('.appearance_option')?.classList.toggle('is-selected', selected);
       });
     }
 
+    function renderAppAppearanceRows() {
+      const list = document.getElementById('app-appearance-list');
+      if (!list || list.childElementCount) return;
+      // Rows come from the app registry, so a future app gets a row
+      // automatically. Apps opt out with appearanceOverride: false
+      // (Death on Notecards); routeless/external apps never get a row.
+      // Overrides are keyed by route, matching theme resolution.
+      APP_CARDS
+        .filter((app) => app.route && app.appearanceOverride !== false)
+        .forEach((app) => {
+          const title = app.settingsTitle || app.title;
+          const row = document.createElement('div');
+          row.className = 'app_appearance_row';
+          row.dataset.appAppearanceRow = app.id;
+          const identity = document.createElement('div');
+          identity.className = 'app_appearance_identity';
+          const icon = document.createElement('img');
+          icon.src = app.iconSrc;
+          icon.alt = '';
+          const name = document.createElement('span');
+          name.textContent = title;
+          identity.append(icon, name);
+          const control = document.createElement('div');
+          control.className = 'appearance_segmented_control';
+          control.setAttribute('role', 'radiogroup');
+          control.setAttribute('aria-label', `${title} appearance`);
+          [['default', 'Default'], ['light', 'Light'], ['dark', 'Dark']].forEach(([value, labelText]) => {
+            // Native radios: arrow keys move and select within the group,
+            // and the group is a single Tab stop, for free.
+            const option = document.createElement('label');
+            option.className = 'appearance_option';
+            const input = document.createElement('input');
+            input.type = 'radio';
+            input.name = `app-appearance-${app.route}`;
+            input.value = value;
+            input.dataset.appAppearanceFor = app.route;
+            input.dataset.appAppearanceOption = value;
+            input.checked = value === 'default';
+            const label = document.createElement('span');
+            label.textContent = labelText;
+            option.append(input, label);
+            control.appendChild(option);
+          });
+          row.append(identity, control);
+          list.appendChild(row);
+        });
+    }
+
     function initAppearanceSettings() {
+      renderAppAppearanceRows();
       syncAppearanceControls();
       window.LandosTheme?.subscribe?.(syncAppearanceControls);
-      document.addEventListener('click', (event) => {
-        const option = event.target.closest('[data-appearance-option]');
+      document.getElementById('app-appearance-toggle')?.addEventListener('click', (event) => {
+        const toggle = event.currentTarget;
+        const body = document.getElementById('app-appearance-body');
+        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+        toggle.setAttribute('aria-expanded', String(!expanded));
+        if (body) body.hidden = expanded;
+      });
+      // Native radios fire change on click and on arrow-key selection
+      // alike, so one handler path covers mouse, touch, and keyboard.
+      document.addEventListener('change', (event) => {
+        const appOption = event.target.closest?.('[data-app-appearance-option]');
+        if (appOption) {
+          window.LandosTheme?.setAppOverride?.(appOption.dataset.appAppearanceFor, appOption.dataset.appAppearanceOption);
+          return;
+        }
+        const option = event.target.closest?.('[data-appearance-option]');
         if (!option) return;
         window.LandosTheme?.setPreference?.(option.dataset.appearanceOption);
       });
@@ -1954,9 +2017,8 @@ ${dateLongParts.year}`;
       });
     });
   </script>
-  <script src="js/pwa-manager.js?v=20260916-3"></script>
+  <script src="js/pwa-manager.js?v=20261218-1"></script>
   <script src="js/weather-app.js?v=20260917-1"></script>
-  <script src="js/daily-chief-briefing.js?v=20260917-1"></script>
   <script src="js/lee-lee-carb-calculator.js?v=20261015-1"></script>
   <script src="js/lee-lee-diabetes-tracker.js?v=20261015-1"></script>
   <script src="js/sprints-app.js?v=20260814-1"></script>
