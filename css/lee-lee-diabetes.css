@@ -979,6 +979,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -1047,6 +1048,7 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -4067,6 +4069,7 @@ dialog.lee_lee_diabetes_carb_calc_layer::backdrop { background: transparent; }
   color: #fff;
   box-shadow: 0 8px 24px rgb(0 0 0 / 34%);
   cursor: pointer;
+  touch-action: manipulation;
   pointer-events: auto;
 }
 .lee_lee_diabetes_floating_log .lee_lee_diabetes_bottom_nav_icon { width: 24px; height: 24px; }

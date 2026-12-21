@@ -363,6 +363,8 @@
   let selectedTrendPointId = '';
   let foodLibrarySearch = '';
   let lastRenderedTrackerScreen = '';
+  let lastRenderedTrackerMarkup = '';
+  let lastRenderedTrackerRootChild = null;
   let standaloneCalculatorReturnTo = { mode: 'today' };
   let foodLibraryCollection = 'home';
   let foodLibraryVisibleCount = 20;
@@ -528,8 +530,24 @@
   function renderTrackerScreen(root, markup) {
     const screen = getTrackerScreenKey();
     const changed = screen !== lastRenderedTrackerScreen;
+    const mode = currentEditor?.mode || 'today';
+    // Tap-reliability hardening: sync reconciles re-render read-only screens
+    // even when nothing changed, and replacing the whole screen DOM under a
+    // tap can lose the click in WebKit (the Today + needing 2-3 taps).
+    // Identical markup on the same read-only screen needs no swap. The root
+    // child identity check keeps this from skipping after the access gate
+    // or clearPrivatePresentation replaced the screen behind our back.
+    // Editor, Settings, and Foods always re-render (Foods has its own guard).
+    if (!changed && markup === lastRenderedTrackerMarkup
+      && ['today', 'history', 'reports'].includes(mode)
+      && root.firstElementChild !== null
+      && root.firstElementChild === lastRenderedTrackerRootChild) {
+      return false;
+    }
     root.innerHTML = markup;
     lastRenderedTrackerScreen = screen;
+    lastRenderedTrackerMarkup = markup;
+    lastRenderedTrackerRootChild = root.firstElementChild;
     if (changed) resetTrackerScreenScroll(root);
     return changed;
   }
@@ -8227,6 +8245,12 @@
     if (action === 'low-done') {
       const episodeId = currentEditor?.pendingTimerRecord?.id || currentEditor?.timer?.episodeId || currentEditor?.lowGlucoseClosureRecord?.id;
       if (currentEditor?.timer?.status === 'completed') window.LeeLeePreMealTimer?.dismiss();
+      // Dismiss the dialog and clear the background inert ourselves:
+      // renderHome may skip rendering when Today's markup is unchanged,
+      // so it can no longer be relied on to wipe the dialog away.
+      const dialogRoot = getRoot();
+      dialogRoot?.querySelector('[data-low-dialog]')?.remove();
+      if (dialogRoot) [...dialogRoot.children].forEach(child => { child.inert = false; });
       renderHome();
       const focus = [...(getRoot()?.querySelectorAll('button[data-id]') || [])].find(button => button.dataset.id === episodeId);
       (focus || getRoot()?.querySelector('[data-action="log-entry"]'))?.focus();
@@ -11397,6 +11421,11 @@
       }
       if (action === 'toggle-context-panel') {
         const field = target.closest('[data-context-field]');
+        // While no context is chosen the panel starts open and picking one
+        // is the form's first job; a header tap must not close it and cost
+        // two extra taps to get back to the options.
+        const typeInput = field?.querySelector('input[name="type"]');
+        if (!typeInput?.value && target.getAttribute('aria-expanded') === 'true') return;
         setContextPanelOpen(field, target.getAttribute('aria-expanded') !== 'true');
         return;
       }
