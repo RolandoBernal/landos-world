@@ -27,6 +27,14 @@ function createThemeRuntime(options = {}) {
       if (type === 'change') listeners.add(callback);
     },
   };
+  let overrideWritesFailing = Boolean(options.overrideWritesFailing);
+  const failIfQuotaExhausted = (key) => {
+    if (overrideWritesFailing && key === 'landos_world_app_appearance_overrides_v1') {
+      const error = new Error('quota exceeded');
+      error.name = 'QuotaExceededError';
+      throw error;
+    }
+  };
   const context = vm.createContext({
     // Browsers expose window.CustomEvent as a global; mirror that here.
     CustomEvent: class CustomEvent {
@@ -37,8 +45,8 @@ function createThemeRuntime(options = {}) {
     },
     localStorage: {
       getItem: (key) => (store.has(key) ? store.get(key) : null),
-      setItem: (key, value) => store.set(key, String(value)),
-      removeItem: (key) => store.delete(key),
+      setItem: (key, value) => { failIfQuotaExhausted(key); store.set(key, String(value)); },
+      removeItem: (key) => { failIfQuotaExhausted(key); store.delete(key); },
     },
     document: {
       documentElement: {
@@ -69,6 +77,9 @@ function createThemeRuntime(options = {}) {
     setSystemPrefersDark(value) {
       mediaQuery.matches = Boolean(value);
       listeners.forEach((callback) => callback({ matches: mediaQuery.matches }));
+    },
+    setOverrideWritesFailing(value) {
+      overrideWritesFailing = Boolean(value);
     },
   };
 }
@@ -325,4 +336,94 @@ test('setAppOverride still normalizes a corrupt stored map written by another ta
   runtime.store.set(OVERRIDES_KEY, JSON.stringify({ settings: 'light', weather: 'purple' }));
   runtime.api.setAppOverride('levi-school-agenda', 'dark');
   assert.deepEqual(JSON.parse(runtime.store.get(OVERRIDES_KEY)), { 'levi-school-agenda': 'dark' });
+});
+
+// Quota exhaustion: an override whose write failed lives only in memory.
+// Changing another app re-reads storage (concurrent-tab fix) and must not
+// discard the unsaved change.
+test('unsaved overrides survive later changes while writes fail, then persist on recovery', () => {
+  const runtime = createThemeRuntime({ storedPreference: 'dark', overrideWritesFailing: true });
+  runtime.api.setAppOverride('levi-school-agenda', 'light');
+  assert.equal(runtime.api.getAppOverride('levi-school-agenda'), 'light');
+  assert.equal(runtime.store.get(OVERRIDES_KEY), undefined);
+
+  runtime.api.setAppOverride('weather', 'dark');
+  assert.deepEqual(
+    { ...runtime.api.getState().appOverrides },
+    { 'levi-school-agenda': 'light', weather: 'dark' },
+  );
+  assert.equal(runtime.api.getAppOverride('levi-school-agenda'), 'light');
+
+  // Clearing while writes still fail is also preserved as unsaved.
+  runtime.api.setAppOverride('levi-school-agenda', 'default');
+  assert.deepEqual({ ...runtime.api.getState().appOverrides }, { weather: 'dark' });
+
+  // Once writes recover, the next change persists the full merged map:
+  // previously unsaved Weather included, cleared LSA absent.
+  runtime.setOverrideWritesFailing(false);
+  runtime.api.setAppOverride('violet-dineros', 'light');
+  assert.deepEqual(
+    JSON.parse(runtime.store.get(OVERRIDES_KEY)),
+    { weather: 'dark', 'violet-dineros': 'light' },
+  );
+});
+
+test('a failed clear (removeItem) does not resurrect the stored override', () => {
+  const runtime = createThemeRuntime({
+    storedPreference: 'dark',
+    storedOverrides: JSON.stringify({ weather: 'light' }),
+    overrideWritesFailing: true,
+  });
+  runtime.api.setAppOverride('weather', 'default');
+  assert.equal(runtime.api.getAppOverride('weather'), 'default');
+  runtime.api.setAppOverride('levi-school-agenda', 'dark');
+  assert.deepEqual(
+    { ...runtime.api.getState().appOverrides },
+    { 'levi-school-agenda': 'dark' },
+  );
+  runtime.setOverrideWritesFailing(false);
+  runtime.api.setAppOverride('violet-dineros', 'light');
+  assert.deepEqual(
+    JSON.parse(runtime.store.get(OVERRIDES_KEY)),
+    { 'levi-school-agenda': 'dark', 'violet-dineros': 'light' },
+  );
+});
+
+test('unsaved changes coexist with another tab\u2019s persisted edits, without later resurrection', () => {
+  const runtime = createThemeRuntime({ storedPreference: 'dark', overrideWritesFailing: true });
+  runtime.api.setAppOverride('levi-school-agenda', 'light'); // unsaved
+  // Another tab persists an edit to a third app meanwhile.
+  runtime.store.set(OVERRIDES_KEY, JSON.stringify({ weather: 'dark' }));
+  runtime.api.setAppOverride('violet-dineros', 'light'); // still failing
+  assert.deepEqual(
+    { ...runtime.api.getState().appOverrides },
+    { weather: 'dark', 'levi-school-agenda': 'light', 'violet-dineros': 'light' },
+  );
+  assert.deepEqual(JSON.parse(runtime.store.get(OVERRIDES_KEY)), { weather: 'dark' });
+
+  // Recovery persists everything merged.
+  runtime.setOverrideWritesFailing(false);
+  runtime.api.setAppOverride('road-bike-checklist', 'dark');
+  assert.deepEqual(
+    JSON.parse(runtime.store.get(OVERRIDES_KEY)),
+    {
+      weather: 'dark', 'levi-school-agenda': 'light',
+      'violet-dineros': 'light', 'road-bike-checklist': 'dark',
+    },
+  );
+
+  // After a successful write, another tab's deletion must not be undone
+  // by stale in-memory state on a later unrelated change.
+  runtime.store.set(
+    OVERRIDES_KEY,
+    JSON.stringify({
+      'levi-school-agenda': 'light', 'violet-dineros': 'light', 'road-bike-checklist': 'dark',
+    }),
+  );
+  runtime.api.setAppOverride('violet-dineros', 'default');
+  assert.deepEqual(
+    JSON.parse(runtime.store.get(OVERRIDES_KEY)),
+    { 'levi-school-agenda': 'light', 'road-bike-checklist': 'dark' },
+  );
+  assert.equal(runtime.api.getAppOverride('weather'), 'default');
 });

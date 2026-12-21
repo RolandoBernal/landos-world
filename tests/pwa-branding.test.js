@@ -48,7 +48,7 @@ test('PWA shell registers an offline-first service worker through the PWA manage
 });
 
 test('PWA shell loads the global theme manager before themed styles', () => {
-  assert.match(html, /<script src="js\/theme-manager\.js\?v=20261221-1"><\/script>/);
+  assert.match(html, /<script src="js\/theme-manager\.js\?v=20261221-2"><\/script>/);
   assert.ok(html.indexOf('js/theme-manager.js') < html.indexOf('css/digital-clock.css'));
   assert.match(readFileSync(new URL('../service-worker.js', import.meta.url), 'utf8'), /\.\/js\/theme-manager\.js/);
 });

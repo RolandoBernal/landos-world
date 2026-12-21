@@ -211,3 +211,40 @@ test('native radios: arrow keys move and select, one Tab stop per group', async 
   await page.goto('/#/levi-school-agenda');
   expect(await theme(page)).toBe('light');
 });
+
+test('quota-exhausted override writes stay applied in memory across later changes', async ({ page }) => {
+  await seedAppearance(page); // global Dark
+  // Simulate localStorage quota exhaustion for the overrides key only;
+  // every other write (preference, seeding) behaves normally. Registered
+  // after seedAppearance so its init script runs first.
+  await page.addInitScript((overridesKey) => {
+    const originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function setItem(key, value) {
+      if (key === overridesKey) {
+        const error = new Error('quota exceeded');
+        error.name = 'QuotaExceededError';
+        throw error;
+      }
+      return originalSetItem.call(this, key, value);
+    };
+  }, OVERRIDES_KEY);
+  await page.goto('/#/settings');
+  await page.locator('#app-appearance-toggle').click();
+
+  await option(page, 'levi-school-agenda', 'light').click();
+  await expect(option(page, 'levi-school-agenda', 'light')).toBeChecked();
+  expect(await page.evaluate((key) => localStorage.getItem(key), OVERRIDES_KEY)).toBeNull();
+
+  // Changing another app must not discard the unsaved LSA override.
+  await option(page, 'weather', 'light').click();
+  await expect(option(page, 'weather', 'light')).toBeChecked();
+  await expect(option(page, 'levi-school-agenda', 'light')).toBeChecked();
+  expect(await page.evaluate(() => window.LandosTheme.getState().appOverrides))
+    .toEqual({ 'levi-school-agenda': 'light', weather: 'light' });
+  expect(await page.evaluate((key) => localStorage.getItem(key), OVERRIDES_KEY)).toBeNull();
+
+  // The unsaved override is effective, not just checked in Settings.
+  await page.goto('/#/levi-school-agenda');
+  await expect(page.locator('#levi-school-agenda-view')).toBeVisible();
+  expect(await theme(page)).toBe('light');
+});

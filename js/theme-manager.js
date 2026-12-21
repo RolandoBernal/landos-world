@@ -16,6 +16,12 @@
 
   let preference = 'system';
   let appOverrides = {};
+  // This tab's override changes that storage has not accepted yet
+  // (route -> theme, or null for a cleared override). Only these are
+  // protected across the storage re-read in setAppOverride; once a write
+  // succeeds the map is emptied, so later external edits are never undone
+  // by stale in-memory state.
+  let pendingOverrideChanges = {};
   let activeRoute = 'home';
   let effectiveTheme = 'light';
   let mediaQuery = null;
@@ -97,17 +103,26 @@
     }
   }
 
+  // Returns whether the map actually reached storage. A quota-exhausted
+  // or unavailable localStorage throws (or is absent); callers that care
+  // about unsaved changes need that signal instead of silent success.
+  function persistOverrides(normalized, storage = globalThis.localStorage) {
+    try {
+      if (!storage) return false;
+      if (Object.keys(normalized).length) {
+        storage.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(normalized));
+      } else {
+        storage.removeItem(OVERRIDES_STORAGE_KEY);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function writeStoredOverrides(nextOverrides, storage = globalThis.localStorage) {
     const normalized = normalizeOverrides(nextOverrides);
-    try {
-      if (Object.keys(normalized).length) {
-        storage?.setItem(OVERRIDES_STORAGE_KEY, JSON.stringify(normalized));
-      } else {
-        storage?.removeItem(OVERRIDES_STORAGE_KEY);
-      }
-    } catch {
-      /* storage unavailable */
-    }
+    persistOverrides(normalized, storage);
     return normalized;
   }
 
@@ -170,14 +185,30 @@
     // (The global preference needs no such guard — it is a single scalar,
     // so last-writer-wins is already the correct outcome.)
     const nextOverrides = readStoredOverrides();
+    // Re-apply this tab's unsaved changes over the stored map: a change
+    // whose write failed (quota/unavailable) exists only in memory, and
+    // the re-read above must not discard it. An unsaved change therefore
+    // wins over another tab's persisted edit to the same app until it
+    // finally reaches storage.
+    Object.entries(pendingOverrideChanges).forEach(([route, pendingTheme]) => {
+      if (pendingTheme) nextOverrides[route] = pendingTheme;
+      else delete nextOverrides[route];
+    });
     if (OVERRIDE_THEMES.has(theme)) {
       nextOverrides[appId] = theme;
+      pendingOverrideChanges[appId] = theme;
     } else {
       // 'default' (or anything unrecognized) clears the override so the app
-      // follows the global preference again.
+      // follows the global preference again. Recorded as pending too, so
+      // a failed write does not let the stored value silently come back.
       delete nextOverrides[appId];
+      pendingOverrideChanges[appId] = null;
     }
-    appOverrides = writeStoredOverrides(nextOverrides);
+    appOverrides = normalizeOverrides(nextOverrides);
+    if (persistOverrides(appOverrides)) {
+      // Everything, including previously unsaved changes, is stored now.
+      pendingOverrideChanges = {};
+    }
     // Force a notification even when the effective theme is unchanged (the
     // usual case: the override is edited from LsW Settings, which always
     // shows the global theme) so the Settings rows re-sync.
@@ -231,6 +262,7 @@
   function init() {
     preference = readStoredPreference();
     appOverrides = readStoredOverrides();
+    pendingOverrideChanges = {};
     // This script loads in <head>, before first paint, so reading the hash
     // here means a refresh or deep-link straight into an overridden app
     // paints in that app's theme with no flash of the global theme. The
