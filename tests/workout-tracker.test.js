@@ -667,8 +667,8 @@ test('workout tracker styles use the vendored local font only', () => {
 test('per-hand / per-side conventions cover template exercises and double volume', () => {
   const app = loadModule();
   const templateNames = new Set(app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])));
-  const perHand = ['Dumbbell bench press', 'Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row', "Farmer's carry"];
-  const perSide = ['One-arm dumbbell row', 'Cable Pallof press', 'Band Pallof press', 'Bulgarian split squat', 'Weighted step-up', 'Walking lunges', 'Reverse lunges'];
+  const perHand = ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Double kettlebell deadlift', 'Dumbbell bench press', 'RDL row', 'Curl to press', "Farmer's carry"];
+  const perSide = ['One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise', 'Bulgarian split squat', 'Angled dumbbell press', 'Gorilla row', 'Weighted step-up'];
   for (const name of perHand) {
     assert.ok(templateNames.has(name), `${name} must be a template exercise`);
     assert.equal(app.exerciseConvention(name), 'per-hand');
@@ -679,8 +679,18 @@ test('per-hand / per-side conventions cover template exercises and double volume
     assert.equal(app.exerciseConvention(name), 'per-side');
     assert.equal(app.volumeMultiplier(name), 2);
   }
+  // Legacy history names keep their conventions so old sessions render
+  // and total exactly as logged, even though they left the templates.
+  for (const name of ['Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row']) {
+    assert.equal(app.exerciseConvention(name), 'per-hand', name);
+    assert.equal(app.volumeMultiplier(name), 2, name);
+  }
+  for (const name of ['Cable Pallof press', 'Band Pallof press', 'Walking lunges', 'Reverse lunges']) {
+    assert.equal(app.exerciseConvention(name), 'per-side', name);
+    assert.equal(app.volumeMultiplier(name), 2, name);
+  }
   // Barbell / single-implement work keeps the plain convention.
-  for (const name of ['Barbell back squat', 'Goblet squat', 'Kettlebell swing', 'Lat pulldown', 'Chest-supported row']) {
+  for (const name of ['Barbell back squat', 'Goblet squat', 'Dead-stop goblet squat', 'Kettlebell swing', 'Nordic curl (eccentric)', 'Lat pulldown', 'Chest-supported row']) {
     assert.equal(app.exerciseConvention(name), null, name);
     assert.equal(app.volumeMultiplier(name), 1, name);
   }
@@ -774,4 +784,26 @@ test('unchanged feeling selection preserves the original legacy string at the 60
     app.feelingForSave({ sessionId: null, feeling: 'Steady,Solid', originalFeeling: null }),
     'Solid, Steady',
   );
+});
+
+test('templates are the kettlebell-forward home program, bikes untouched', () => {
+  const app = loadModule();
+  const names = (id) => [...app.TEMPLATES.find((t) => t.id === id).exercises.map((e) => e.home)];
+  assert.deepEqual(names('A'), ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Dumbbell bench press', 'One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise']);
+  assert.deepEqual(names('B'), ['Double kettlebell deadlift', 'Bulgarian split squat', 'Angled dumbbell press', 'Gorilla row', 'Nordic curl (eccentric)', "Farmer's carry"]);
+  assert.deepEqual(names('C'), ['Kettlebell swing', 'Dead-stop goblet squat', 'RDL row', 'Curl to press', 'Weighted step-up']);
+  // No banned work anywhere in the templates.
+  const all = app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])).join(' ');
+  assert.doesNotMatch(all, /Pallof|incline|pulldown|dead bug|side plank|clean|uppercut/i);
+  // Every template exercise has guide cues.
+  for (const name of [...names('A'), ...names('B'), ...names('C')]) assert.ok(app.DEMOS[name], name);
+  // Prescriptions: main lifts follow the phase scheme, slots carry the
+  // program rx, deload halves sets / circuit rounds.
+  const tplA = app.TEMPLATES.find((t) => t.id === 'A');
+  assert.equal(app.prescriptionFor('main', 6, 'A', 'Double kettlebell front squat', tplA.exercises[0]).label, '4 × 4–6');
+  assert.equal(app.prescriptionFor('accessory', 6, 'A', 'Suitcase carry', tplA.exercises[4]).label, '3 × 40 m / side');
+  assert.equal(app.prescriptionFor('accessory', 4, 'A', 'Suitcase carry', tplA.exercises[4]).sets, 2);
+  const tplC = app.TEMPLATES.find((t) => t.id === 'C');
+  assert.equal(app.prescriptionFor('circuit', 1, 'C', 'Kettlebell swing', tplC.exercises[0]).sets, 3);
+  assert.equal(app.prescriptionFor('circuit', 4, 'C', 'Kettlebell swing', tplC.exercises[0]).label, '2 easy rounds × 10–12');
 });
