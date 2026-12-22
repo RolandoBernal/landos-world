@@ -189,7 +189,8 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root.locator('.lsa_class')).toHaveCount(0);
     await expect(root.getByRole('heading', { name: 'Science' })).toHaveCount(0);
 
-    await root.getByRole('button', { name: 'My week', exact: true }).click();
+    // The pill hides in Settings; Back returns to My week.
+    await root.getByRole('button', { name: '← Back' }).click();
     await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
     await expect(root).toContainText('came from a different link');
     await expect(root).toContainText('The link may still be correct');
@@ -405,9 +406,10 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root).not.toContainText('Lab: density');
 
     // Turn Art off in Settings; Today counts it instead of hiding it.
+    // Back returns to Today, the tab Settings was opened from.
     await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
     await root.getByRole('button', { name: 'Art is chosen for Levi' }).click();
-    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await root.getByRole('button', { name: '← Back' }).click();
     await expect(root).toContainText('1 turned off in Settings');
     await expect(root).not.toContainText('Gallery walk');
   });
@@ -492,6 +494,8 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     // Turning Science off hides both sections and counts it once; the
     // unnamed fallback is not a class and stays visible.
     await root.getByRole('button', { name: 'Science is chosen for Levi' }).click();
+    // Back returns to Today; the pill then reaches My week.
+    await root.getByRole('button', { name: '← Back' }).click();
     await root.getByRole('button', { name: 'My week', exact: true }).click();
     await root.getByRole('button', { name: /Monday, December 14/ }).click();
     await expect(root.locator('.lsa_subjects')).not.toContainText('Cells reading');
@@ -701,5 +705,65 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root).not.toContainText('classes found');
     const calls = await page.evaluate(() => window.__lsaNativeCalls);
     expect(calls.some((url) => url.includes('other-agenda'))).toBe(true);
+  });
+
+  test('floating pill nav: three tabs, Settings via gear, pill hides there', async ({ page }) => {
+    await mockWeather(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedConfigured(page);
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('3 classes found');
+
+    // Exactly three tabs in the pill; Settings lives on the gear only.
+    const pill = root.locator('.lsa_tabbar');
+    await expect(pill.getByRole('button')).toHaveCount(3);
+    await expect(pill.getByRole('button', { name: 'My week' })).toHaveAttribute('aria-current', 'page');
+    await expect(pill.getByRole('button', { name: 'Settings' })).toHaveCount(0);
+    await expect(root.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(1);
+
+    // LLT/TPC geometry at phone width: 390 - 32 = 358 wide, 16px
+    // insets, 12px above the bottom (no safe-area in this viewport).
+    const box = await pill.boundingBox();
+    expect(Math.round(box.width)).toBe(358);
+    expect(Math.round(box.x)).toBe(16);
+    expect(Math.round(844 - (box.y + box.height))).toBe(12);
+    const styles = await pill.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const shell = getComputedStyle(el.parentElement);
+      const veil = getComputedStyle(el.parentElement, '::before');
+      return {
+        radius: cs.borderTopLeftRadius,
+        backdrop: cs.backdropFilter,
+        shellBackdrop: shell.backdropFilter,
+        veilBackdrop: veil.backdropFilter,
+        veilMask: veil.maskImage,
+      };
+    });
+    expect(styles.radius).toBe('36px');
+    expect(styles.backdrop).toContain('blur(18px)');
+    expect(styles.shellBackdrop).toBe('none');
+    expect(styles.veilBackdrop).toContain('blur(14px)');
+    expect(styles.veilMask).toContain('linear-gradient');
+
+    // Last content clears the pill at full scroll.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const clearance = await root.evaluate((el) => {
+      const main = el.querySelector('.lsa_main');
+      const pillEl = el.querySelector('.lsa_tabbar');
+      return pillEl.getBoundingClientRect().top - main.getBoundingClientRect().bottom;
+    });
+    expect(clearance).toBeGreaterThanOrEqual(0);
+
+    // Gear opens Settings: pill and veil gone, Back is the exit, and
+    // it returns to the tab Settings was opened from.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await root.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'Agenda link' })).toBeVisible();
+    await expect(root.locator('.lsa_tabbar_shell')).toHaveCount(0);
+    await root.getByRole('button', { name: '← Back' }).click();
+    await expect(root.locator('.lsa_tabbar')).toBeVisible();
+    await expect(root.getByRole('button', { name: 'Today', exact: true }))
+      .toHaveAttribute('aria-current', 'page');
   });
 });

@@ -444,11 +444,15 @@ test('subject visuals key off plain subject words', () => {
   assert.equal(app.subjectVisual('Homeroom'), 'default');
 });
 
-test('Phase 3 surface: four tabs, no review mechanics, no prototype labels', () => {
+test('Phase 3 surface: three tabs, Settings via gear, no review mechanics', () => {
   const js = read('js/levi-school-agenda.js');
-  for (const label of ['My week', 'Today', 'History', 'Settings']) {
+  for (const label of ['My week', 'Today', 'History']) {
     assert.ok(js.includes(`label: '${label}'`), `missing tab ${label}`);
   }
+  // Settings is not a tab; the gear opens it and Back leaves it.
+  assert.ok(!js.includes("label: 'Settings'"), 'Settings must not be a tab');
+  assert.match(js, /data-lsa-action="open-settings" aria-label="Settings"/);
+  assert.match(js, /data-lsa-action="settings-back">← Back</);
   for (const banned of [
     'Review my week', 'reviewed', 'Sample agenda', 'Dec 17 demo',
     'Sample Middle School', 'Reset review', 'Weekly review', 'Ask Mom or Dad to check',
@@ -502,7 +506,72 @@ test('LSA palette contrast passes WCAG AA in both themes', () => {
       const ratio = contrast(palette[fg], palette[bg]);
       assert.ok(ratio >= 4.5, `${name} ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
     }
+    // Floating pill: inactive tab text sits on the frosted surface —
+    // tab-bg at 84% over whatever scrolls beneath. Check the composite
+    // over the page bg and over the darkest content (the navy hero).
+    for (const behind of ['bg', 'navy']) {
+      const composite = blend(palette['tab-bg'], palette[behind], 0.84);
+      const ratio = contrast(palette.dim, composite);
+      assert.ok(ratio >= 4.5,
+        `${name} dim on 84% tab-bg over ${behind} is ${ratio.toFixed(2)}:1`);
+    }
   }
+});
+
+function blend(fgHex, bgHex, alpha) {
+  const channel = (hex, i) => parseInt(hex.slice(i, i + 2), 16);
+  const mixed = [1, 3, 5].map((i) => Math.round(
+    channel(fgHex, i) * alpha + channel(bgHex, i) * (1 - alpha),
+  ));
+  return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+test('LSA floating pill nav matches LLT/TPC geometry in LSA tokens', () => {
+  const css = read('css/levi-school-agenda.css');
+  const js = read('js/levi-school-agenda.js');
+  // Unfiltered shell positions the pill and carries the veil; a
+  // backdrop-filter on it would make it a backdrop root the veil
+  // cannot sample the page through (content beside the pill sharp).
+  const shell = css.match(/\.lsa_tabbar_shell \{([^}]*)\}/s);
+  assert.ok(shell, 'pill nav must have an unfiltered shell wrapper');
+  assert.ok(!/backdrop-filter|isolation|opacity|mask/.test(shell[1]),
+    'shell must not carry a backdrop root');
+  assert.match(shell[1], /position: fixed;/);
+  assert.match(shell[1], /bottom: calc\(12px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+  assert.match(shell[1], /width: min\(calc\(100vw - 32px\), 398px\);/);
+  assert.match(shell[1], /pointer-events: none;/);
+  const pill = css.match(/\.lsa_tabbar \{([^}]*)\}/s);
+  assert.ok(pill, 'pill nav missing');
+  assert.match(pill[1], /grid-template-columns: repeat\(3, 1fr\);/);
+  assert.match(pill[1], /gap: 4px;/);
+  assert.match(pill[1], /padding: 6px;/);
+  assert.match(pill[1], /border-radius: 36px;/);
+  assert.match(pill[1], /background: color-mix\(in srgb, var\(--lsa-tab-bg\) 84%, transparent\);/);
+  assert.match(pill[1], /backdrop-filter: blur\(18px\) saturate\(150%\);/);
+  assert.match(pill[1], /pointer-events: auto;/);
+  const veil = css.match(/\.lsa_tabbar_shell::before \{([^}]*)\}/s);
+  assert.ok(veil, 'pill nav shell must have a ::before veil');
+  assert.match(veil[1], /left: -16px;/);
+  assert.match(veil[1], /top: 0;/);
+  assert.match(veil[1], /bottom: calc\(-12px - env\(safe-area-inset-bottom, 0px\)\);/);
+  assert.match(veil[1], /width: calc\(100% \+ 32px\);/);
+  assert.match(veil[1], /background: linear-gradient\(to bottom, transparent, color-mix\(in srgb, var\(--lsa-bg\) 85%, transparent\) 100%\);/);
+  assert.match(veil[1], /backdrop-filter: blur\(14px\) saturate\(140%\);/);
+  assert.match(veil[1], /mask-image: linear-gradient\(to bottom, transparent, black 55%\);/);
+  assert.match(veil[1], /pointer-events: none;/);
+  assert.match(css, /:root\[data-theme="dark"\] \.lsa_tabbar_shell::before \{\s*background: linear-gradient\(to bottom, transparent, color-mix\(in srgb, var\(--lsa-bg\) 90%, transparent\) 100%\);/);
+  const tab = css.match(/\.lsa_tab \{([^}]*)\}/s);
+  assert.match(tab[1], /min-height: 54px;/);
+  assert.match(tab[1], /border-radius: 28px;/);
+  assert.match(tab[1], /color: var\(--lsa-dim\);/);
+  // No scroll-hide: the pill never translates away on scroll.
+  assert.ok(!/scroll-hidden|is-scroll/.test(css + js), 'no scroll-hide behavior');
+  // The shell does not render in Settings, so pill and veil hide
+  // together; Back is the visible exit.
+  assert.match(js, /tab === 'settings' \? '' : `/);
+  assert.ok(js.includes('lsa_tabbar_shell'), 'JS must render the pill inside the shell');
+  // Bottom clearance clears pill (68px) + 12px offset + safe area.
+  assert.match(css, /\.lsa_shell \{ padding-bottom: calc\(7rem \+ env\(safe-area-inset-bottom, 0px\)\); \}/);
 });
 
 test('LSA uses the spec font stack, not the ecosystem Montserrat', () => {
