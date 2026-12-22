@@ -28,10 +28,10 @@ test.describe('Workout Tracker (LWWT)', () => {
 
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
-    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
+    const load = root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat');
     await load.fill('100');
-    await root(page).getByLabel('Reps, set 1 of Barbell back squat').fill('8');
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByLabel('Reps, set 1 of Double kettlebell front squat').fill('8');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
     await root(page).getByRole('button', { name: 'Finish & save session' }).click();
 
     // Saving returns to History with the new session listed.
@@ -41,9 +41,9 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Progress' }).click();
     const select = root(page).getByLabel('Exercise');
     await expect(select).toBeVisible();
-    await select.selectOption('Barbell back squat');
+    await select.selectOption('Double kettlebell front squat');
     await expect(root(page)).toContainText('100');
-    await expect(root(page)).toContainText('800 lb total');
+    await expect(root(page)).toContainText('800 lb volume');
   });
 
   test('imports the synthetic export fixture and persists across reload', async ({ page }) => {
@@ -332,7 +332,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
     await expect(root(page)).toContainText('Imported 4 sessions.');
     await page.locator('#lwwt_settings_toggle').click();
-    await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
+    await root(page).getByRole('button', { name: 'View guide: Double kettlebell front squat' }).first().click();
     const sheet = root(page).locator('.wt_sheet');
     await expect(sheet).toBeVisible();
     // The sheet wrap must start at the shell's page top space — the zone
@@ -364,7 +364,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     // Simulate a notched phone's clearance (Dynamic Island inset + the
     // scrim's margin): Chromium's own inset is 0, so drive the token.
     await page.evaluate(() => document.documentElement.style.setProperty('--landos-page-top-space', '59px'));
-    await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
+    await root(page).getByRole('button', { name: 'View guide: Double kettlebell front squat' }).first().click();
     const sheet = root(page).locator('.wt_sheet');
     await expect(sheet).toBeVisible();
     const geometry = await sheet.evaluate((el) => ({
@@ -414,8 +414,8 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
 
-    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
-    const rpe = root(page).getByLabel('RPE, set 1 of Barbell back squat');
+    const load = root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat');
+    const rpe = root(page).getByLabel('RPE, set 1 of Double kettlebell front squat');
     await expect(load).toBeVisible();
     await expect(rpe).toBeVisible();
 
@@ -453,9 +453,9 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await expect(root(page).getByRole('heading', { name: /Squat \+ Push/ })).toBeVisible();
 
-    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
-    const reps = root(page).getByLabel('Reps, set 1 of Barbell back squat');
-    const rpe = root(page).getByLabel('RPE, set 1 of Barbell back squat');
+    const load = root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat');
+    const reps = root(page).getByLabel('Reps, set 1 of Double kettlebell front squat');
+    const rpe = root(page).getByLabel('RPE, set 1 of Double kettlebell front squat');
     await load.fill('100');
     await reps.fill('12');
     await rpe.fill('8.5');
@@ -517,7 +517,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.clock.pauseAt(new Date('2026-12-10T10:05:00'));
 
     // Main lift set done -> the one rest duration (1:30 default), counting down.
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
     await expect(bar).toBeVisible();
     await expect(bar).toContainText('Rest 1:30');
     // No Ready frame while counting.
@@ -549,10 +549,10 @@ test.describe('Workout Tracker (LWWT)', () => {
 
     // Logging stays fully usable while it runs: typing in the next set and
     // bumping a stepper (which re-renders) neither dismiss nor reset it.
-    const load2 = root(page).getByLabel('Load in pounds, set 2 of Barbell back squat');
+    const load2 = root(page).getByLabel('Load in pounds total, set 2 of Double kettlebell front squat');
     await load2.fill('105');
     await expect(load2).toHaveValue('105');
-    await root(page).getByRole('button', { name: 'Increase reps for set 2 of Barbell back squat' }).click();
+    await root(page).getByRole('button', { name: 'Increase reps for set 2 of Double kettlebell front squat' }).click();
     await expect(bar).toContainText('Rest 1:30');
 
     await page.clock.fastForward(60_000);
@@ -560,24 +560,24 @@ test.describe('Workout Tracker (LWWT)', () => {
 
     // Marking an accessory set done restarts it at the same 1:30 —
     // one duration for main and accessory alike.
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell Romanian deadlift done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell Romanian deadlift done' }).click();
     await expect(bar).toContainText('Rest 1:30');
     await page.clock.fastForward(10_000);
     await expect(bar).toContainText('Rest 1:20');
 
     // Un-marking neither restarts nor cancels a running timer.
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell Romanian deadlift not done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell Romanian deadlift not done' }).click();
     await expect(bar).toContainText('Rest 1:20');
 
     // Tapping the bar dismisses it; un-marking a set does not start one.
     await bar.click();
     await expect(bar).toHaveCount(0);
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat not done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat not done' }).click();
     await expect(bar).toHaveCount(0);
 
     // Next set done restarts it, and at zero it flips to the Ready state
     // and stays there until dismissed.
-    await root(page).getByRole('button', { name: 'Mark set 2 of Barbell back squat done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 2 of Double kettlebell front squat done' }).click();
     await expect(bar).toContainText('Rest 1:30');
     await page.clock.fastForward(90_000);
     await expect(bar).toContainText('Ready');
@@ -615,7 +615,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     // (Chief P2, PR #291): the edit rebuilds the pill, but the pulse
     // is triggered separately on Ready entry / return only — the
     // rebuilt pill keeps Ready styling with no animation.
-    await root(page).getByRole('button', { name: 'Increase reps for set 3 of Barbell back squat' }).click();
+    await root(page).getByRole('button', { name: 'Increase reps for set 3 of Double kettlebell front squat' }).click();
     await expect(bar).toContainText('Ready');
     await expect(bar).toHaveClass(/wt_rest_bar--ready/);
     await expect(bar).not.toHaveClass(/wt_rest_bar--pulse/);
@@ -658,7 +658,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await page.clock.pauseAt(new Date('2026-12-10T10:05:00'));
     const bar = root(page).locator('[data-wt-rest]');
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
     await expect(bar).toContainText('Rest 1:30');
     await page.clock.fastForward(25_000);
     await expect(bar).toContainText('Rest 1:05');
@@ -708,15 +708,15 @@ test.describe('Workout Tracker (LWWT)', () => {
     // Save a strength session, reopen it for editing, and mark a set done:
     // editing history is not a live workout, so no timer.
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
-    await root(page).getByLabel('Load in pounds, set 1 of Barbell back squat').fill('100');
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat').fill('100');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
     await expect(bar).toBeVisible();
     await root(page).getByRole('button', { name: 'Finish & save session' }).click();
     await expect(bar).toHaveCount(0);
     await root(page).getByRole('button', { name: /Day A session/ }).first().click();
     await root(page).getByRole('button', { name: 'Edit session' }).click();
     await expect(root(page).getByRole('button', { name: 'Save changes' })).toBeVisible();
-    await root(page).getByRole('button', { name: 'Mark set 2 of Barbell back squat done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 2 of Double kettlebell front squat done' }).click();
     await expect(bar).toHaveCount(0);
   });
 
@@ -730,13 +730,13 @@ test.describe('Workout Tracker (LWWT)', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openFresh(page);
     await root(page).getByRole('button', { name: 'Start Day C workout', exact: true }).click();
-    await expect(root(page).getByRole('heading', { name: /Power \+ Complete-Body/ })).toBeVisible();
+    await expect(root(page).getByRole('heading', { name: /Kettlebell Circuit/ })).toBeVisible();
     await page.clock.pauseAt(new Date('2026-12-18T10:05:00'));
 
-    const load = root(page).getByLabel('Load in pounds per hand, set 1 of Incline dumbbell press');
+    const load = root(page).getByLabel('Load in pounds total, set 1 of Curl to press');
     await load.fill('30');
-    await root(page).getByLabel('Reps, set 1 of Incline dumbbell press').fill('10');
-    await root(page).getByRole('button', { name: 'Mark set 1 of Incline dumbbell press done' }).click();
+    await root(page).getByLabel('Reps, set 1 of Curl to press').fill('10');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Curl to press done' }).click();
     const bar = root(page).locator('[data-wt-rest]');
     await expect(bar).toContainText('Rest 1:30');
 
@@ -750,14 +750,14 @@ test.describe('Workout Tracker (LWWT)', () => {
 
     // Back to the workout: everything intact, timer unmoved.
     await page.locator('#lwwt_settings_toggle').click();
-    await expect(root(page).getByRole('heading', { name: /Power \+ Complete-Body/ })).toBeVisible();
+    await expect(root(page).getByRole('heading', { name: /Kettlebell Circuit/ })).toBeVisible();
     await expect(load).toHaveValue('30');
-    await expect(root(page).getByLabel('Reps, set 1 of Incline dumbbell press')).toHaveValue('10');
-    await expect(root(page).getByRole('button', { name: 'Mark set 1 of Incline dumbbell press not done' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(root(page).getByLabel('Reps, set 1 of Curl to press')).toHaveValue('10');
+    await expect(root(page).getByRole('button', { name: 'Mark set 1 of Curl to press not done' })).toHaveAttribute('aria-pressed', 'true');
     await expect(bar).toContainText('Rest 1:30');
 
     // The next rest uses the new duration, and it persisted.
-    await root(page).getByRole('button', { name: 'Mark set 2 of Incline dumbbell press done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 2 of Curl to press done' }).click();
     await expect(bar).toContainText('Rest 1:00');
     await page.reload();
     await expect(view(page)).toBeVisible();
@@ -770,19 +770,19 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     // Reps come pre-filled from the prescription; one tap + typing
     // replaces the value instead of appending to it.
-    const reps = root(page).getByLabel('Reps, set 1 of Barbell back squat');
+    const reps = root(page).getByLabel('Reps, set 1 of Double kettlebell front squat');
     await expect(reps).not.toHaveValue('');
     await reps.click();
     await page.keyboard.type('10');
     await expect(reps).toHaveValue('10');
     // Same for load and RPE (decimal entry included).
-    const load = root(page).getByLabel('Load in pounds, set 1 of Barbell back squat');
+    const load = root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat');
     await load.fill('100');
     await reps.click();
     await load.click();
     await page.keyboard.type('95');
     await expect(load).toHaveValue('95');
-    const rpe = root(page).getByLabel('RPE, set 1 of Barbell back squat');
+    const rpe = root(page).getByLabel('RPE, set 1 of Double kettlebell front squat');
     await rpe.fill('8');
     await reps.click();
     await rpe.click();
@@ -796,14 +796,14 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(load).toHaveValue('195');
   });
 
-  test('per-hand and per-side conventions label the logger and double volume', async ({ page }) => {
+  test('total and per-side conventions label the logger; volume doubles only per-side reps', async ({ page }) => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await root(page).getByRole('button', { name: /Home/ }).click();
-    await expect(root(page).getByText('Log lb per hand — 30 means two 30s.')).toBeVisible();
+    await expect(root(page).getByText('Log total lb — 70 means two 35s.').first()).toBeVisible();
     await expect(root(page).getByText('Reps per side — one set = both sides done.').first()).toBeVisible();
 
-    await root(page).getByLabel('Load in pounds per hand, set 1 of Dumbbell bench press').fill('30');
+    await root(page).getByLabel('Load in pounds total, set 1 of Dumbbell bench press').fill('60');
     await root(page).getByLabel('Reps, set 1 of Dumbbell bench press').fill('10');
     await root(page).getByRole('button', { name: 'Mark set 1 of Dumbbell bench press done' }).click();
     await root(page).getByLabel('Load in pounds, set 1 of One-arm dumbbell row').fill('40');
@@ -811,16 +811,16 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Mark set 1 of One-arm dumbbell row done' }).click();
     await root(page).getByRole('button', { name: 'Finish & save session' }).click();
 
-    // Volume counts both dumbbells (30x10x2) and both sides (40x10x2).
+    // Volume: bench total load 60x10, row both sides 40x10x2.
     await expect(root(page)).toContainText('1,400 lb moved');
     await root(page).getByRole('button', { name: /Day A session/ }).first().click();
-    await expect(root(page)).toContainText('30 lb ×2 × 10');
+    await expect(root(page)).toContainText('60 lb total × 10');
     await expect(root(page)).toContainText('40 lb × 10/side');
     await root(page).getByRole('button', { name: '← All Sessions' }).click();
     await root(page).getByRole('button', { name: 'Progress' }).click();
     await root(page).getByLabel('Exercise').selectOption('Dumbbell bench press');
-    await expect(root(page)).toContainText('best load per hand');
-    await expect(root(page)).toContainText('600 lb total');
+    await expect(root(page)).toContainText('best load total');
+    await expect(root(page)).toContainText('600 lb volume');
   });
 
   test('replacement import invalidates a preserved edit draft for the same session', async ({ page }) => {
@@ -831,15 +831,15 @@ test.describe('Workout Tracker (LWWT)', () => {
     // version. The draft is discarded and the message says so.
     await openFresh(page);
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
-    await root(page).getByLabel('Load in pounds, set 1 of Barbell back squat').fill('100');
-    await root(page).getByLabel('Reps, set 1 of Barbell back squat').fill('8');
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat').fill('100');
+    await root(page).getByLabel('Reps, set 1 of Double kettlebell front squat').fill('8');
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
     await root(page).getByRole('button', { name: 'Finish & save session' }).click();
     await root(page).getByRole('button', { name: /Day A session/ }).first().click();
     await root(page).getByRole('button', { name: 'Edit session' }).click();
     await expect(root(page).getByRole('button', { name: 'Save changes' })).toBeVisible();
     // Unsaved edit sitting in the preserved draft.
-    await root(page).getByLabel('Load in pounds, set 1 of Barbell back squat').fill('110');
+    await root(page).getByLabel('Load in pounds total, set 1 of Double kettlebell front squat').fill('110');
 
     await page.locator('#lwwt_settings_toggle').click();
     await expect(root(page).getByRole('heading', { name: 'Settings' })).toBeVisible();
@@ -875,7 +875,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     await openFresh(page);
     await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
     await page.clock.pauseAt(new Date('2026-12-18T10:05:00'));
-    await root(page).getByRole('button', { name: 'Mark set 1 of Barbell back squat done' }).click();
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
     const bar = root(page).locator('[data-wt-rest]');
     const frame = page.locator('[data-wt-rest-frame]');
     await page.clock.fastForward(90_000);
@@ -1042,12 +1042,12 @@ test.describe('Workout Tracker (LWWT)', () => {
 
   test('exercise guide sheet shows the local illustration', async ({ page }) => {
     await openFresh(page);
-    await root(page).getByRole('button', { name: 'View guide: Barbell back squat' }).first().click();
+    await root(page).getByRole('button', { name: 'View guide: Double kettlebell front squat' }).first().click();
     const sheet = root(page).locator('.wt_sheet');
     await expect(sheet).toBeVisible();
-    await expect(sheet.getByRole('heading', { name: 'Barbell back squat' })).toBeVisible();
+    await expect(sheet.getByRole('heading', { name: 'Double kettlebell front squat' })).toBeVisible();
     const img = sheet.locator('img').first();
-    await expect(img).toHaveAttribute('src', /assets\/workout-tracker\/barbell-back-squat\.webp/);
+    await expect(img).toHaveAttribute('src', /assets\/workout-tracker\/double-kettlebell-front-squat\.webp/);
     await expect.poll(() => img.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
     await sheet.getByRole('button', { name: /Close demo/ }).click();
     await expect(sheet).toHaveCount(0);

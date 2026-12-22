@@ -72,13 +72,15 @@
     'Kettlebell deadlift',
   ];
 
-  // Logging conventions (Chief, 2026-12-18): two-dumbbell exercises log
-  // the weight in EACH hand (30 = two 30s); unilateral exercises log the
-  // single weight and reps PER SIDE, one logged set = both sides done
-  // (the weaker side's reps when they differ). Volume counts both
-  // dumbbells / both sides. Stored loads are never rewritten — entries
-  // logged before this convention keep their numbers exactly as entered.
-  const PER_HAND_EXERCISES = new Set([
+  // Logging conventions (Chief, 2026-12-21): two-implement exercises log
+  // the TOTAL of both sides (70 = two 35s) — how Chief has always logged;
+  // he never logged per-hand. Unilateral exercises log the single weight
+  // and reps PER SIDE, one logged set = both sides done (the weaker
+  // side's reps when they differ); the two-dumbbell per-side lifts
+  // (Bulgarian, step-up, lunges) log the combined total load with reps
+  // per side. Volume = total load x reps, doubled only for per-side
+  // reps (both sides). Stored loads are never rewritten.
+  const TOTAL_EXERCISES = new Set([
     'Double kettlebell front squat',
     'Double kettlebell Romanian deadlift',
     'Double kettlebell deadlift',
@@ -104,8 +106,21 @@
     'Walking lunges',
     'Reverse lunges',
   ]);
-  const exerciseConvention = (name) => (PER_HAND_EXERCISES.has(name) ? 'per-hand' : PER_SIDE_EXERCISES.has(name) ? 'per-side' : null);
-  const volumeMultiplier = (name) => (exerciseConvention(name) ? 2 : 1);
+  const TOTAL_LOAD_PER_SIDE_EXERCISES = new Set([
+    'Bulgarian split squat',
+    'Weighted step-up',
+    'Walking lunges',
+    'Reverse lunges',
+  ]);
+  const exerciseConvention = (name) => (TOTAL_EXERCISES.has(name) ? 'total' : PER_SIDE_EXERCISES.has(name) ? 'per-side' : null);
+  const isTotalLoad = (name) => TOTAL_EXERCISES.has(name) || TOTAL_LOAD_PER_SIDE_EXERCISES.has(name);
+  const volumeMultiplier = (name) => (exerciseConvention(name) === 'per-side' ? 2 : 1);
+  const conventionHint = (name) => {
+    if (exerciseConvention(name) === 'total') return 'Log total lb — 70 means two 35s.';
+    if (TOTAL_LOAD_PER_SIDE_EXERCISES.has(name)) return 'Log total lb, both dumbbells — reps per side.';
+    if (exerciseConvention(name) === 'per-side') return 'Reps per side — one set = both sides done.';
+    return null;
+  };
 
   // Rest timer: ONE duration for every set (Chief, 2026-12-18), chosen
   // in Settings and kept on this device. Default 1:30 — the old
@@ -358,7 +373,17 @@
     "Chest-supported row": "chest-supported-row.webp",
     "Bent-over dumbbell row": "bent-over-dumbbell-row.webp",
     "Nordic curl (eccentric)": "nordic-curl.webp",
-    "Core circuit — dead bug / side plank / suitcase carry": "core-circuit-dead-bug.webp"
+    "Core circuit — dead bug / side plank / suitcase carry": "core-circuit-dead-bug.webp",
+    "Double kettlebell front squat": "double-kettlebell-front-squat.webp",
+    "Double kettlebell Romanian deadlift": "double-kettlebell-romanian-deadlift.webp",
+    "Suitcase carry": "suitcase-carry.webp",
+    "Single-leg calf raise": "single-leg-calf-raise.webp",
+    "Double kettlebell deadlift": "double-kettlebell-deadlift.webp",
+    "Angled dumbbell press": "angled-dumbbell-press.webp",
+    "Gorilla row": "gorilla-row.webp",
+    "Dead-stop goblet squat": "dead-stop-goblet-squat.webp",
+    "RDL row": "rdl-row.webp",
+    "Curl to press": "curl-to-press.webp"
   };
   const MOTION_GUIDES = {
     "Barbell back squat": {
@@ -580,6 +605,56 @@
       "split": 0.5025,
       "imgW": 1200,
       "imgH": 1214
+    },
+    "Double kettlebell front squat": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Double kettlebell Romanian deadlift": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Suitcase carry": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Single-leg calf raise": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Double kettlebell deadlift": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Angled dumbbell press": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Gorilla row": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Dead-stop goblet squat": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "RDL row": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Curl to press": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
     }
   };
   const DEMOS = {
@@ -1598,7 +1673,7 @@
     const reps = last.sets.map((s) => (s.reps == null ? '—' : String(s.reps))).join(',');
     const rpes = last.sets.map((s) => s.rpe).filter((r) => r != null);
     const rpeTxt = rpes.length ? ` @ RPE ${Math.max(...rpes)}` : '';
-    const handTxt = convention === 'per-hand' ? ' ×2' : '';
+    const handTxt = isTotalLoad(exerciseName) ? ' total' : '';
     const sideTxt = convention === 'per-side' ? '/side' : '';
     const loadTxt = sameLoad && loads[0] != null ? `${loads[0]} lb${handTxt}` : last.sets.map((s) => `${s.loadLb ?? '—'}${s.loadLb != null ? handTxt : ''}×${s.reps ?? '—'}${sideTxt}`).join(', ');
     return sameLoad ? `Last: ${loadTxt} × ${reps}${sideTxt}${rpeTxt} · ${prettyDate(last.date)}` : `Last: ${loadTxt}${rpeTxt} · ${prettyDate(last.date)}`;
@@ -2268,7 +2343,7 @@
           </div>
           <div class="wt_guide_row">${guideButton(ex.name)}</div>
           ${ex.label ? `<p class="wt_dim_text">${esc(ex.label)}</p>` : ''}
-          ${convention === 'per-hand' ? '<p class="wt_dim_text">Log lb per hand — 30 means two 30s.</p>' : convention === 'per-side' ? '<p class="wt_dim_text">Reps per side — one set = both sides done.</p>' : ''}
+          ${conventionHint(ex.name) ? `<p class="wt_dim_text">${conventionHint(ex.name)}</p>` : ''}
           ${hint ? `<p class="wt_last_hint">${esc(hint)}</p>` : ''}
           <div class="wt_sets">
           ${ex.sets.map((s, si) => `
@@ -2288,7 +2363,7 @@
               </div>` : ''}` : `
               <div class="wt_stepper wt_stepper--grow">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="-5" aria-label="Decrease load for set ${si + 1} of ${esc(ex.name)}">−</button>
-                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${convention === 'per-hand' ? ' per hand' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${convention === 'per-hand' ? 'lb/hand' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
+                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${isTotalLoad(ex.name) ? ' total' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${isTotalLoad(ex.name) ? 'lb total' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="5" aria-label="Increase load for set ${si + 1} of ${esc(ex.name)}">+</button>
               </div>
               <div class="wt_stepper">
@@ -2489,7 +2564,7 @@
           </div>
           <p class="wt_detail_sets">${e.sets.filter((x) => x.done).map((x) => ride
             ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
-            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${exerciseConvention(e.name) === 'per-hand' ? ' ×2' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
+            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${isTotalLoad(e.name) ? ' total' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
         ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
         ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDuration(full.durationMin)}</p>` : ''}
@@ -2559,8 +2634,8 @@
       </label>
       ${first && lastP ? `
       <div class="wt_progress_head">
-        <p class="wt_progress_big">${lastP.bestLoad} <span>lb${exerciseConvention(active) === 'per-hand' ? ' ×2' : ''}</span></p>
-        <p class="wt_dim_text">best load${exerciseConvention(active) === 'per-hand' ? ' per hand' : ''} · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
+        <p class="wt_progress_big">${lastP.bestLoad} <span>lb${isTotalLoad(active) ? ' total' : ''}</span></p>
+        <p class="wt_dim_text">best load${isTotalLoad(active) ? ' total' : ''} · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
       </div>` : ''}
       ${points.length >= 2
         ? `<div class="wt_chart_box" aria-label="Best load chart for ${esc(active)}">${lineChartSvg(points, (p) => p.bestLoad, Math.min(...points.map((p) => p.bestLoad)) - 10, Math.max(...points.map((p) => p.bestLoad)) + 10)}</div>`
@@ -2570,7 +2645,7 @@
         <div class="wt_row wt_row--flat">
           <span class="wt_row_date">${esc(prettyDate(p.date))}</span>
           <span class="wt_row_point">${p.bestLoad != null
-            ? `Best <strong>${p.bestLoad} lb${exerciseConvention(active) === 'per-hand' ? ' ×2' : ''} × ${p.bestSetReps ?? '—'}${exerciseConvention(active) === 'per-side' ? '/side' : ''}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb total`
+            ? `Best <strong>${p.bestLoad} lb${isTotalLoad(active) ? ' total' : ''} × ${p.bestSetReps ?? '—'}${exerciseConvention(active) === 'per-side' ? '/side' : ''}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb volume`
             : 'Bodyweight sets'}</span>
         </div>`).join('')}
       </div>`;
@@ -3313,6 +3388,8 @@
     nextBike1Tag,
     sortSessionsDesc,
     exerciseConvention,
+    isTotalLoad,
+    conventionHint,
     volumeMultiplier,
     FEELINGS,
     feelingTokens,

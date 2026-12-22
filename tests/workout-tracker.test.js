@@ -319,7 +319,7 @@ test('every LWWT runtime file is in the allowlist and the service worker precach
     'fonts/barlow-condensed-OFL.txt',
   ]);
   for (const file of Object.values(app.ILLUSTRATIONS)) runtimeFiles.add(`assets/workout-tracker/${file}`);
-  assert.equal(runtimeFiles.size, 36);
+  assert.equal(runtimeFiles.size, 46);
   for (const file of runtimeFiles) {
     assert.ok(fs.existsSync(path.join(projectRoot, file)), `missing file ${file}`);
     assert.ok(allowlist.includes(`'${file}'`), `allowlist missing ${file}`);
@@ -664,26 +664,28 @@ test('workout tracker styles use the vendored local font only', () => {
   assert.ok(!css.includes('fonts.gstatic.com'));
 });
 
-test('per-hand / per-side conventions cover template exercises and double volume', () => {
+test('total / per-side conventions cover template exercises; volume doubles only per-side reps', () => {
   const app = loadModule();
   const templateNames = new Set(app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])));
-  const perHand = ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Double kettlebell deadlift', 'Dumbbell bench press', 'RDL row', 'Curl to press', "Farmer's carry"];
+  const total = ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Double kettlebell deadlift', 'Dumbbell bench press', 'RDL row', 'Curl to press', "Farmer's carry"];
   const perSide = ['One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise', 'Bulgarian split squat', 'Angled dumbbell press', 'Gorilla row', 'Weighted step-up'];
-  for (const name of perHand) {
+  for (const name of total) {
     assert.ok(templateNames.has(name), `${name} must be a template exercise`);
-    assert.equal(app.exerciseConvention(name), 'per-hand');
-    assert.equal(app.volumeMultiplier(name), 2);
+    assert.equal(app.exerciseConvention(name), 'total');
+    assert.equal(app.isTotalLoad(name), true);
+    assert.equal(app.volumeMultiplier(name), 1);
   }
   for (const name of perSide) {
     assert.ok(templateNames.has(name), `${name} must be a template exercise`);
     assert.equal(app.exerciseConvention(name), 'per-side');
     assert.equal(app.volumeMultiplier(name), 2);
   }
-  // Legacy history names keep their conventions so old sessions render
-  // and total exactly as logged, even though they left the templates.
+  // Legacy history names flip to total too (Chief, 2026-12-21: he always
+  // logged the combined total, never per-hand), even though they left
+  // the templates. Stored numbers are untouched; labels/volume correct.
   for (const name of ['Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row']) {
-    assert.equal(app.exerciseConvention(name), 'per-hand', name);
-    assert.equal(app.volumeMultiplier(name), 2, name);
+    assert.equal(app.exerciseConvention(name), 'total', name);
+    assert.equal(app.volumeMultiplier(name), 1, name);
   }
   for (const name of ['Cable Pallof press', 'Band Pallof press', 'Walking lunges', 'Reverse lunges']) {
     assert.equal(app.exerciseConvention(name), 'per-side', name);
@@ -694,7 +696,16 @@ test('per-hand / per-side conventions cover template exercises and double volume
     assert.equal(app.exerciseConvention(name), null, name);
     assert.equal(app.volumeMultiplier(name), 1, name);
   }
-  // Volume counts both dumbbells / both sides; stored loads untouched.
+  // Two-dumbbell per-side lifts: load is the combined total, reps per
+  // side, so volume doubles for both sides only.
+  for (const name of ['Bulgarian split squat', 'Weighted step-up', 'Walking lunges', 'Reverse lunges']) {
+    assert.equal(app.isTotalLoad(name), true, name);
+    assert.equal(app.conventionHint(name), 'Log total lb, both dumbbells — reps per side.', name);
+  }
+  assert.equal(app.conventionHint('Double kettlebell front squat'), 'Log total lb — 70 means two 35s.');
+  assert.equal(app.conventionHint('One-arm dumbbell row'), 'Reps per side — one set = both sides done.');
+  assert.equal(app.conventionHint('Barbell back squat'), null);
+  // Volume: total load x reps (x2 only for per-side reps); stored loads untouched.
   const session = makeSession({
     exercises: [
       { name: 'Incline dumbbell press', order: 0, sets: [{ setNumber: 1, done: true, loadLb: 30, reps: 10, minutes: null, watts: null, rpe: null }] },
@@ -702,8 +713,8 @@ test('per-hand / per-side conventions cover template exercises and double volume
       { name: 'Barbell back squat', order: 2, sets: [{ setNumber: 1, done: true, loadLb: 100, reps: 5, minutes: null, watts: null, rpe: null }] },
     ],
   });
-  assert.equal(app.summarizeSession(session).totalVolume, 30 * 10 * 2 + 40 * 10 * 2 + 100 * 5);
-  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].volume, 600);
+  assert.equal(app.summarizeSession(session).totalVolume, 30 * 10 + 40 * 10 * 2 + 100 * 5);
+  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].volume, 300);
   assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].bestLoad, 30);
   assert.equal(session.exercises[0].sets[0].loadLb, 30);
 });
@@ -711,8 +722,9 @@ test('per-hand / per-side conventions cover template exercises and double volume
 test('last-time hint names the convention', () => {
   const app = loadModule();
   const last = { date: '2026-12-15', sets: [{ loadLb: 30, reps: 10, rpe: null }, { loadLb: 30, reps: 9, rpe: null }] };
-  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb ×2 × 10,9/);
+  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb total × 10,9/);
   assert.match(app.fmtLast(last, 'One-arm dumbbell row'), /30 lb × 10,9\/side/);
+  assert.match(app.fmtLast(last, 'Weighted step-up'), /30 lb total × 10,9\/side/);
   assert.match(app.fmtLast(last, 'Barbell back squat'), /30 lb × 10,9 ·/);
 });
 
