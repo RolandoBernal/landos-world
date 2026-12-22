@@ -1,7 +1,8 @@
 /* LSA — Levi's School Agenda.
    Approved prototype palette (Phase 3 handoff): slate background, white
    rounded cards, navy ink, deep-navy hero, mint primary action, pastel
-   subject icon chips, fixed bottom tab bar. Light matches the reference;
+   subject icon chips, floating pill nav (LLT/LWVD treatment, LSA
+   tokens). Light matches the reference;
    dark is a derived navy variant. Every text/background pair is
    contrast-checked in tests/levi-school-agenda.test.js. */
 
@@ -132,7 +133,10 @@
   font-size: 15px;
   line-height: 1.5;
 }
-.lsa_shell { padding-bottom: 6.75rem; }
+/* Bottom clearance for the floating pill: pill top sits
+   12px + safe-area + 68px above the viewport bottom, so the last
+   content clears it (and its veil) at full scroll. */
+.lsa_shell { padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px)); }
 .lsa_icon {
   width: 21px;
   height: 21px;
@@ -190,6 +194,8 @@
   color: var(--lsa-dim);
   cursor: pointer;
 }
+/* In Settings the gear slot becomes Back (the pill nav hides there). */
+.lsa_settings_back { flex-shrink: 0; }
 .lsa_gear:focus-visible,
 .lsa_btn:focus-visible,
 .lsa_toggle:focus-visible,
@@ -836,20 +842,63 @@
   color: var(--lsa-navy-text);
 }
 
-/* Fixed bottom tab bar (approved reference navigation). */
-.lsa_tabbar {
+/* Floating pill nav — LLT/LWVD geometry and treatment (as TPC copied
+   it 2026-12-10), in LSA tokens: near-full-width pill
+   min(calc(100vw - 32px), 398px), bottom calc(12px + safe-area),
+   padding 6px, gap 4px, radius 36px, frosted surface at 84% with
+   blur(18px) saturate(150%). The shell is unfiltered and carries the
+   bottom veil (::before); the pill inside carries the frosted blur.
+   The shell must NOT get a backdrop-filter (or isolation/opacity/
+   mask): that makes it a backdrop root and the veil can no longer
+   sample the page behind it. The shell does not render in Settings,
+   so pill and veil hide together. */
+.lsa_tabbar_shell {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 30;
+  width: min(calc(100vw - 32px), 398px);
+  pointer-events: none;
+}
+.lsa_tabbar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 2px;
-  border-top: 1px solid var(--lsa-border);
-  background: var(--lsa-tab-bg);
-  box-shadow: 0 -6px 20px rgb(28 53 90 / 0.06);
-  padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 8px);
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  border: 1px solid var(--lsa-border);
+  border-radius: 36px;
+  background: color-mix(in srgb, var(--lsa-tab-bg) 84%, transparent);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 16%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  padding: 6px;
+  pointer-events: auto;
+}
+:root[data-theme="dark"] .lsa_tabbar {
+  box-shadow: 0 12px 32px rgb(0 0 0 / 30%);
+}
+/* Bottom veil: gradient transparent -> bg 85% (light) / 90% (dark),
+   extending 16px past each side of the shell to the screen edges,
+   backdrop blur(14px) saturate(140%) with the mask fading in from
+   transparent (transparent -> black 55%), so blur and tint ramp up
+   smoothly instead of a sharp line at the pill's top border. */
+.lsa_tabbar_shell::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -16px;
+  top: 0;
+  bottom: calc(-12px - env(safe-area-inset-bottom, 0px));
+  width: calc(100% + 32px);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--lsa-bg) 85%, transparent) 100%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 55%);
+  mask-image: linear-gradient(to bottom, transparent, black 55%);
+  pointer-events: none;
+}
+:root[data-theme="dark"] .lsa_tabbar_shell::before {
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--lsa-bg) 90%, transparent) 100%);
 }
 .lsa_tab {
   display: flex;
@@ -857,9 +906,10 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
+  min-width: 0;
   min-height: 54px;
   border: none;
-  border-radius: 13px;
+  border-radius: 28px;
   background: transparent;
   color: var(--lsa-dim);
   padding: 6px 2px;

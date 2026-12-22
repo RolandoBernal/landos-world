@@ -616,6 +616,8 @@
       storageOk = false;
     }
     let tab = 'week';
+    // Where Back from Settings returns to (the pill nav hides there).
+    let settingsReturn = 'week';
     let outcome = null;
     let loading = false;
     let importing = false;
@@ -1318,11 +1320,13 @@
         </section>`;
     }
 
+    // Settings is not a tab: it opens from the header gear (or a
+    // "Go to Settings" button), the pill hides while it is open, and
+    // the header Back button returns to the tab it was opened from.
     const TABS = [
       { id: 'week', label: 'My week', icon: 'calendar' },
       { id: 'today', label: 'Today', icon: 'sun' },
       { id: 'history', label: 'History', icon: 'history' },
-      { id: 'settings', label: 'Settings', icon: 'gear' },
     ];
 
     function render() {
@@ -1346,7 +1350,9 @@
               <h1 class="lsa_title">Levi’s School Agenda</h1>
               <p class="lsa_brand_sub">Levi’s week at school</p>
             </div>
-            <button type="button" class="lsa_gear" data-lsa-action="open-settings" aria-label="Settings" title="Settings">${icon('gear')}</button>
+            ${tab === 'settings'
+              ? '<button type="button" class="lsa_textbtn lsa_settings_back" data-lsa-action="settings-back">← Back</button>'
+              : `<button type="button" class="lsa_gear" data-lsa-action="open-settings" aria-label="Settings" title="Settings">${icon('gear')}</button>`}
           </header>
           ${statusChipHtml()}
           ${notice ? `<p class="lsa_notice lsa_notice--${noticeKind}" role="status">${escapeHtml(notice)}</p>` : ''}
@@ -1354,13 +1360,16 @@
           <input type="file" id="lsa-import-file" class="lsa_file_input"
             accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             aria-label="Import agenda .docx file" tabindex="-1">
-          <nav class="lsa_tabbar" aria-label="Levi’s School Agenda">
-            ${TABS.map((item) => `
-              <button type="button" class="lsa_tab${tab === item.id ? ' is-active' : ''}"
-                data-lsa-action="tab-${item.id}" aria-current="${tab === item.id ? 'page' : 'false'}">
-                ${icon(item.icon)}<span>${item.label}</span>
-              </button>`).join('')}
-          </nav>
+          ${tab === 'settings' ? '' : `
+          <div class="lsa_tabbar_shell">
+            <nav class="lsa_tabbar" aria-label="Levi’s School Agenda">
+              ${TABS.map((item) => `
+                <button type="button" class="lsa_tab${tab === item.id ? ' is-active' : ''}"
+                  data-lsa-action="tab-${item.id}" aria-current="${tab === item.id ? 'page' : 'false'}">
+                  ${icon(item.icon)}<span>${item.label}</span>
+                </button>`).join('')}
+            </nav>
+          </div>`}
         </div>`;
       if (focusedId === 'lsa-source-url') {
         document.getElementById('lsa-source-url')?.focus({ preventScroll: true });
@@ -1445,14 +1454,24 @@
       const button = event.target.closest('[data-lsa-action]');
       if (!button) return;
       const action = button.dataset.lsaAction;
-      if (action.startsWith('tab-')) {
+      if (action.startsWith('tab-') && TABS.some((item) => item.id === action.slice(4))) {
         tab = action.slice(4);
         if (tab !== 'history') historyIndex = null;
         setNotice('');
         render();
         root.scrollIntoView({ block: 'start' });
       }
-      if (action === 'open-settings') { tab = 'settings'; render(); }
+      if (action === 'open-settings') {
+        if (tab !== 'settings') settingsReturn = tab;
+        tab = 'settings';
+        render();
+      }
+      if (action === 'settings-back') {
+        tab = settingsReturn;
+        setNotice('');
+        render();
+        root.scrollIntoView({ block: 'start' });
+      }
       if (action === 'go-today') { tab = 'today'; setNotice(''); render(); }
       if (action === 'select-day') {
         selectedDay = button.dataset.lsaDay;
