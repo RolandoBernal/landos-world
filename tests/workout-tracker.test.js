@@ -319,7 +319,7 @@ test('every LWWT runtime file is in the allowlist and the service worker precach
     'fonts/barlow-condensed-OFL.txt',
   ]);
   for (const file of Object.values(app.ILLUSTRATIONS)) runtimeFiles.add(`assets/workout-tracker/${file}`);
-  assert.equal(runtimeFiles.size, 36);
+  assert.equal(runtimeFiles.size, 46);
   for (const file of runtimeFiles) {
     assert.ok(fs.existsSync(path.join(projectRoot, file)), `missing file ${file}`);
     assert.ok(allowlist.includes(`'${file}'`), `allowlist missing ${file}`);
@@ -664,27 +664,48 @@ test('workout tracker styles use the vendored local font only', () => {
   assert.ok(!css.includes('fonts.gstatic.com'));
 });
 
-test('per-hand / per-side conventions cover template exercises and double volume', () => {
+test('total / per-side conventions cover template exercises; volume doubles only per-side reps', () => {
   const app = loadModule();
   const templateNames = new Set(app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])));
-  const perHand = ['Dumbbell bench press', 'Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row', "Farmer's carry"];
-  const perSide = ['One-arm dumbbell row', 'Cable Pallof press', 'Band Pallof press', 'Bulgarian split squat', 'Weighted step-up', 'Walking lunges', 'Reverse lunges'];
-  for (const name of perHand) {
+  const total = ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Double kettlebell deadlift', 'Dumbbell bench press', 'RDL row', 'Curl to press', "Farmer's carry"];
+  const perSide = ['One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise', 'Bulgarian split squat', 'Angled dumbbell press', 'Gorilla row', 'Weighted step-up'];
+  for (const name of total) {
     assert.ok(templateNames.has(name), `${name} must be a template exercise`);
-    assert.equal(app.exerciseConvention(name), 'per-hand');
-    assert.equal(app.volumeMultiplier(name), 2);
+    assert.equal(app.exerciseConvention(name), 'total');
+    assert.equal(app.isTotalLoad(name), true);
+    assert.equal(app.volumeMultiplier(name), 1);
   }
   for (const name of perSide) {
     assert.ok(templateNames.has(name), `${name} must be a template exercise`);
     assert.equal(app.exerciseConvention(name), 'per-side');
     assert.equal(app.volumeMultiplier(name), 2);
   }
+  // Legacy history names flip to total too (Chief, 2026-12-21: he always
+  // logged the combined total, never per-hand), even though they left
+  // the templates. Stored numbers are untouched; labels/volume correct.
+  for (const name of ['Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row']) {
+    assert.equal(app.exerciseConvention(name), 'total', name);
+    assert.equal(app.volumeMultiplier(name), 1, name);
+  }
+  for (const name of ['Cable Pallof press', 'Band Pallof press', 'Walking lunges', 'Reverse lunges']) {
+    assert.equal(app.exerciseConvention(name), 'per-side', name);
+    assert.equal(app.volumeMultiplier(name), 2, name);
+  }
   // Barbell / single-implement work keeps the plain convention.
-  for (const name of ['Barbell back squat', 'Goblet squat', 'Kettlebell swing', 'Lat pulldown', 'Chest-supported row']) {
+  for (const name of ['Barbell back squat', 'Goblet squat', 'Dead-stop goblet squat', 'Kettlebell swing', 'Nordic curl (eccentric)', 'Lat pulldown', 'Chest-supported row']) {
     assert.equal(app.exerciseConvention(name), null, name);
     assert.equal(app.volumeMultiplier(name), 1, name);
   }
-  // Volume counts both dumbbells / both sides; stored loads untouched.
+  // Two-dumbbell per-side lifts: load is the combined total, reps per
+  // side, so volume doubles for both sides only.
+  for (const name of ['Bulgarian split squat', 'Weighted step-up', 'Walking lunges', 'Reverse lunges']) {
+    assert.equal(app.isTotalLoad(name), true, name);
+    assert.equal(app.conventionHint(name), 'Log total lb, both dumbbells — reps per side.', name);
+  }
+  assert.equal(app.conventionHint('Double kettlebell front squat'), 'Log total lb — 70 means two 35s.');
+  assert.equal(app.conventionHint('One-arm dumbbell row'), 'Reps per side — one set = both sides done.');
+  assert.equal(app.conventionHint('Barbell back squat'), null);
+  // Volume: total load x reps (x2 only for per-side reps); stored loads untouched.
   const session = makeSession({
     exercises: [
       { name: 'Incline dumbbell press', order: 0, sets: [{ setNumber: 1, done: true, loadLb: 30, reps: 10, minutes: null, watts: null, rpe: null }] },
@@ -692,8 +713,8 @@ test('per-hand / per-side conventions cover template exercises and double volume
       { name: 'Barbell back squat', order: 2, sets: [{ setNumber: 1, done: true, loadLb: 100, reps: 5, minutes: null, watts: null, rpe: null }] },
     ],
   });
-  assert.equal(app.summarizeSession(session).totalVolume, 30 * 10 * 2 + 40 * 10 * 2 + 100 * 5);
-  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].volume, 600);
+  assert.equal(app.summarizeSession(session).totalVolume, 30 * 10 + 40 * 10 * 2 + 100 * 5);
+  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].volume, 300);
   assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].bestLoad, 30);
   assert.equal(session.exercises[0].sets[0].loadLb, 30);
 });
@@ -701,8 +722,9 @@ test('per-hand / per-side conventions cover template exercises and double volume
 test('last-time hint names the convention', () => {
   const app = loadModule();
   const last = { date: '2026-12-15', sets: [{ loadLb: 30, reps: 10, rpe: null }, { loadLb: 30, reps: 9, rpe: null }] };
-  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb ×2 × 10,9/);
+  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb total × 10,9/);
   assert.match(app.fmtLast(last, 'One-arm dumbbell row'), /30 lb × 10,9\/side/);
+  assert.match(app.fmtLast(last, 'Weighted step-up'), /30 lb total × 10,9\/side/);
   assert.match(app.fmtLast(last, 'Barbell back squat'), /30 lb × 10,9 ·/);
 });
 
@@ -774,4 +796,26 @@ test('unchanged feeling selection preserves the original legacy string at the 60
     app.feelingForSave({ sessionId: null, feeling: 'Steady,Solid', originalFeeling: null }),
     'Solid, Steady',
   );
+});
+
+test('templates are the kettlebell-forward home program, bikes untouched', () => {
+  const app = loadModule();
+  const names = (id) => [...app.TEMPLATES.find((t) => t.id === id).exercises.map((e) => e.home)];
+  assert.deepEqual(names('A'), ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Dumbbell bench press', 'One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise']);
+  assert.deepEqual(names('B'), ['Double kettlebell deadlift', 'Bulgarian split squat', 'Angled dumbbell press', 'Gorilla row', 'Nordic curl (eccentric)', "Farmer's carry"]);
+  assert.deepEqual(names('C'), ['Kettlebell swing', 'Dead-stop goblet squat', 'RDL row', 'Curl to press', 'Weighted step-up']);
+  // No banned work anywhere in the templates.
+  const all = app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])).join(' ');
+  assert.doesNotMatch(all, /Pallof|incline|pulldown|dead bug|side plank|clean|uppercut/i);
+  // Every template exercise has guide cues.
+  for (const name of [...names('A'), ...names('B'), ...names('C')]) assert.ok(app.DEMOS[name], name);
+  // Prescriptions: main lifts follow the phase scheme, slots carry the
+  // program rx, deload halves sets / circuit rounds.
+  const tplA = app.TEMPLATES.find((t) => t.id === 'A');
+  assert.equal(app.prescriptionFor('main', 6, 'A', 'Double kettlebell front squat', tplA.exercises[0]).label, '4 × 4–6');
+  assert.equal(app.prescriptionFor('accessory', 6, 'A', 'Suitcase carry', tplA.exercises[4]).label, '3 × 40 m / side');
+  assert.equal(app.prescriptionFor('accessory', 4, 'A', 'Suitcase carry', tplA.exercises[4]).sets, 2);
+  const tplC = app.TEMPLATES.find((t) => t.id === 'C');
+  assert.equal(app.prescriptionFor('circuit', 1, 'C', 'Kettlebell swing', tplC.exercises[0]).sets, 3);
+  assert.equal(app.prescriptionFor('circuit', 4, 'C', 'Kettlebell swing', tplC.exercises[0]).label, '2 easy rounds × 10–12');
 });

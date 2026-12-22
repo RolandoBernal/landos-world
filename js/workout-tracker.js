@@ -62,6 +62,8 @@
 
   const ROTATION = ['A', 'Bike1', 'B', 'Bike2', 'C'];
   const MAIN_LIFTS = [
+    'Double kettlebell front squat',
+    'Double kettlebell deadlift',
     'Barbell back squat',
     'Barbell deadlift',
     'Barbell bench press',
@@ -70,13 +72,20 @@
     'Kettlebell deadlift',
   ];
 
-  // Logging conventions (Chief, 2026-12-18): two-dumbbell exercises log
-  // the weight in EACH hand (30 = two 30s); unilateral exercises log the
-  // single weight and reps PER SIDE, one logged set = both sides done
-  // (the weaker side's reps when they differ). Volume counts both
-  // dumbbells / both sides. Stored loads are never rewritten — entries
-  // logged before this convention keep their numbers exactly as entered.
-  const PER_HAND_EXERCISES = new Set([
+  // Logging conventions (Chief, 2026-12-21): two-implement exercises log
+  // the TOTAL of both sides (70 = two 35s) — how Chief has always logged;
+  // he never logged per-hand. Unilateral exercises log the single weight
+  // and reps PER SIDE, one logged set = both sides done (the weaker
+  // side's reps when they differ); the two-dumbbell per-side lifts
+  // (Bulgarian, step-up, lunges) log the combined total load with reps
+  // per side. Volume = total load x reps, doubled only for per-side
+  // reps (both sides). Stored loads are never rewritten.
+  const TOTAL_EXERCISES = new Set([
+    'Double kettlebell front squat',
+    'Double kettlebell Romanian deadlift',
+    'Double kettlebell deadlift',
+    'RDL row',
+    'Curl to press',
     'Dumbbell bench press',
     'Dumbbell overhead press',
     'Incline dumbbell press',
@@ -85,6 +94,10 @@
     "Farmer's carry",
   ]);
   const PER_SIDE_EXERCISES = new Set([
+    'Suitcase carry',
+    'Single-leg calf raise',
+    'Angled dumbbell press',
+    'Gorilla row',
     'One-arm dumbbell row',
     'Cable Pallof press',
     'Band Pallof press',
@@ -93,8 +106,21 @@
     'Walking lunges',
     'Reverse lunges',
   ]);
-  const exerciseConvention = (name) => (PER_HAND_EXERCISES.has(name) ? 'per-hand' : PER_SIDE_EXERCISES.has(name) ? 'per-side' : null);
-  const volumeMultiplier = (name) => (exerciseConvention(name) ? 2 : 1);
+  const TOTAL_LOAD_PER_SIDE_EXERCISES = new Set([
+    'Bulgarian split squat',
+    'Weighted step-up',
+    'Walking lunges',
+    'Reverse lunges',
+  ]);
+  const exerciseConvention = (name) => (TOTAL_EXERCISES.has(name) ? 'total' : PER_SIDE_EXERCISES.has(name) ? 'per-side' : null);
+  const isTotalLoad = (name) => TOTAL_EXERCISES.has(name) || TOTAL_LOAD_PER_SIDE_EXERCISES.has(name);
+  const volumeMultiplier = (name) => (exerciseConvention(name) === 'per-side' ? 2 : 1);
+  const conventionHint = (name) => {
+    if (exerciseConvention(name) === 'total') return 'Log total lb — 70 means two 35s.';
+    if (TOTAL_LOAD_PER_SIDE_EXERCISES.has(name)) return 'Log total lb, both dumbbells — reps per side.';
+    if (exerciseConvention(name) === 'per-side') return 'Reps per side — one set = both sides done.';
+    return null;
+  };
 
   // Rest timer: ONE duration for every set (Chief, 2026-12-18), chosen
   // in Settings and kept on this device. Default 1:30 — the old
@@ -108,44 +134,51 @@
   const isFreeRide = (id) => id === 'FreeRide';
   const isRideTemplate = (id) => isBikeTemplate(id) || id === 'FreeRide';
 
+  // Kettlebell-forward home program (Chief, 2026-12-21): Day A/B keep
+  // the heavy squat/hinge/single-leg spine, Day C is a KB circuit.
+  // No direct ab work, no Pallof/incline/pulldown (no anchor or bar at
+  // home), nothing ballistic, pressing slow and neutral-grip. The
+  // gym/home slots carry the same exercise now — the program is
+  // home-only; the place toggle still records where it happened.
+  // `rx` is the exercise's own prescription from the program doc;
+  // main lifts follow the phase scheme instead.
   const TEMPLATES = [
     {
       id: 'A',
       title: 'Squat + Push',
-      focus: 'Squat main lift, hinge accessory, push, row, core, calves',
+      focus: 'Front squat main lift, hinge accessory, press, row, carry, calves',
       exercises: [
-        { slot: 'Squat — main lift', role: 'main', gym: 'Barbell back squat', home: 'Goblet squat' },
-        { slot: 'Hinge accessory', role: 'accessory', gym: 'Barbell Romanian deadlift', home: 'Kettlebell Romanian deadlift' },
-        { slot: 'Press', role: 'accessory', gym: 'Barbell bench press', home: 'Dumbbell bench press' },
-        { slot: 'Row', role: 'accessory', gym: 'One-arm dumbbell row', home: 'One-arm dumbbell row' },
-        { slot: 'Core', role: 'core', gym: 'Cable Pallof press', home: 'Band Pallof press' },
-        { slot: 'Calves', role: 'accessory', gym: 'Standing calf raise', home: 'Standing calf raise', note: 'Slow 3-second lower' },
+        { slot: 'Squat — main lift', role: 'main', gym: 'Double kettlebell front squat', home: 'Double kettlebell front squat', note: '35s racked at shoulders — progress with pauses/tempo' },
+        { slot: 'Hinge accessory', role: 'accessory', gym: 'Double kettlebell Romanian deadlift', home: 'Double kettlebell Romanian deadlift', rx: { sets: 3, reps: 9, label: '3 × 8–10', rpeLabel: 'RPE 7–8' } },
+        { slot: 'Press', role: 'accessory', gym: 'Dumbbell bench press', home: 'Dumbbell bench press', note: 'Neutral grip, elbows ~45°, slow — floor press if bench bothers shoulders', rx: { sets: 3, reps: 9, label: '3 × 8–10', rpeLabel: 'RPE 7–8' } },
+        { slot: 'Row', role: 'accessory', gym: 'One-arm dumbbell row', home: 'One-arm dumbbell row', note: 'Bench-supported', rx: { sets: 3, reps: 9, label: '3 × 8–10 / side', rpeLabel: 'RPE 7–8' } },
+        { slot: 'Carry', role: 'carry', gym: 'Suitcase carry', home: 'Suitcase carry', note: '35 lb KB, walk tall, no leaning', rx: { sets: 3, reps: null, label: '3 × 40 m / side', rpeLabel: 'Walk tall' } },
+        { slot: 'Calves', role: 'accessory', gym: 'Single-leg calf raise', home: 'Single-leg calf raise', note: 'On a step, slow 3-second lower', rx: { sets: 2, reps: 11, label: '2 × 10–12 / side', rpeLabel: 'RPE 7–8' } },
       ],
     },
     {
       id: 'B',
       title: 'Hinge + Single-Leg',
-      focus: 'Deadlift main lift, single-leg strength, press, pull, hamstrings, carry',
+      focus: 'Deadlift main lift, single-leg strength, angled press, row, hamstrings, carry',
       exercises: [
-        { slot: 'Deadlift — main lift', role: 'main', gym: 'Barbell deadlift', home: 'Kettlebell deadlift' },
-        { slot: 'Single-leg', role: 'accessory', gym: 'Bulgarian split squat', home: 'Bulgarian split squat' },
-        { slot: 'Press', role: 'accessory', gym: 'Barbell overhead press', home: 'Dumbbell overhead press' },
-        { slot: 'Pull', role: 'accessory', gym: 'Lat pulldown', home: 'Band pulldown' },
-        { slot: 'Hamstrings', role: 'nordic', gym: 'Nordic curl (eccentric)', home: 'Nordic curl (eccentric)', note: 'Lower 3–5 sec, catch, push back up' },
-        { slot: 'Carry', role: 'carry', gym: "Farmer's carry", home: "Farmer's carry", note: 'Heaviest dumbbells you have' },
+        { slot: 'Deadlift — main lift', role: 'main', gym: 'Double kettlebell deadlift', home: 'Double kettlebell deadlift', note: 'Slow eccentrics — deficit on a step when it gets easy' },
+        { slot: 'Single-leg', role: 'accessory', gym: 'Bulgarian split squat', home: 'Bulgarian split squat', note: 'Rear foot on bench, 25s building to 40s', rx: { sets: 3, reps: 7, label: '3 × 6–8 / side', rpeLabel: 'RPE 7–8' } },
+        { slot: 'Press', role: 'accessory', gym: 'Angled dumbbell press', home: 'Angled dumbbell press', note: 'Half-kneeling, press up and forward ~45°, never straight overhead — slow', rx: { sets: 3, reps: 9, label: '3 × 8–10 / side', rpeLabel: 'RPE 7–8' } },
+        { slot: 'Row', role: 'accessory', gym: 'Gorilla row', home: 'Gorilla row', note: 'KBs on the floor, hinge, row alternating', rx: { sets: 3, reps: 9, label: '3 × 8–10 / side', rpeLabel: 'RPE 7–8' } },
+        { slot: 'Hamstrings', role: 'nordic', gym: 'Nordic curl (eccentric)', home: 'Nordic curl (eccentric)', note: 'Lower 3–5 sec, catch, push back up — or towel slider leg curls', rx: { sets: 2, reps: 5, label: '2 × 4–6 · 3–5 sec lower', rpeLabel: 'Control' } },
+        { slot: 'Carry', role: 'carry', gym: "Farmer's carry", home: "Farmer's carry", note: '35 lb KBs or 40 lb DBs', rx: { sets: 3, reps: null, label: '3 × 40 m', rpeLabel: 'Walk tall' } },
       ],
     },
     {
       id: 'C',
-      title: 'Power + Complete-Body',
-      focus: 'Power first when fresh, step-ups, lunges, press, row, core circuit',
+      title: 'Kettlebell Circuit',
+      focus: '3–4 rounds, station to station, 90 seconds between rounds — form over speed',
       exercises: [
-        { slot: 'Power', role: 'power', gym: 'Kettlebell swing', home: 'Kettlebell swing', note: 'Phase 1: skip this slot and start with step-ups' },
-        { slot: 'Step-up', role: 'accessory', gym: 'Weighted step-up', home: 'Weighted step-up' },
-        { slot: 'Lunge pattern', role: 'accessory', gym: 'Walking lunges', home: 'Reverse lunges' },
-        { slot: 'Press', role: 'accessory', gym: 'Incline dumbbell press', home: 'Dumbbell floor press' },
-        { slot: 'Row', role: 'accessory', gym: 'Chest-supported row', home: 'Bent-over dumbbell row' },
-        { slot: 'Core circuit', role: 'core', gym: 'Core circuit — dead bug / side plank / suitcase carry', home: 'Core circuit — dead bug / side plank / suitcase carry' },
+        { slot: 'Circuit', role: 'circuit', gym: 'Kettlebell swing', home: 'Kettlebell swing', note: '35 lb — hips do the work, arms are hooks', rx: { sets: 3, reps: 11, label: '3–4 rounds × 10–12', rpeLabel: 'Form over speed' } },
+        { slot: 'Circuit', role: 'circuit', gym: 'Dead-stop goblet squat', home: 'Dead-stop goblet squat', note: 'KB by the horns, set it down every rep, pick it up slow', rx: { sets: 3, reps: 9, label: '3–4 rounds × 8–10', rpeLabel: 'Form over speed' } },
+        { slot: 'Circuit', role: 'circuit', gym: 'RDL row', home: 'RDL row', note: 'Hinge, row, stand — double KB', rx: { sets: 3, reps: 11, label: '3–4 rounds × 10–12', rpeLabel: 'Form over speed' } },
+        { slot: 'Circuit', role: 'circuit', gym: 'Curl to press', home: 'Curl to press', note: '10 lb DBs, slow press — the press sets the weight', rx: { sets: 3, reps: 9, label: '3–4 rounds × 8–10', rpeLabel: 'Slow press' } },
+        { slot: 'Circuit', role: 'circuit', gym: 'Weighted step-up', home: 'Weighted step-up', note: 'Bench or sturdy step, dumbbells in hand', rx: { sets: 3, reps: 6, label: '3–4 rounds × 6 / side', rpeLabel: 'Form over speed' } },
       ],
     },
   ];
@@ -177,17 +210,9 @@
     return { name: 'Transition', short: 'Transition', mainPrescription: 'Keep loads, cut volume in half' };
   }
 
-  function prescriptionFor(role, week, templateId, exerciseName = '') {
+  function prescriptionFor(role, week, templateId, exerciseName = '', templateExercise = null) {
     const phase = phaseForWeek(week).name;
     const isDeload = phase === 'Deload';
-    if (phase === 'Foundation' && role === 'accessory') {
-      if (/romanian deadlift|bench press/i.test(exerciseName)) {
-        return { sets: 3, reps: 9, label: '3 × 8–10', rpeLabel: 'RPE 6–7' };
-      }
-      if (/calf raise/i.test(exerciseName)) {
-        return { sets: 2, reps: 10, label: '2–3 × 8–12', rpeLabel: 'RPE 7–8' };
-      }
-    }
     if (role === 'main') {
       if (phase === 'Foundation') return { sets: 3, reps: 8, label: '3 × 8–10', rpeLabel: 'RPE 6–7' };
       if (isDeload) return { sets: 2, reps: 8, label: '2 × 8 · ~60% load', rpeLabel: 'Easy' };
@@ -195,13 +220,17 @@
       if (phase === 'Strength + Power') return { sets: 3, reps: 4, label: '3 × 3–5', rpeLabel: 'RPE 8' };
       return { sets: 2, reps: 5, label: '2 × 5 · keep loads', rpeLabel: 'RPE 7–8' };
     }
-    if (role === 'power') {
-      if (phase === 'Foundation' && templateId === 'C') return { sets: 0, reps: null, label: 'Skip in Phase 1', rpeLabel: '—' };
-      return { sets: 4, reps: 7, label: '4 × 6–8 · explosive', rpeLabel: 'Full recovery' };
+    // Every non-main slot carries its program prescription on the
+    // template. Deload weeks halve the sets (Day C: 2 easy rounds);
+    // Phase 3 trims accessories to 2 sets. Circuit rounds stay 3.
+    const rx = templateExercise?.rx;
+    if (rx) {
+      if (isDeload) return { ...rx, sets: 2, label: role === 'circuit' ? rx.label.replace('3–4 rounds', '2 easy rounds') : rx.label.replace(/^\d+/, '2'), rpeLabel: 'Easy' };
+      if (phase === 'Strength + Power' && role === 'accessory' && rx.sets > 2) {
+        return { ...rx, sets: 2, label: rx.label.replace(/^\d+/, '2') };
+      }
+      return { ...rx };
     }
-    if (role === 'nordic') return { sets: 3, reps: 4, label: '3 × 3–5 · 3–5 sec lower', rpeLabel: 'Control' };
-    if (role === 'carry') return { sets: 3, reps: null, label: '3 walks', rpeLabel: 'Heaviest DBs' };
-    if (role === 'core') return { sets: 3, reps: 10, label: '2–3 × 8–12 / side', rpeLabel: 'RPE 7–8' };
     if (isDeload) return { sets: 2, reps: 8, label: '2 × 8 · ~60% load', rpeLabel: 'Easy' };
     if (phase === 'Strength + Power') return { sets: 2, reps: 9, label: '2 × 8–10', rpeLabel: 'RPE 7–8' };
     return { sets: 3, reps: 10, label: '3 × 8–12', rpeLabel: 'RPE 7–8' };
@@ -344,7 +373,17 @@
     "Chest-supported row": "chest-supported-row.webp",
     "Bent-over dumbbell row": "bent-over-dumbbell-row.webp",
     "Nordic curl (eccentric)": "nordic-curl.webp",
-    "Core circuit — dead bug / side plank / suitcase carry": "core-circuit-dead-bug.webp"
+    "Core circuit — dead bug / side plank / suitcase carry": "core-circuit-dead-bug.webp",
+    "Double kettlebell front squat": "double-kettlebell-front-squat.webp",
+    "Double kettlebell Romanian deadlift": "double-kettlebell-romanian-deadlift.webp",
+    "Suitcase carry": "suitcase-carry.webp",
+    "Single-leg calf raise": "single-leg-calf-raise.webp",
+    "Double kettlebell deadlift": "double-kettlebell-deadlift.webp",
+    "Angled dumbbell press": "angled-dumbbell-press.webp",
+    "Gorilla row": "gorilla-row.webp",
+    "Dead-stop goblet squat": "dead-stop-goblet-squat.webp",
+    "RDL row": "rdl-row.webp",
+    "Curl to press": "curl-to-press.webp"
   };
   const MOTION_GUIDES = {
     "Barbell back squat": {
@@ -482,10 +521,140 @@
       "imgW": 1200,
       "imgH": 2100
     },
+    "Double kettlebell front squat": {
+      "cues": [
+        "35s racked at your shoulders, elbows tucked, brace hard",
+        "Sit down between your heels, torso tall, knees over toes",
+        "Drive the floor away — progress with pauses and slow lowering"
+      ],
+      "mistake": "Letting the bells pull you forward and rounding over"
+    },
+    "Double kettlebell Romanian deadlift": {
+      "cues": [
+        "Soft knees, push your hips back like closing a door",
+        "Bells slide down your thighs, lats tight, back flat",
+        "Stop when hips stop moving back, then stand tall"
+      ],
+      "mistake": "Squatting it down or rounding the lower back"
+    },
+    "Suitcase carry": {
+      "cues": [
+        "One 35 lb bell, stand tall and level — no leaning away",
+        "Ribs stacked over hips, free arm quiet at your side",
+        "Walk the full distance, then switch sides"
+      ],
+      "mistake": "Leaning or shrugging toward the bell"
+    },
+    "Single-leg calf raise": {
+      "cues": [
+        "Ball of one foot on a step, full stretch at the bottom",
+        "Rise straight up, pause at the top",
+        "Slow 3-second lower on every rep, then switch sides"
+      ],
+      "mistake": "Bouncing out of the bottom stretch"
+    },
+    "Double kettlebell deadlift": {
+      "cues": [
+        "Bells between your feet, hinge down and grip hard, big brace",
+        "Drive through the floor, hips and chest rising together",
+        "Lower slowly — stand on a step for a deficit when it gets easy"
+      ],
+      "mistake": "Squatting the bells up instead of hinging"
+    },
+    "Angled dumbbell press": {
+      "cues": [
+        "Half-kneeling, dumbbell at shoulder height, neutral grip",
+        "Press up and forward at about 45° — never straight overhead",
+        "Slow both ways, ribs down, glute of the kneeling leg on"
+      ],
+      "mistake": "Pressing straight up or arching your back to finish"
+    },
+    "Gorilla row": {
+      "cues": [
+        "Bells on the floor, hinge with a flat back, brace hard",
+        "Row one bell to your hip while the other stays planted",
+        "Alternate sides without twisting or standing up"
+      ],
+      "mistake": "Rotating your torso to heave each bell up"
+    },
+    "Dead-stop goblet squat": {
+      "cues": [
+        "Hold the bell by the horns tight to your chest",
+        "Squat down and set the bell on the floor every rep",
+        "Pick it up slow and stand — no clean, shoulders stay quiet"
+      ],
+      "mistake": "Bouncing out of the bottom instead of a dead stop"
+    },
+    "RDL row": {
+      "cues": [
+        "Hinge with soft knees, bells sliding down your thighs",
+        "Row both bells to your lower ribs at the bottom",
+        "Stand tall to finish each rep"
+      ],
+      "mistake": "Rounding your back or standing up through the row"
+    },
+    "Curl to press": {
+      "cues": [
+        "10 lb dumbbells — the press sets the weight",
+        "Curl with control, then press slowly, neutral grip",
+        "Lower the same way: press down first, then uncurl"
+      ],
+      "mistake": "Swinging the curl or rushing the press"
+    },
     "Core circuit — dead bug / side plank / suitcase carry": {
       "split": 0.5025,
       "imgW": 1200,
       "imgH": 1214
+    },
+    "Double kettlebell front squat": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Double kettlebell Romanian deadlift": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Suitcase carry": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Single-leg calf raise": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Double kettlebell deadlift": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Angled dumbbell press": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Gorilla row": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Dead-stop goblet squat": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "RDL row": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Curl to press": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
     }
   };
   const DEMOS = {
@@ -651,7 +820,7 @@
     },
     "Farmer's carry": {
       "cues": [
-        "Heaviest dumbbells you have, stand tall",
+        "35 lb kettlebells or 40 lb dumbbells, stand tall",
         "Shoulders down and back, ribs stacked over hips",
         "Short, quick steps — walk like you're late, not leaning"
       ],
@@ -704,6 +873,86 @@
         "Elbows at about 45° from your torso"
       ],
       "mistake": "Slamming your elbows into the floor between reps"
+    },
+    "Double kettlebell front squat": {
+      "cues": [
+        "35s racked at your shoulders, elbows tucked, brace hard",
+        "Sit down between your heels, torso tall, knees over toes",
+        "Drive the floor away — progress with pauses and slow lowering"
+      ],
+      "mistake": "Letting the bells pull you forward and rounding over"
+    },
+    "Double kettlebell Romanian deadlift": {
+      "cues": [
+        "Soft knees, push your hips back like closing a door",
+        "Bells slide down your thighs, lats tight, back flat",
+        "Stop when hips stop moving back, then stand tall"
+      ],
+      "mistake": "Squatting it down or rounding the lower back"
+    },
+    "Suitcase carry": {
+      "cues": [
+        "One 35 lb bell, stand tall and level — no leaning away",
+        "Ribs stacked over hips, free arm quiet at your side",
+        "Walk the full distance, then switch sides"
+      ],
+      "mistake": "Leaning or shrugging toward the bell"
+    },
+    "Single-leg calf raise": {
+      "cues": [
+        "Ball of one foot on a step, full stretch at the bottom",
+        "Rise straight up, pause at the top",
+        "Slow 3-second lower on every rep, then switch sides"
+      ],
+      "mistake": "Bouncing out of the bottom stretch"
+    },
+    "Double kettlebell deadlift": {
+      "cues": [
+        "Bells between your feet, hinge down and grip hard, big brace",
+        "Drive through the floor, hips and chest rising together",
+        "Lower slowly — stand on a step for a deficit when it gets easy"
+      ],
+      "mistake": "Squatting the bells up instead of hinging"
+    },
+    "Angled dumbbell press": {
+      "cues": [
+        "Half-kneeling, dumbbell at shoulder height, neutral grip",
+        "Press up and forward at about 45° — never straight overhead",
+        "Slow both ways, ribs down, glute of the kneeling leg on"
+      ],
+      "mistake": "Pressing straight up or arching your back to finish"
+    },
+    "Gorilla row": {
+      "cues": [
+        "Bells on the floor, hinge with a flat back, brace hard",
+        "Row one bell to your hip while the other stays planted",
+        "Alternate sides without twisting or standing up"
+      ],
+      "mistake": "Rotating your torso to heave each bell up"
+    },
+    "Dead-stop goblet squat": {
+      "cues": [
+        "Hold the bell by the horns tight to your chest",
+        "Squat down and set the bell on the floor every rep",
+        "Pick it up slow and stand — no clean, shoulders stay quiet"
+      ],
+      "mistake": "Bouncing out of the bottom instead of a dead stop"
+    },
+    "RDL row": {
+      "cues": [
+        "Hinge with soft knees, bells sliding down your thighs",
+        "Row both bells to your lower ribs at the bottom",
+        "Stand tall to finish each rep"
+      ],
+      "mistake": "Rounding your back or standing up through the row"
+    },
+    "Curl to press": {
+      "cues": [
+        "10 lb dumbbells — the press sets the weight",
+        "Curl with control, then press slowly, neutral grip",
+        "Lower the same way: press down first, then uncurl"
+      ],
+      "mistake": "Swinging the curl or rushing the press"
     },
     "Core circuit — dead bug / side plank / suitcase carry": {
       "cues": [
@@ -1424,7 +1673,7 @@
     const reps = last.sets.map((s) => (s.reps == null ? '—' : String(s.reps))).join(',');
     const rpes = last.sets.map((s) => s.rpe).filter((r) => r != null);
     const rpeTxt = rpes.length ? ` @ RPE ${Math.max(...rpes)}` : '';
-    const handTxt = convention === 'per-hand' ? ' ×2' : '';
+    const handTxt = isTotalLoad(exerciseName) ? ' total' : '';
     const sideTxt = convention === 'per-side' ? '/side' : '';
     const loadTxt = sameLoad && loads[0] != null ? `${loads[0]} lb${handTxt}` : last.sets.map((s) => `${s.loadLb ?? '—'}${s.loadLb != null ? handTxt : ''}×${s.reps ?? '—'}${sideTxt}`).join(', ');
     return sameLoad ? `Last: ${loadTxt} × ${reps}${sideTxt}${rpeTxt} · ${prettyDate(last.date)}` : `Last: ${loadTxt}${rpeTxt} · ${prettyDate(last.date)}`;
@@ -1590,7 +1839,7 @@
     const tpl = templateById(template);
     const exercises = [];
     for (const ex of tpl.exercises) {
-      const rx = prescriptionFor(ex.role, week, template, exerciseNameFor(ex, place));
+      const rx = prescriptionFor(ex.role, week, template, exerciseNameFor(ex, place), ex);
       if (rx.sets === 0) continue;
       const name = exerciseNameFor(ex, place);
       const last = lastMap.get(name);
@@ -1904,7 +2153,7 @@
       ? (next === 'Bike1'
         ? `${[...new Set(bike1Blocks(tag).filter((b) => b.slot === 'Main set').map((b) => b.label))].join(' ')} Run it in the Wahoo app — it sets the targets — and log it here.`
         : `${bikeBlocksFor('Bike2', week)[0]?.label ?? ''} One steady block on the trainer.`)
-      : `Main lift: ${phaseForWeek(week).mainPrescription}. Accessories 2–3 × 8–12 @ RPE 7–8. Stop 1–3 reps short of failure.`;
+      : `${next === 'C' ? 'Kettlebell circuit: 3–4 rounds, station to station, 90 seconds between rounds. Form over speed.' : `Main lift: ${phaseForWeek(week).mainPrescription}. Accessories as listed @ RPE 7–8.`} Stop 1–3 reps short of failure.`;
     const strengthCard = (t) => `
       <section class="wt_card" aria-label="Day ${t.id} template">
         <div class="wt_card_head">
@@ -1913,7 +2162,7 @@
         </div>
         <ol class="wt_card_list">
           ${t.exercises.map((e, i) => {
-            const rx = prescriptionFor(e.role, week, t.id, exerciseNameFor(e, placeSel));
+            const rx = prescriptionFor(e.role, week, t.id, exerciseNameFor(e, placeSel), e);
             const exName = exerciseNameFor(e, placeSel);
             return `<li class="wt_card_row"><span class="wt_card_ex"><span class="wt_dim">${i + 1}. </span>${esc(exName)}</span>
               <span class="wt_card_meta"><span class="wt_dim">${rx.sets === 0 ? 'Skip · Phase 1' : esc(rx.label)}</span>${guideButton(exName, true)}</span></li>`;
@@ -2094,7 +2343,7 @@
           </div>
           <div class="wt_guide_row">${guideButton(ex.name)}</div>
           ${ex.label ? `<p class="wt_dim_text">${esc(ex.label)}</p>` : ''}
-          ${convention === 'per-hand' ? '<p class="wt_dim_text">Log lb per hand — 30 means two 30s.</p>' : convention === 'per-side' ? '<p class="wt_dim_text">Reps per side — one set = both sides done.</p>' : ''}
+          ${conventionHint(ex.name) ? `<p class="wt_dim_text">${conventionHint(ex.name)}</p>` : ''}
           ${hint ? `<p class="wt_last_hint">${esc(hint)}</p>` : ''}
           <div class="wt_sets">
           ${ex.sets.map((s, si) => `
@@ -2114,7 +2363,7 @@
               </div>` : ''}` : `
               <div class="wt_stepper wt_stepper--grow">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="-5" aria-label="Decrease load for set ${si + 1} of ${esc(ex.name)}">−</button>
-                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${convention === 'per-hand' ? ' per hand' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${convention === 'per-hand' ? 'lb/hand' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
+                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${isTotalLoad(ex.name) ? ' total' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${isTotalLoad(ex.name) ? 'lb total' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="5" aria-label="Increase load for set ${si + 1} of ${esc(ex.name)}">+</button>
               </div>
               <div class="wt_stepper">
@@ -2315,7 +2564,7 @@
           </div>
           <p class="wt_detail_sets">${e.sets.filter((x) => x.done).map((x) => ride
             ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
-            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${exerciseConvention(e.name) === 'per-hand' ? ' ×2' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
+            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${isTotalLoad(e.name) ? ' total' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
         ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
         ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDuration(full.durationMin)}</p>` : ''}
@@ -2385,8 +2634,8 @@
       </label>
       ${first && lastP ? `
       <div class="wt_progress_head">
-        <p class="wt_progress_big">${lastP.bestLoad} <span>lb${exerciseConvention(active) === 'per-hand' ? ' ×2' : ''}</span></p>
-        <p class="wt_dim_text">best load${exerciseConvention(active) === 'per-hand' ? ' per hand' : ''} · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
+        <p class="wt_progress_big">${lastP.bestLoad} <span>lb${isTotalLoad(active) ? ' total' : ''}</span></p>
+        <p class="wt_dim_text">best load${isTotalLoad(active) ? ' total' : ''} · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
       </div>` : ''}
       ${points.length >= 2
         ? `<div class="wt_chart_box" aria-label="Best load chart for ${esc(active)}">${lineChartSvg(points, (p) => p.bestLoad, Math.min(...points.map((p) => p.bestLoad)) - 10, Math.max(...points.map((p) => p.bestLoad)) + 10)}</div>`
@@ -2396,7 +2645,7 @@
         <div class="wt_row wt_row--flat">
           <span class="wt_row_date">${esc(prettyDate(p.date))}</span>
           <span class="wt_row_point">${p.bestLoad != null
-            ? `Best <strong>${p.bestLoad} lb${exerciseConvention(active) === 'per-hand' ? ' ×2' : ''} × ${p.bestSetReps ?? '—'}${exerciseConvention(active) === 'per-side' ? '/side' : ''}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb total`
+            ? `Best <strong>${p.bestLoad} lb${isTotalLoad(active) ? ' total' : ''} × ${p.bestSetReps ?? '—'}${exerciseConvention(active) === 'per-side' ? '/side' : ''}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb volume`
             : 'Bodyweight sets'}</span>
         </div>`).join('')}
       </div>`;
@@ -3139,6 +3388,8 @@
     nextBike1Tag,
     sortSessionsDesc,
     exerciseConvention,
+    isTotalLoad,
+    conventionHint,
     volumeMultiplier,
     FEELINGS,
     feelingTokens,
