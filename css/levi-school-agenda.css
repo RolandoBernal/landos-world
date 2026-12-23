@@ -205,7 +205,6 @@
 .lsa_input:focus-visible,
 .lsa_textbtn:focus-visible,
 .lsa_notes_toggle:focus-visible,
-.lsa_original_link:focus-visible,
 .lsa_history_item:focus-visible {
   outline: 3px solid var(--lsa-accent);
   outline-offset: 2px;
@@ -479,16 +478,10 @@
   background: var(--lsa-accent-ink);
   color: var(--lsa-accent);
 }
-.lsa_original_link {
-  display: inline-flex;
-  align-self: center;
-  align-items: center;
-  min-height: 44px;
-  padding: 6px 12px;
+.lsa_btn--external {
+  border-color: var(--lsa-accent);
+  background: transparent;
   color: var(--lsa-accent);
-  font-size: 14.5px;
-  font-weight: 700;
-  text-decoration: none;
 }
 .lsa_how_btn {
   width: 100%;

@@ -134,7 +134,7 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root).toContainText('3 classes found · 3 chosen for Levi');
     await expect(root).toContainText('last agenda saved on this device');
     expect(requested.some((url) => url.includes('download=1'))).toBe(true);
-    await expect(root.getByRole('link', { name: 'Open the original' }))
+    await expect(root.getByRole('link', { name: 'Open school agenda' }))
       .toHaveAttribute('href', SOURCE_URL);
 
     await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
@@ -143,8 +143,9 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(download).toHaveAttribute('href', `${SOURCE_URL}&download=1`);
     await expect(download).toHaveAttribute('target', '_blank');
     await expect(root.getByRole('button', { name: /Import agenda file/ })).toContainText('2');
-    await expect(root.getByRole('link', { name: 'Open the original' }))
-      .toHaveAttribute('href', SOURCE_URL);
+    const schoolAgenda = root.getByRole('link', { name: 'Open school agenda' });
+    await expect(schoolAgenda).toHaveAttribute('href', SOURCE_URL);
+    await expect(schoolAgenda).toHaveClass(/lsa_btn--external/);
     await expect(root).toContainText('3 of 3 classes chosen for Levi');
     await expect(root.getByRole('heading', { name: 'Science' })).toBeVisible();
     await expect(root.locator('[data-lsa-teacher]').first()).toHaveValue('Ms. Example');
@@ -246,7 +247,7 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root.getByRole('link', { name: 'Download agenda file' })).toBeVisible();
     await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
     await expect(root.getByRole('button', { name: 'Refresh agenda' })).toHaveCount(0);
-    await expect(root.getByRole('link', { name: 'Open the original' })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Open school agenda' })).toBeVisible();
     await expect(root).not.toContainText('Ask Mom or Dad');
     await expect(root).not.toContainText('classes found');
     await expect(root).not.toContainText('Grade Weekly Agenda');
@@ -598,7 +599,7 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
       .toHaveAttribute('href', `${SOURCE_URL}&download=1`);
     await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
     await expect(root.getByRole('button', { name: 'Refresh agenda' })).toHaveCount(0);
-    await expect(root.getByRole('link', { name: 'Open the original' }))
+    await expect(root.getByRole('link', { name: 'Open school agenda' }))
       .toHaveAttribute('href', SOURCE_URL);
 
     await root.locator('#lsa-import-file').setInputFiles({
@@ -691,7 +692,7 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root.getByRole('button', { name: 'Refresh agenda' })).toBeVisible();
     await expect(root.getByRole('link', { name: 'Download agenda file' })).toHaveCount(0);
     await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
-    await expect(root.getByRole('link', { name: 'Open the original' })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Open school agenda' })).toBeVisible();
   });
 
   test('native app downloads through CapacitorHttp, not browser fetch', async ({ page }) => {

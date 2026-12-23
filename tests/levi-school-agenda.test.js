@@ -686,6 +686,9 @@ test('PWA download-then-import and first-open guidance surface', () => {
   assert.match(js, /showPwaDownloadSteps\(\)/);
   assert.match(js, /useDownloadRecovery\(\)/);
   assert.match(js, /Download, then import below/);
+  assert.match(js, /Open school agenda/);
+  assert.doesNotMatch(js, /Open the original/);
+  assert.match(css, /\.lsa_btn--external \{/);
   assert.match(js, /How LSA works/);
   assert.match(js, /Levi’s week, without the giant document/);
   assert.match(js, /A parent adds the agenda link and picks Levi’s classes\. Once\./);

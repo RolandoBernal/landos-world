@@ -71,7 +71,7 @@
     }
   }
 
-  // The pasted link is stored as-is (it is what "Open the original" opens).
+  // The pasted link is stored as-is (it is what "Open school agenda" opens).
   // Credentials in a URL are refused so a password can never be persisted.
   function validateSourceUrl(value) {
     const text = String(value || '').trim();
@@ -602,6 +602,7 @@
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path>',
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m17 8-5-5-5 5M12 3v12"></path>',
     chevron: '<path d="m9 18 6-6-6-6"></path>',
+    external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><path d="M15 3h6v6"></path><path d="m10 14 11-11"></path>',
   };
 
   function icon(name, className = '') {
@@ -778,9 +779,9 @@
 
     // ------------------------------------------------------------ pieces --
 
-    function originalLink(className = 'lsa_btn') {
+    function schoolAgendaLink(className = 'lsa_btn lsa_btn--external') {
       if (!settings.sourceUrl) return '';
-      return `<a class="${className}" href="${escapeHtml(settings.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open the original</a>`;
+      return `<a class="${className}" href="${escapeHtml(settings.sourceUrl)}" target="_blank" rel="noopener noreferrer">${icon('external')}<span>Open school agenda</span></a>`;
     }
 
     function refreshButton(className = 'lsa_btn lsa_btn--primary') {
@@ -801,13 +802,13 @@
     }
 
     function downloadThenImportActions() {
-      return `${downloadButton()}${importButton('lsa_btn', 2)}${originalLink('lsa_original_link')}`;
+      return `${downloadButton()}${importButton('lsa_btn', 2)}${schoolAgendaLink()}`;
     }
 
     function recoveryActions() {
       return useDownloadRecovery()
         ? downloadThenImportActions()
-        : `${refreshButton()}${importButton()}${originalLink()}`;
+        : `${refreshButton()}${importButton()}${schoolAgendaLink()}`;
     }
 
     // The one-line freshness/status chip under the header. Honest in
@@ -875,7 +876,7 @@
             'The agenda saved on this device came from a different link, so it is not '
               + 'shown here and its classes cannot be chosen.',
             'The link may still be correct — school links can open fine in a browser '
-              + 'while refusing to download into an app. “Open the original” still works. '
+              + 'while refusing to download into an app. “Open school agenda” still works. '
               + 'You can also download the agenda file in your browser and import it here.',
           ];
         actions = recoveryActions();
@@ -885,7 +886,7 @@
           ? []
           : [
             'The link may still be correct — school links can open fine in a browser '
-              + 'while refusing to download into an app. “Open the original” still works, '
+              + 'while refusing to download into an app. “Open school agenda” still works, '
               + 'and Refresh agenda tries the download again. You can also download '
               + 'the agenda file in your browser and import it here.',
           ];
@@ -895,7 +896,7 @@
         // with the warning standing, never as a verified week (spec §5).
         title = 'The agenda loaded, but its classes could not be read';
         lines = ['The document format could not be split into days and classes, '
-          + 'so here it is in the teachers’ own order. The original document '
+          + 'so here it is in the teachers’ own order. The school agenda '
           + 'is still one tap away.'];
         actions = recoveryActions();
         const blocks = (outcome.sourceOrder || [])
@@ -927,7 +928,7 @@
       } else if (current.freshness === 'future') {
         lines.push('This agenda is for a coming week — its dates are below.');
       } else if (current.freshness === 'unknown-dates') {
-        lines.push('The week’s dates could not be read, so check the original if this looks old.');
+        lines.push('The week’s dates could not be read, so check the school agenda if this looks old.');
       }
       if (loading) lines.push('Refreshing the agenda…');
       if (!lines.length) return '';
@@ -1037,7 +1038,7 @@
           <div class="lsa_section_head"><h2 class="lsa_card_title" id="lsa-unnamed-title">More from the agenda</h2>${icon('alert')}</div>
           <p class="lsa_dim">Part of this agenda had no class heading, so LSA couldn’t
             tell which class it belongs to. It’s kept here exactly as written —
-            check the original if needed.</p>
+            check the school agenda if needed.</p>
           ${dayGroups}
           ${notesHtml ? `<div class="lsa_source_block">${notesHtml}</div>` : ''}
         </section>`;
@@ -1170,7 +1171,7 @@
           <p class="lsa_hero_text">${escapeHtml(heroText)}</p>
           <div class="lsa_hero_actions">
             ${refreshButton('lsa_btn lsa_btn--mint')}
-            ${originalLink('lsa_btn lsa_btn--hero')}
+            ${schoolAgendaLink('lsa_btn lsa_btn--hero')}
           </div>
         </section>`;
       return `
@@ -1192,7 +1193,7 @@
       const week = state().week;
       const today = todayState(week, now);
       const backToWeek = '<div class="lsa_actions"><button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="tab-week">See My week</button>'
-        + `${originalLink()}</div>`;
+        + `${schoolAgendaLink()}</div>`;
       if (today.kind === 'weekend') {
         const weekendDay = now.toLocaleDateString(undefined, { weekday: 'long' });
         const range = formatWeekRange(week);
@@ -1210,7 +1211,7 @@
         const range = formatWeekRange(week);
         const explanation = today.kind === 'unknown-dates'
           ? 'The agenda’s dates could not be read, so LSA can’t tell which day is today’s. '
-            + 'Check My week or the original document.'
+            + 'Check My week or the school agenda.'
           : `The loaded agenda is for ${range || 'another week'}, so it has no classes for today. `
             + 'LSA never shows another week’s entries as today’s.';
         return `
@@ -1344,7 +1345,7 @@
             + 'classes to choose. The agenda’s content is kept in My week under '
             + '“More from the agenda”, exactly as written.</p>'
           : '<p class="lsa_dim">No classes could be read yet. Refresh the agenda '
-            + 'or import the agenda file. The original document is still one tap '
+            + 'or import the agenda file. The school agenda is still one tap '
             + 'away from My week.</p>';
       } else {
         classesBody = `
@@ -1675,15 +1676,15 @@
               + 'Classes from the previous link are not shown.'
               + (useDownloadRecovery()
                 ? ' Download, then import below.'
-                : ' “Open the original” still works.'), 'error');
+                : ' “Open school agenda” still works.'), 'error');
           } else if (outcome?.status === 'unavailable' || !outcome) {
             setNotice('The link is saved, but the agenda couldn’t be downloaded into the app.'
               + (useDownloadRecovery()
                 ? ' Download, then import below.'
-                : ' “Open the original” still works.'), 'error');
+                : ' “Open school agenda” still works.'), 'error');
           } else {
             setNotice('The link is saved and the agenda loaded, but its classes could not be read. '
-              + '“Open the original” still works.', 'error');
+              + '“Open school agenda” still works.', 'error');
           }
           render();
         });
