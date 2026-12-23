@@ -656,7 +656,7 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root).toContainText('Showing the agenda imported on');
   });
 
-  test('PWA save failure points at download-then-import below', async ({ page }) => {
+  test('PWA save failure points at download-then-import below and forces download=1', async ({ page }) => {
     await mockWeather(page);
     await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
       status: 500, body: 'synthetic failure',
@@ -664,14 +664,20 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await page.goto('/#/levi-school-agenda');
     const root = page.locator('#levi-school-agenda-root');
     await root.getByRole('button', { name: 'Go to Settings' }).click();
-    await root.getByLabel('School agenda link').fill(SOURCE_URL);
+    // A pasted viewer link may explicitly say download=0. Step 1 must
+    // still download the file, while the stored link stays exactly as
+    // pasted so Open school agenda opens the viewer form.
+    const viewerUrl = `${SOURCE_URL}&download=0`;
+    await root.getByLabel('School agenda link').fill(viewerUrl);
     await root.getByRole('button', { name: 'Save and load agenda' }).click();
     await expect(root).toContainText('Download, then import below');
     await expect(root.getByRole('heading', { name: 'Download, then import' })).toBeVisible();
     await expect(root.getByRole('link', { name: 'Download agenda file' }))
       .toHaveAttribute('href', `${SOURCE_URL}&download=1`);
+    await expect(root.getByRole('link', { name: 'Open school agenda' }))
+      .toHaveAttribute('href', viewerUrl);
     const saved = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), SETTINGS_KEY);
-    expect(saved.sourceUrl).toBe(SOURCE_URL);
+    expect(saved.sourceUrl).toBe(viewerUrl);
   });
 
   test('non-SharePoint PWA link keeps Refresh in the unavailable state', async ({ page }) => {

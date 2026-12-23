@@ -76,9 +76,28 @@ test('download URL: SharePoint view links fetch the file, others untouched', () 
     app.downloadUrlFor('https://school.example.sharepoint.com/doc?download=1'),
     'https://school.example.sharepoint.com/doc?download=1',
   );
+  // A saved viewer link may explicitly carry download=0. The derived
+  // download/fetch URL must force the file form without rewriting the
+  // stored link (Open school agenda keeps the pasted URL as-is).
+  assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/doc?e=1&download=0'),
+    'https://school.example.sharepoint.com/doc?e=1&download=1',
+  );
+  assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/doc?download=0&download=0'),
+    'https://school.example.sharepoint.com/doc?download=1',
+  );
+  assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/doc?Download=0'),
+    'https://school.example.sharepoint.com/doc?download=1',
+  );
   assert.equal(
     app.downloadUrlFor('https://example.com/agenda.docx'),
     'https://example.com/agenda.docx',
+  );
+  assert.equal(
+    app.downloadUrlFor('https://example.com/agenda.docx?download=0'),
+    'https://example.com/agenda.docx?download=0',
   );
 });
 

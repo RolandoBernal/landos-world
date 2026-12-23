@@ -93,9 +93,11 @@
 
   // The bulletin link opens Word on the web; the engine needs the .docx
   // itself. SharePoint/OneDrive serve the file when download=1 is present
-  // (verified against the real document in Phase 1), so derive the fetch
-  // URL from the stored link and leave every other host untouched (a direct
-  // .docx link already is the file).
+  // (verified against the real document in Phase 1), so derive the
+  // fetch/download URL from the stored link and leave every other host
+  // untouched (a direct .docx link already is the file). A pasted viewer
+  // link may explicitly carry download=0, so force the value here; the
+  // stored link itself is never rewritten.
   function isSharePointDownloadLink(sourceUrl) {
     let url;
     try {
@@ -116,7 +118,10 @@
     } catch {
       return sourceUrl;
     }
-    if (isSharePointDownloadLink(sourceUrl) && !url.searchParams.has('download')) {
+    if (isSharePointDownloadLink(sourceUrl)) {
+      for (const key of [...url.searchParams.keys()]) {
+        if (key.toLowerCase() === 'download') url.searchParams.delete(key);
+      }
       url.searchParams.set('download', '1');
     }
     return url.toString();
