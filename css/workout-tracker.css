@@ -161,7 +161,25 @@
 .wt_row_main { min-width: 0; }
 .wt_row_title { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.25rem; font-weight: 600; text-transform: uppercase; line-height: 1.15; margin: 0; }
 .wt_row_sub { font-size: 0.875rem; font-weight: 500; margin: 0; }
-.wt_row_meta { font-size: 0.875rem; color: var(--wt-dim); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wt_row_meta { font-size: 0.875rem; color: var(--wt-dim); margin: 0; line-height: 1.45; }
+/* History stat-tile card (Option C): accent bar by session type — amber
+   rides, green strength — title + feeling pill, up to three stat tiles
+   (Time first), then a meta line that wraps instead of truncating. */
+.wt_row--card { display: block; border-left: 5px solid var(--wt-accent); padding: 0.875rem 2rem 0.875rem 1rem; }
+.wt_row--strength { border-left-color: var(--wt-good); }
+.wt_card_top { display: flex; align-items: center; justify-content: space-between; gap: 0.625rem; }
+.wt_row--card .wt_row_title { font-size: 1.625rem; line-height: 1; }
+.wt_feeling_pill { flex-shrink: 0; background: var(--wt-surface2); color: var(--wt-text); border: 1px solid var(--wt-border); border-radius: 999px; padding: 0.125rem 0.625rem; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+.wt_tiles { display: grid; gap: 0.5rem; margin-top: 0.625rem; }
+.wt_tiles--1 { grid-template-columns: 1fr; }
+.wt_tiles--2 { grid-template-columns: repeat(2, 1fr); }
+.wt_tiles--3 { grid-template-columns: repeat(3, 1fr); }
+.wt_tile { background: var(--wt-surface2); border-radius: 0.625rem; padding: 0.4375rem 0.625rem; min-width: 0; }
+.wt_tile_label { font-size: 0.65625rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--wt-dim); margin: 0; }
+/* Light-theme dim on surface2 is 3.95:1 — darken the tile label to AA. */
+:root[data-theme="light"] .wt_tile_label { color: #5c6a60; }
+.wt_tile_value { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.375rem; font-weight: 700; line-height: 1.15; margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wt_card_meta { margin-top: 0.5625rem; }
 .wt_row_stats { flex-shrink: 0; text-align: right; }
 .wt_row_sets { font-size: 0.875rem; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
 .wt_row_vol { font-size: 0.75rem; color: var(--wt-dim); margin: 0; font-variant-numeric: tabular-nums; }
