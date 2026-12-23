@@ -613,6 +613,51 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(await activeChip.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(92, 184, 126)');
   });
 
+  test('Progress survives duplicate exercise names and an empty strength series', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-23T10:00:00') });
+    await openFresh(page);
+    // Imported shape: the same exercise twice in one session, the
+    // weighted sets in the second entry. Progress must aggregate
+    // them, not read the first entry, empty the series, and throw.
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        sessions: [{
+          id: 1, date: '2026-12-22', template: 'A', place: 'home', week: 3, phase: 'Foundation',
+          notes: '', feeling: '', durationMin: 55, bikeTag: null, createdAt: '2026-12-22T00:00:00.000Z',
+          exercises: [
+            { name: 'Double kettlebell front squat', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: 8, minutes: null, watts: null, rpe: null, done: true }] },
+            { name: 'Double kettlebell front squat', order: 1, sets: [{ setNumber: 1, loadLb: 70, reps: 8, minutes: null, watts: null, rpe: null, done: true }] },
+          ],
+        }],
+      }));
+    }, STORAGE_KEY);
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    await expect(root(page)).toContainText('Best set 70 lb total × 8 · Tue, Dec 22');
+
+    // Empty strength series: bodyweight-only work gets no card and
+    // opening Progress still renders the rest of the page.
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        sessions: [{
+          id: 1, date: '2026-12-22', template: 'B', place: 'home', week: 3, phase: 'Foundation',
+          notes: '', feeling: '', durationMin: 40, bikeTag: null, createdAt: '2026-12-22T00:00:00.000Z',
+          exercises: [
+            { name: 'Nordic curl (eccentric)', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: 5, minutes: null, watts: null, rpe: null, done: true }] },
+          ],
+        }],
+      }));
+    }, STORAGE_KEY);
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    await expect(root(page)).toContainText('This Week');
+    await expect(root(page)).not.toContainText('Strength — Best Load');
+  });
+
   test('RPE set input is 16px like Weight so iOS does not auto-zoom on focus', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openFresh(page);

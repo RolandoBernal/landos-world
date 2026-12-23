@@ -263,6 +263,32 @@ test('progress this-week totals sessions, clock time and volume Mon–Sun', () =
   assert.deepEqual([empty.sessions, empty.minutes, empty.volume], [0, 0, 0]);
 });
 
+test('progress points aggregate duplicate exercise entries in one session', () => {
+  const app = loadModule();
+  // Imported data can carry the same exercise name twice in a
+  // session. The first entry here has no load; the weighted work is
+  // in the second. Reading only the first entry emptied the series
+  // and Progress threw on the missing last point.
+  const session = makeSession({
+    exercises: [
+      { name: 'Double kettlebell front squat', slot: 'Squat', order: 1, sets: [{ setNumber: 1, done: true, loadLb: null, reps: 8, minutes: null, watts: null, rpe: null }] },
+      { name: 'Double kettlebell front squat', slot: 'Squat', order: 2, sets: [
+        { setNumber: 1, done: true, loadLb: 60, reps: 8, minutes: null, watts: null, rpe: 7 },
+        { setNumber: 2, done: true, loadLb: 70, reps: 6, minutes: null, watts: null, rpe: 8 },
+      ] },
+    ],
+  });
+  const points = app.getProgressPoints([session], 'Double kettlebell front squat');
+  assert.equal(points.length, 1);
+  assert.equal(points[0].bestLoad, 70);
+  assert.equal(points[0].bestSetReps, 6);
+  assert.equal(points[0].volume, 60 * 8 + 70 * 6);
+  assert.equal(points[0].topRpe, 8);
+  // An exercise with no weighted work is an empty series, not a throw.
+  assert.deepEqual([...app.getProgressPoints([session], 'Nordic curl (eccentric)')], []);
+  assert.deepEqual([...app.getProgressPoints([], 'Double kettlebell front squat')], []);
+});
+
 test('import validation accepts the representative fixture', () => {
   const app = loadModule();
   const result = app.validateImportValue(fixture);

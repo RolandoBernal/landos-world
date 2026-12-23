@@ -1632,9 +1632,12 @@
     const byIdAsc = [...sessions].sort((a, b) => a.id - b.id);
     const points = [];
     for (const s of byIdAsc) {
-      const ex = s.exercises.find((e) => e.name === exerciseName);
-      if (!ex) continue;
-      const done = ex.sets.filter((st) => st.done);
+      // Imported sessions can carry the same exercise name twice;
+      // aggregate every matching entry, or the weighted sets in a
+      // later entry are invisible and the series comes back empty.
+      const done = s.exercises
+        .filter((e) => e.name === exerciseName)
+        .flatMap((e) => e.sets.filter((st) => st.done));
       if (done.length === 0) continue;
       let best = null;
       for (const st of done) {
@@ -2818,8 +2821,10 @@
       let shownChips = progressChipsExpanded ? options : options.slice(0, CHIP_LIMIT);
       if (!shownChips.includes(active)) shownChips = [...shownChips.slice(0, CHIP_LIMIT - 1), active];
       const points = getProgressPoints(all, active).filter((p) => p.bestLoad != null && p.bestLoad > 0);
-      const first = points[0];
-      const lastP = points[points.length - 1];
+      // Never assume a point exists: an empty series renders the
+      // chips with a plain note instead of throwing on lastP.
+      const first = points[0] ?? null;
+      const lastP = points[points.length - 1] ?? null;
       const delta = points.length > 1 ? lastP.bestLoad - first.bestLoad : 0;
       const unit = isTotalLoad(active) ? 'lb total' : exerciseConvention(active) === 'per-side' ? 'lb / side' : 'lb';
       const shown = points.slice(-8);
@@ -2830,6 +2835,7 @@
         ${shownChips.map((n) => `<button type="button" class="wt_chip${n === active ? ' wt_chip--active' : ''}" data-wt-action="progress-exercise" data-name="${esc(n)}" aria-pressed="${n === active}">${esc(n)}</button>`).join('')}
         ${options.length > CHIP_LIMIT ? `<button type="button" class="wt_chip wt_chip--toggle" data-wt-action="progress-chips-toggle" aria-expanded="${progressChipsExpanded}">${progressChipsExpanded ? 'Show fewer' : `Show all ${options.length}`}</button>` : ''}
       </div>
+      ${lastP ? `
       <p class="wt_progress_big">${lastP.bestLoad} <span>${unit}</span>${delta !== 0 ? ` <span class="wt_progress_delta ${delta > 0 ? 'wt_delta_good' : 'wt_delta_bad'}">${delta > 0 ? '▲ +' : '▼ −'}${Math.abs(delta)} since ${esc(shortDate(first.date))}</span>` : ''}</p>
       <p class="wt_progress_sub">Best set ${lastP.bestLoad} ${unit}${lastP.bestSetReps != null ? ` × ${lastP.bestSetReps}${exerciseConvention(active) === 'per-side' ? '/side' : ''}` : ''} · ${esc(prettyDate(lastP.date))}</p>
       ${barsHtml(
@@ -2838,7 +2844,7 @@
         'strength',
         `Best load per session for ${active}: ${shown.map((p) => `${p.bestLoad} ${unit} on ${prettyDate(p.date)}`).join(', ')}`,
       )}
-      ${points.length > shown.length ? `<p class="wt_progress_note">Showing the last ${shown.length} of ${points.length} sessions.</p>` : ''}
+      ${points.length > shown.length ? `<p class="wt_progress_note">Showing the last ${shown.length} of ${points.length} sessions.</p>` : ''}` : '<p class="wt_progress_note">No weighted sets logged for this exercise yet.</p>'}
     </section>`;
     }
 
