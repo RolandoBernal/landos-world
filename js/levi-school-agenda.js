@@ -19,9 +19,12 @@
   // global fetch patching and no proxy: the document still goes straight
   // from the school link to this device. Everywhere (PWA included) a
   // parent can also import the downloaded .docx by hand; the file is
-  // parsed on-device and its provenance is labeled honestly.
+  // parsed on-device and its provenance is labeled honestly. In the PWA,
+  // the saved link's download form is exposed as Step 1 before that
+  // import, so the file can be saved without hunting through the viewer.
 
   const SETTINGS_KEY = 'lando-world:levi-school-agenda:settings:v1';
+  const GUIDANCE_KEY = 'lando-world:levi-school-agenda:guidance-seen:v1';
   const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
   // ---------------------------------------------------------- settings --
@@ -68,7 +71,7 @@
     }
   }
 
-  // The pasted link is stored as-is (it is what "Open the original" opens).
+  // The pasted link is stored as-is (it is what "Open school agenda" opens).
   // Credentials in a URL are refused so a password can never be persisted.
   function validateSourceUrl(value) {
     const text = String(value || '').trim();
@@ -90,9 +93,24 @@
 
   // The bulletin link opens Word on the web; the engine needs the .docx
   // itself. SharePoint/OneDrive serve the file when download=1 is present
-  // (verified against the real document in Phase 1), so derive the fetch
-  // URL from the stored link and leave every other host untouched (a direct
-  // .docx link already is the file).
+  // (verified against the real document in Phase 1), so derive the
+  // fetch/download URL from the stored link and leave every other host
+  // untouched (a direct .docx link already is the file). A pasted viewer
+  // link may explicitly carry download=0, so force the value here; the
+  // stored link itself is never rewritten.
+  function isSharePointDownloadLink(sourceUrl) {
+    let url;
+    try {
+      url = new URL(sourceUrl);
+    } catch {
+      return false;
+    }
+    const host = url.hostname.toLowerCase();
+    return host.endsWith('.sharepoint.com') || host === 'sharepoint.com'
+      || host.endsWith('.onedrive.live.com') || host === 'onedrive.live.com'
+      || host === '1drv.ms';
+  }
+
   function downloadUrlFor(sourceUrl) {
     let url;
     try {
@@ -100,11 +118,10 @@
     } catch {
       return sourceUrl;
     }
-    const host = url.hostname.toLowerCase();
-    const isSharePoint = host.endsWith('.sharepoint.com') || host === 'sharepoint.com'
-      || host.endsWith('.onedrive.live.com') || host === 'onedrive.live.com'
-      || host === '1drv.ms';
-    if (isSharePoint && !url.searchParams.has('download')) {
+    if (isSharePointDownloadLink(sourceUrl)) {
+      for (const key of [...url.searchParams.keys()]) {
+        if (key.toLowerCase() === 'download') url.searchParams.delete(key);
+      }
       url.searchParams.set('download', '1');
     }
     return url.toString();
@@ -590,6 +607,7 @@
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"></path>',
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m17 8-5-5-5 5M12 3v12"></path>',
     chevron: '<path d="m9 18 6-6-6-6"></path>',
+    external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><path d="M15 3h6v6"></path><path d="m10 14 11-11"></path>',
   };
 
   function icon(name, className = '') {
@@ -627,6 +645,16 @@
     let loadGeneration = 0;
     let notice = '';
     let noticeKind = 'info';
+    let guidanceSeen = false;
+    try {
+      guidanceSeen = window.localStorage.getItem(GUIDANCE_KEY) === '1';
+    } catch {
+      guidanceSeen = false;
+    }
+    let guidanceOpen = false;
+    let guidanceReturnAction = '';
+    let guidanceScrollLocked = false;
+    let previousBodyOverflow = '';
     let selectedDay = weekdayIdForDate(new Date()) || 'monday';
     let historyIndex = null;
     const expandedNotes = new Set();
@@ -666,14 +694,36 @@
     // Native app only: download through CapacitorHttp, isolated to LSA.
     // On the web/PWA this is undefined and the engine uses browser fetch,
     // with manual import as the fallback when that is refused.
+    function isNativePlatform() {
+      try {
+        return Boolean(window.Capacitor?.isNativePlatform?.());
+      } catch {
+        return false;
+      }
+    }
+
     function nativeFetchImpl() {
       try {
-        if (!window.Capacitor?.isNativePlatform?.()) return undefined;
+        if (!isNativePlatform()) return undefined;
         const plugin = window.Capacitor.Plugins?.CapacitorHttp;
         return plugin?.request ? createNativeFetch(plugin) : undefined;
       } catch {
         return undefined;
       }
+    }
+
+    // The PWA cannot fetch the school document itself, so Settings leads
+    // with the saved link in download form, then the existing import.
+    // NiOSa keeps its automatic load and shows neither step.
+    function showPwaDownloadSteps() {
+      return !isNativePlatform() && Boolean(settings.sourceUrl);
+    }
+
+    // Only SharePoint/OneDrive links are known to refuse the PWA fetch
+    // while still serving the file to a download tap. Other links keep
+    // Refresh, because a direct file link may genuinely load in-browser.
+    function useDownloadRecovery() {
+      return showPwaDownloadSteps() && isSharePointDownloadLink(settings.sourceUrl);
     }
 
     async function loadAgenda() {
@@ -734,17 +784,36 @@
 
     // ------------------------------------------------------------ pieces --
 
-    function originalLink(className = 'lsa_btn') {
+    function schoolAgendaLink(className = 'lsa_btn lsa_btn--external') {
       if (!settings.sourceUrl) return '';
-      return `<a class="${className}" href="${escapeHtml(settings.sourceUrl)}" target="_blank" rel="noopener noreferrer">Open the original</a>`;
+      return `<a class="${className}" href="${escapeHtml(settings.sourceUrl)}" target="_blank" rel="noopener noreferrer">${icon('external')}<span>Open school agenda</span></a>`;
     }
 
     function refreshButton(className = 'lsa_btn lsa_btn--primary') {
       return `<button type="button" class="${className}" data-lsa-action="refresh"${loading ? ' disabled' : ''}>${icon('refresh')}${loading ? 'Loading…' : 'Refresh agenda'}</button>`;
     }
 
-    function importButton(className = 'lsa_btn') {
-      return `<button type="button" class="${className}" data-lsa-action="import-agenda"${loading || importing ? ' disabled' : ''}>${icon('upload')}${importing ? 'Importing…' : 'Import agenda file (.docx)'}</button>`;
+    function stepNumber(number) {
+      return number ? `<span class="lsa_step_number" aria-hidden="true">${number}</span>` : '';
+    }
+
+    function downloadButton(className = 'lsa_btn lsa_btn--primary') {
+      if (!showPwaDownloadSteps()) return '';
+      return `<a class="${className}" href="${escapeHtml(downloadUrlFor(settings.sourceUrl))}" target="_blank" rel="noopener noreferrer">${stepNumber(1)}<span>Download agenda file</span></a>`;
+    }
+
+    function importButton(className = 'lsa_btn', step = null) {
+      return `<button type="button" class="${className}" data-lsa-action="import-agenda"${loading || importing ? ' disabled' : ''}>${stepNumber(step)}${icon('upload')}${importing ? 'Importing…' : 'Import agenda file (.docx)'}</button>`;
+    }
+
+    function downloadThenImportActions() {
+      return `${downloadButton()}${importButton('lsa_btn', 2)}${schoolAgendaLink()}`;
+    }
+
+    function recoveryActions() {
+      return useDownloadRecovery()
+        ? downloadThenImportActions()
+        : `${refreshButton()}${importButton()}${schoolAgendaLink()}`;
     }
 
     // The one-line freshness/status chip under the header. Honest in
@@ -800,35 +869,41 @@
         lines = ['One moment — fetching the school document.'];
       } else if (current.kind === 'not-loaded') {
         title = 'Agenda not loaded yet';
-        lines = ['Tap Refresh agenda to load it, or import the agenda file.'];
-        actions = `${refreshButton()}${importButton()}${originalLink()}`;
+        lines = useDownloadRecovery()
+          ? []
+          : ['Tap Refresh agenda to load it, or import the agenda file.'];
+        actions = recoveryActions();
       } else if (current.kind === 'source-mismatch') {
         title = 'The agenda couldn’t be downloaded into the app';
-        lines = [
-          'The agenda saved on this device came from a different link, so it is not '
-            + 'shown here and its classes cannot be chosen.',
-          'The link may still be correct — school links can open fine in a browser '
-            + 'while refusing to download into an app. “Open the original” still works. '
-            + 'You can also download the agenda file in your browser and import it here.',
-        ];
-        actions = `${refreshButton()}${importButton()}${originalLink()}`;
+        lines = useDownloadRecovery()
+          ? ['The agenda saved on this device came from a different link, so it is not shown here.']
+          : [
+            'The agenda saved on this device came from a different link, so it is not '
+              + 'shown here and its classes cannot be chosen.',
+            'The link may still be correct — school links can open fine in a browser '
+              + 'while refusing to download into an app. “Open school agenda” still works. '
+              + 'You can also download the agenda file in your browser and import it here.',
+          ];
+        actions = recoveryActions();
       } else if (current.kind === 'unavailable') {
         title = 'The agenda couldn’t be downloaded into the app';
-        lines = [
-          'The link may still be correct — school links can open fine in a browser '
-            + 'while refusing to download into an app. “Open the original” still works, '
-            + 'and Refresh agenda tries the download again. You can also download '
-            + 'the agenda file in your browser and import it here.',
-        ];
-        actions = `${refreshButton()}${importButton()}${originalLink()}`;
+        lines = useDownloadRecovery()
+          ? []
+          : [
+            'The link may still be correct — school links can open fine in a browser '
+              + 'while refusing to download into an app. “Open school agenda” still works, '
+              + 'and Refresh agenda tries the download again. You can also download '
+              + 'the agenda file in your browser and import it here.',
+          ];
+        actions = recoveryActions();
       } else {
         // Readable but unstructured: show the document in source order
         // with the warning standing, never as a verified week (spec §5).
         title = 'The agenda loaded, but its classes could not be read';
         lines = ['The document format could not be split into days and classes, '
-          + 'so here it is in the teachers’ own order. The original document '
+          + 'so here it is in the teachers’ own order. The school agenda '
           + 'is still one tap away.'];
-        actions = `${refreshButton()}${importButton()}${originalLink()}`;
+        actions = recoveryActions();
         const blocks = (outcome.sourceOrder || [])
           .map((block) => `<div class="lsa_source_block">${paragraphsHtml(block.paragraphs, block.text)}</div>`)
           .join('');
@@ -858,7 +933,7 @@
       } else if (current.freshness === 'future') {
         lines.push('This agenda is for a coming week — its dates are below.');
       } else if (current.freshness === 'unknown-dates') {
-        lines.push('The week’s dates could not be read, so check the original if this looks old.');
+        lines.push('The week’s dates could not be read, so check the school agenda if this looks old.');
       }
       if (loading) lines.push('Refreshing the agenda…');
       if (!lines.length) return '';
@@ -968,7 +1043,7 @@
           <div class="lsa_section_head"><h2 class="lsa_card_title" id="lsa-unnamed-title">More from the agenda</h2>${icon('alert')}</div>
           <p class="lsa_dim">Part of this agenda had no class heading, so LSA couldn’t
             tell which class it belongs to. It’s kept here exactly as written —
-            check the original if needed.</p>
+            check the school agenda if needed.</p>
           ${dayGroups}
           ${notesHtml ? `<div class="lsa_source_block">${notesHtml}</div>` : ''}
         </section>`;
@@ -1101,7 +1176,7 @@
           <p class="lsa_hero_text">${escapeHtml(heroText)}</p>
           <div class="lsa_hero_actions">
             ${refreshButton('lsa_btn lsa_btn--mint')}
-            ${originalLink('lsa_btn lsa_btn--hero')}
+            ${schoolAgendaLink('lsa_btn lsa_btn--hero')}
           </div>
         </section>`;
       return `
@@ -1123,7 +1198,7 @@
       const week = state().week;
       const today = todayState(week, now);
       const backToWeek = '<div class="lsa_actions"><button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="tab-week">See My week</button>'
-        + `${originalLink()}</div>`;
+        + `${schoolAgendaLink()}</div>`;
       if (today.kind === 'weekend') {
         const weekendDay = now.toLocaleDateString(undefined, { weekday: 'long' });
         const range = formatWeekRange(week);
@@ -1141,7 +1216,7 @@
         const range = formatWeekRange(week);
         const explanation = today.kind === 'unknown-dates'
           ? 'The agenda’s dates could not be read, so LSA can’t tell which day is today’s. '
-            + 'Check My week or the original document.'
+            + 'Check My week or the school agenda.'
           : `The loaded agenda is for ${range || 'another week'}, so it has no classes for today. `
             + 'LSA never shows another week’s entries as today’s.';
         return `
@@ -1275,7 +1350,7 @@
             + 'classes to choose. The agenda’s content is kept in My week under '
             + '“More from the agenda”, exactly as written.</p>'
           : '<p class="lsa_dim">No classes could be read yet. Refresh the agenda '
-            + 'or import the agenda file. The original document is still one tap '
+            + 'or import the agenda file. The school agenda is still one tap '
             + 'away from My week.</p>';
       } else {
         classesBody = `
@@ -1301,17 +1376,18 @@
           ${storageOk ? '' : '<p class="lsa_error">Settings could not be saved on this device. Changes apply until the app closes.</p>'}
         </section>
         <section class="lsa_card" aria-labelledby="lsa-import-title">
-          <h2 class="lsa_card_title" id="lsa-import-title">Import agenda file</h2>
-          <p class="lsa_dim">If the link won’t download into the app, download the
+          <h2 class="lsa_card_title" id="lsa-import-title">${showPwaDownloadSteps() ? 'Download, then import' : 'Import agenda file'}</h2>
+          ${isNativePlatform() ? `<p class="lsa_dim">If the link won’t download into the app, download the
             agenda file (.docx) in your browser and import it here. The file is
             read on this device only — nothing is uploaded. A newer download
             from the link replaces an imported agenda, and a failed download
-            never erases one.</p>
+            never erases one.</p>` : ''}
           ${outcome?.origin === 'import'
             ? `<p class="lsa_dim">Current agenda: imported on ${escapeHtml(formatSavedAt(outcome.importedAt || outcome.fetchedAt))}.</p>`
             : ''}
-          <div class="lsa_actions">${importButton()}</div>
+          <div class="lsa_actions">${showPwaDownloadSteps() ? downloadThenImportActions() : importButton()}</div>
         </section>
+        <button type="button" class="lsa_btn lsa_how_btn" data-lsa-action="how-lsa-works">How LSA works</button>
         <section class="lsa_card" aria-labelledby="lsa-classes-title">
           <h2 class="lsa_card_title" id="lsa-classes-title">Levi’s classes</h2>
           <p class="lsa_dim">Choose the classes that are Levi’s, with each teacher and period.
@@ -1329,6 +1405,57 @@
       { id: 'history', label: 'History', icon: 'history' },
     ];
 
+    function guidanceHtml() {
+      if (!guidanceOpen) return '';
+      const rows = [
+        ['calendar', 'My week', 'Monday to Friday, Levi’s classes only.'],
+        ['sun', 'Today', 'Just today’s classes.'],
+        ['history', 'History', 'Past weeks, when you need them.'],
+        ['gear', 'Settings', 'A parent adds the agenda link and picks Levi’s classes. Once.'],
+      ];
+      return `
+        <div class="lsa_guidance_overlay">
+          <section class="lsa_guidance" role="dialog" aria-modal="true" aria-labelledby="lsa-guidance-title">
+            <p class="lsa_eyebrow">Levi’s School Agenda</p>
+            <h2 class="lsa_guidance_title" id="lsa-guidance-title">Levi’s week, without the giant document</h2>
+            <p class="lsa_guidance_lede">LSA turns the teachers’ weekly agenda into Levi’s classes, day by day.</p>
+            <div class="lsa_guidance_rows">
+              ${rows.map(([rowIcon, title, line]) => `
+                <div class="lsa_guidance_row">
+                  <span class="lsa_guidance_icon" aria-hidden="true">${icon(rowIcon)}</span>
+                  <div>
+                    <h3>${title}</h3>
+                    <p>${line}</p>
+                  </div>
+                </div>`).join('')}
+            </div>
+            <button type="button" class="lsa_btn lsa_btn--primary lsa_guidance_done" data-lsa-action="guidance-done">Got it</button>
+          </section>
+        </div>`;
+    }
+
+    function openGuidance(returnAction = '') {
+      guidanceReturnAction = returnAction;
+      guidanceOpen = true;
+      render();
+    }
+
+    function dismissGuidance() {
+      guidanceSeen = true;
+      try {
+        window.localStorage.setItem(GUIDANCE_KEY, '1');
+      } catch {
+        // Dismissal still holds for this session; Settings can reopen it.
+      }
+      guidanceOpen = false;
+      const returnAction = guidanceReturnAction;
+      guidanceReturnAction = '';
+      render();
+      if (returnAction) {
+        root.querySelector(`[data-lsa-action="${returnAction}"]`)?.focus({ preventScroll: true });
+      }
+    }
+
     function render() {
       const active = document.activeElement;
       const focusedId = active?.id;
@@ -1342,8 +1469,18 @@
         : tab === 'history' ? historyHtml()
           : tab === 'settings' ? settingsHtml()
             : myWeekHtml();
+      const shouldLockScroll = guidanceOpen
+        && window.location.hash === '#/levi-school-agenda';
+      if (shouldLockScroll && !guidanceScrollLocked) {
+        previousBodyOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        guidanceScrollLocked = true;
+      } else if (!shouldLockScroll && guidanceScrollLocked) {
+        document.body.style.overflow = previousBodyOverflow;
+        guidanceScrollLocked = false;
+      }
       root.innerHTML = `
-        <div class="lsa_shell">
+        <div class="lsa_shell"${guidanceOpen ? ' inert aria-hidden="true"' : ''}>
           <header class="lsa_topbar">
             <span class="lsa_brandmark"><img class="lsa_topbar_icon" src="icons/levi-school-agenda.png" alt="" aria-hidden="true"></span>
             <div class="lsa_brand">
@@ -1370,8 +1507,11 @@
                 </button>`).join('')}
             </nav>
           </div>`}
-        </div>`;
-      if (focusedId === 'lsa-source-url') {
+        </div>
+        ${guidanceHtml()}`;
+      if (guidanceOpen) {
+        root.querySelector('[data-lsa-action="guidance-done"]')?.focus({ preventScroll: true });
+      } else if (focusedId === 'lsa-source-url') {
         document.getElementById('lsa-source-url')?.focus({ preventScroll: true });
       } else if (focusedTeacher && focusedKey) {
         root.querySelector(`[data-lsa-teacher][data-lsa-key="${CSS.escape(focusedKey)}"]`)
@@ -1472,6 +1612,8 @@
         render();
         root.scrollIntoView({ block: 'start' });
       }
+      if (action === 'how-lsa-works') openGuidance('how-lsa-works');
+      if (action === 'guidance-done') dismissGuidance();
       if (action === 'go-today') { tab = 'today'; setNotice(''); render(); }
       if (action === 'select-day') {
         selectedDay = button.dataset.lsaDay;
@@ -1526,7 +1668,8 @@
                 + 'the app. Showing the imported agenda saved on this device'
                 + (options().length
                   ? ' — choose Levi’s classes below.'
-                  : ', exactly as written in My week.'),
+                  : ', exactly as written in My week.')
+                + (useDownloadRecovery() ? ' Download, then import below to update it.' : ''),
             outcome.superseded ? 'info' : 'error');
           } else if (agendaLoaded(outcome) && options().length) {
             setNotice('Agenda loaded. Choose Levi’s classes below.');
@@ -1535,12 +1678,18 @@
               + 'Its content is kept in My week, exactly as written.');
           } else if (sourceMismatch()) {
             setNotice('The link is saved, but the agenda couldn’t be downloaded into the app. '
-              + 'Classes from the previous link are not shown. “Open the original” still works.', 'error');
+              + 'Classes from the previous link are not shown.'
+              + (useDownloadRecovery()
+                ? ' Download, then import below.'
+                : ' “Open school agenda” still works.'), 'error');
           } else if (outcome?.status === 'unavailable' || !outcome) {
-            setNotice('The link is saved, but the agenda couldn’t be downloaded into the app. “Open the original” still works.', 'error');
+            setNotice('The link is saved, but the agenda couldn’t be downloaded into the app.'
+              + (useDownloadRecovery()
+                ? ' Download, then import below.'
+                : ' “Open school agenda” still works.'), 'error');
           } else {
             setNotice('The link is saved and the agenda loaded, but its classes could not be read. '
-              + '“Open the original” still works.', 'error');
+              + '“Open school agenda” still works.', 'error');
           }
           render();
         });
@@ -1573,7 +1722,20 @@
       render();
     });
 
+    document.addEventListener('keydown', (event) => {
+      if (!guidanceOpen) return;
+      if (event.key === 'Escape') dismissGuidance();
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        root.querySelector('[data-lsa-action="guidance-done"]')?.focus({ preventScroll: true });
+      }
+    });
+
     window.addEventListener('storage', (event) => {
+      if (event.key === GUIDANCE_KEY) {
+        guidanceSeen = event.newValue === '1';
+        return;
+      }
       if (event.key !== SETTINGS_KEY) return;
       const previousSource = settings.sourceUrl;
       settings = parseSettings(event.newValue);
@@ -1593,7 +1755,15 @@
     });
 
     function maybeLoad() {
-      if (window.location.hash !== '#/levi-school-agenda') return;
+      if (window.location.hash !== '#/levi-school-agenda') {
+        if (guidanceOpen) {
+          guidanceOpen = false;
+          guidanceReturnAction = '';
+          render();
+        }
+        return;
+      }
+      if (!guidanceSeen && !guidanceOpen) openGuidance();
       // Spec §4: fetch on open. The first entry and every return to the
       // route refresh; the engine falls back to cache if that fails.
       // With no link, a saved import is shown instead.
@@ -1611,12 +1781,14 @@
 
   const api = {
     SETTINGS_KEY,
+    GUIDANCE_KEY,
     PERIODS,
     WEEKDAYS,
     defaultSettings,
     normalizeSettings,
     parseSettings,
     validateSourceUrl,
+    isSharePointDownloadLink,
     downloadUrlFor,
     NATIVE_HTTP_TIMEOUT_MS,
     nativeDataToArrayBuffer,

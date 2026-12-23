@@ -62,16 +62,42 @@ test('source URL validation refuses junk and embedded credentials', () => {
 
 test('download URL: SharePoint view links fetch the file, others untouched', () => {
   assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/:w:/g/personal/x/abc'),
+    'https://school.example.sharepoint.com/:w:/g/personal/x/abc?download=1',
+  );
+  assert.equal(
     app.downloadUrlFor('https://school.example.sharepoint.com/:w:/g/personal/x/abc?e=1'),
     'https://school.example.sharepoint.com/:w:/g/personal/x/abc?e=1&download=1',
   );
+  assert.equal(app.isSharePointDownloadLink('https://school.example.sharepoint.com/doc'), true);
+  assert.equal(app.isSharePointDownloadLink('https://example.com/agenda.docx'), false);
+  assert.equal(app.isSharePointDownloadLink('not a link'), false);
   assert.equal(
     app.downloadUrlFor('https://school.example.sharepoint.com/doc?download=1'),
+    'https://school.example.sharepoint.com/doc?download=1',
+  );
+  // A saved viewer link may explicitly carry download=0. The derived
+  // download/fetch URL must force the file form without rewriting the
+  // stored link (Open school agenda keeps the pasted URL as-is).
+  assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/doc?e=1&download=0'),
+    'https://school.example.sharepoint.com/doc?e=1&download=1',
+  );
+  assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/doc?download=0&download=0'),
+    'https://school.example.sharepoint.com/doc?download=1',
+  );
+  assert.equal(
+    app.downloadUrlFor('https://school.example.sharepoint.com/doc?Download=0'),
     'https://school.example.sharepoint.com/doc?download=1',
   );
   assert.equal(
     app.downloadUrlFor('https://example.com/agenda.docx'),
     'https://example.com/agenda.docx',
+  );
+  assert.equal(
+    app.downloadUrlFor('https://example.com/agenda.docx?download=0'),
+    'https://example.com/agenda.docx?download=0',
   );
 });
 
@@ -667,6 +693,28 @@ test('Phase 3.1 surface: native HTTP isolated to LSA, import fallback present', 
   assert.equal(config.plugins?.CapacitorHttp?.enabled, undefined);
   // Production copy never claims to detect CORS specifically.
   assert.doesNotMatch(js, /CORS|cross-origin/i);
+});
+
+test('PWA download-then-import and first-open guidance surface', () => {
+  const js = read('js/levi-school-agenda.js');
+  const css = read('css/levi-school-agenda.css');
+  assert.equal(app.GUIDANCE_KEY, 'lando-world:levi-school-agenda:guidance-seen:v1');
+  assert.match(js, /Download, then import/);
+  assert.match(js, /Download agenda file/);
+  assert.match(js, /downloadUrlFor\(settings\.sourceUrl\)/);
+  assert.match(js, /showPwaDownloadSteps\(\)/);
+  assert.match(js, /useDownloadRecovery\(\)/);
+  assert.match(js, /Download, then import below/);
+  assert.match(js, /Open school agenda/);
+  assert.doesNotMatch(js, /Open the original/);
+  assert.match(css, /\.lsa_btn--external \{/);
+  assert.match(js, /How LSA works/);
+  assert.match(js, /Levi’s week, without the giant document/);
+  assert.match(js, /A parent adds the agenda link and picks Levi’s classes\. Once\./);
+  assert.match(js, /data-lsa-action="guidance-done">Got it</);
+  assert.doesNotMatch(js, /Don’t show this again|Don't show this again/);
+  assert.match(css, /\.lsa_guidance_overlay \{/);
+  assert.match(css, /\.lsa_step_number \{/);
 });
 
 test('native HTTP adapter: overall deadline bounds a hung native request', async () => {
