@@ -39,11 +39,11 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page).locator('.wt_tile_value', { hasText: '800 lb' })).toBeVisible();
 
     await root(page).getByRole('button', { name: 'Progress' }).click();
-    const select = root(page).getByLabel('Exercise');
-    await expect(select).toBeVisible();
-    await select.selectOption('Double kettlebell front squat');
-    await expect(root(page)).toContainText('100');
-    await expect(root(page)).toContainText('800 lb volume');
+    const chip = root(page).getByRole('button', { name: 'Double kettlebell front squat', exact: true });
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await expect(root(page)).toContainText('This Week');
+    await expect(root(page)).toContainText('Best set 100 lb total × 8');
   });
 
   test('imports the synthetic export fixture and persists across reload', async ({ page }) => {
@@ -457,10 +457,10 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(card.bg).not.toContain('rgb(240, 217, 172)');
   });
 
-  test('guide sheet title clears the status area and the Progress picker follows the theme', async ({ page }) => {
+  test('guide sheet title clears the status area', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openFresh(page);
-    // Seed sessions so the Progress tab has an exercise picker.
+    // Seed sessions so the Start tab has guides to open.
     await page.locator('#lwwt_settings_toggle').click();
     await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
     await expect(root(page)).toContainText('Imported 4 sessions.');
@@ -480,15 +480,6 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(Math.abs(geometry.wrapTop - geometry.token)).toBeLessThanOrEqual(1);
     expect(geometry.titleTop).toBeGreaterThanOrEqual(geometry.token);
     await sheet.getByRole('button', { name: /Close demo/ }).click();
-
-    // The Progress exercise select carries the theme's colour scheme on
-    // the control itself (iOS reads the element's own value).
-    await root(page).getByRole('button', { name: 'Progress' }).click();
-    const select = root(page).locator('select[data-wt-change="progress-exercise"]');
-    await page.evaluate(() => window.LandosTheme.setPreference('light'));
-    expect(await select.evaluate((el) => getComputedStyle(el).colorScheme)).toBe('light');
-    await page.evaluate(() => window.LandosTheme.setPreference('dark'));
-    expect(await select.evaluate((el) => getComputedStyle(el).colorScheme)).toBe('dark');
   });
 
   test('guide sheet stays below a simulated 59px status clearance on a short viewport', async ({ page }) => {
@@ -510,35 +501,161 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(geometry.titleTop).toBeGreaterThanOrEqual(59);
   });
 
-  test('the Progress picker is a styled control whose colours come from the theme tokens', async ({ page }) => {
+  test('Progress shows this week, best-load chips and bars, and every ride', async ({ page }) => {
+    // Fixed Wednesday so This Week (Mon Dec 21) and the last four
+    // Mon-start bike weeks are deterministic.
+    await page.clock.install({ time: new Date('2026-12-23T10:00:00') });
+    await page.setViewportSize({ width: 390, height: 844 });
     await openFresh(page);
-    await page.locator('#lwwt_settings_toggle').click();
-    await root(page).locator('[data-wt-import-file]').setInputFiles(fixturePath);
-    await expect(root(page)).toContainText('Imported 4 sessions.');
-    await page.locator('#lwwt_settings_toggle').click();
-    await root(page).getByRole('button', { name: 'Progress' }).click();
-    const select = root(page).locator('select[data-wt-change="progress-exercise"]');
-    const probe = async () => select.evaluate((el) => {
-      const cs = getComputedStyle(el);
-      return { appearance: cs.appearance, bg: cs.backgroundColor, color: cs.color, bgSize: cs.backgroundSize };
+    const set = (extra) => ({ setNumber: 1, loadLb: null, reps: null, minutes: null, watts: null, rpe: null, done: true, ...extra });
+    const squatDay = (id, date, load, extra = {}) => ({
+      id, date, template: 'A', place: 'home', week: 3, phase: 'Foundation', notes: '', feeling: '',
+      durationMin: null, bikeTag: null, createdAt: `${date}T00:00:00.000Z`,
+      exercises: [
+        { name: 'Double kettlebell front squat', order: 0, sets: [set({ loadLb: load, reps: 8 })] },
+        { name: 'Cool-down', order: 1, sets: [set({ minutes: 10 })] },
+      ],
+      ...extra,
     });
-    // The discriminating value is backgroundSize: LWWT's shared field
-    // rule resets it to 'auto, auto' via the background shorthand, and
-    // in the light theme WebKit paints the shared rule's chevron image
-    // at that unsized size, across the whole control (the dark box
-    // from the device screenshots). The local rule restores the sizing.
+    const ride = (id, date, template, minutes, extra = {}) => ({
+      id, date, template, place: 'trainer', week: 3, phase: 'Foundation', notes: '', feeling: '',
+      durationMin: null, bikeTag: null, createdAt: `${date}T00:00:00.000Z`,
+      exercises: [{ name: 'Ride', order: 0, sets: [set({ minutes })] }],
+      ...extra,
+    });
+    await page.evaluate(({ key, sessions }) => {
+      window.localStorage.setItem(key, JSON.stringify({ version: 1, sessions }));
+    }, {
+      key: STORAGE_KEY,
+      sessions: [
+        squatDay(1, '2026-12-08', 55),
+        squatDay(2, '2026-12-15', 60),
+        squatDay(3, '2026-12-22', 70, {
+          durationMin: 55,
+          exercises: [
+            { name: 'Double kettlebell front squat', order: 0, sets: [set({ loadLb: 70, reps: 8 })] },
+            { name: 'Gorilla row', order: 1, sets: [set({ loadLb: 35, reps: 9 })] },
+            // Five more weighted exercises (reps unlogged, so no
+            // volume) to push the chip list past its six-chip cap.
+            { name: 'Curl to press', order: 2, sets: [set({ loadLb: 20 })] },
+            { name: 'Dumbbell bench press', order: 3, sets: [set({ loadLb: 60 })] },
+            { name: 'Kettlebell swing', order: 4, sets: [set({ loadLb: 35 })] },
+            { name: 'RDL row', order: 5, sets: [set({ loadLb: 70 })] },
+            { name: 'Weighted step-up', order: 6, sets: [set({ loadLb: 50 })] },
+            { name: 'Cool-down', order: 7, sets: [set({ minutes: 10 })] },
+          ],
+        }),
+        // Logged clock time (87) wins over summed set minutes (80).
+        ride(4, '2026-12-22', 'FreeRide', 80, { durationMin: 87, normalizedPower: 213 }),
+        ride(5, '2026-12-23', 'Bike2', 66, { durationMin: 66, normalizedPower: 180 }),
+        ride(6, '2026-12-16', 'FreeRide', 50),
+        ride(7, '2026-12-01', 'Bike1', 50, { bikeTag: 'FTP1' }),
+      ],
+    });
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+
+    // This Week: 3 sessions, 55 + 87 + 66 clock minutes, squat +
+    // both-sides gorilla volume.
+    await expect(root(page)).toContainText('This Week');
+    await expect(root(page).locator('.wt_tile_value', { hasText: '3 h 28 min' })).toBeVisible();
+    await expect(root(page).locator('.wt_tile_value', { hasText: '1,190 lb' })).toBeVisible();
+
+    // Chips, not a dropdown; bodyweight/minutes-only work never gets
+    // one, and the main lift is the default.
+    await expect(root(page).locator('select')).toHaveCount(0);
+    const squatChip = root(page).getByRole('button', { name: 'Double kettlebell front squat', exact: true });
+    await expect(squatChip).toHaveAttribute('aria-pressed', 'true');
+    await expect(root(page).getByRole('button', { name: 'Cool-down', exact: true })).toHaveCount(0);
+    // Seven weighted exercises: six chips plus a Show all toggle;
+    // the seventh appears only after expanding.
+    await expect(root(page).locator('.wt_chip')).toHaveCount(7);
+    await expect(root(page).getByRole('button', { name: 'Weighted step-up', exact: true })).toHaveCount(0);
+    await root(page).getByRole('button', { name: 'Show all 7', exact: true }).click();
+    await expect(root(page).getByRole('button', { name: 'Weighted step-up', exact: true })).toBeVisible();
+    await root(page).getByRole('button', { name: 'Show fewer', exact: true }).click();
+    await expect(root(page).getByRole('button', { name: 'Weighted step-up', exact: true })).toHaveCount(0);
+    await expect(root(page)).toContainText('70 lb total');
+    await expect(root(page)).toContainText('▲ +15 since Dec 8');
+    await expect(root(page)).toContainText('Best set 70 lb total × 8 · Tue, Dec 22');
+    const strengthBars = root(page).locator('.wt_bar_fill--strength');
+    await expect(strengthBars).toHaveCount(3);
+
+    // Tapping a chip swaps the card, conventions included.
+    await root(page).getByRole('button', { name: 'Gorilla row', exact: true }).click();
+    await expect(root(page)).toContainText('35 lb / side');
+    await expect(root(page)).toContainText('Best set 35 lb / side × 9/side · Tue, Dec 22');
+    await expect(strengthBars).toHaveCount(1);
+
+    // On the bike: Free Ride counts, clock time, best NP, four
+    // weekly bars including the empty week.
+    await expect(root(page)).toContainText('On the Bike — Last 4 Weeks');
+    await expect(root(page).locator('.wt_tile_value', { hasText: '4 h 13 min' })).toBeVisible();
+    await expect(root(page).locator('.wt_tile_value', { hasText: '213 W' })).toBeVisible();
+    await expect(root(page).locator('.wt_bar_fill--bike')).toHaveCount(4);
+    await expect(root(page)).toContainText('All rides count — Bike 1, Bike 2 and Free Ride, using the Wahoo clock time.');
+    await expect(root(page)).not.toContainText('the line appears after the second');
+
+    // Phone width: chips are real tap targets and nothing overflows.
+    const geometry = await page.evaluate(() => ({
+      chipHeight: document.querySelector('.wt_chip').getBoundingClientRect().height,
+      pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    }));
+    expect(geometry.chipHeight).toBeGreaterThanOrEqual(44);
+    expect(geometry.pageOverflow).toBeLessThanOrEqual(0);
+
+    // The active chip follows the theme tokens in both themes.
+    const activeChip = root(page).locator('.wt_chip--active');
     await page.evaluate(() => window.LandosTheme.setPreference('light'));
-    let p = await probe();
-    expect(p.appearance).toBe('none');
-    expect(p.bgSize).toBe('6.72px 6.72px, 6.72px 6.72px');
-    expect(p.bg).toBe('rgb(255, 254, 249)');
-    expect(p.color).toBe('rgb(20, 33, 30)');
+    expect(await activeChip.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(46, 125, 79)');
     await page.evaluate(() => window.LandosTheme.setPreference('dark'));
-    p = await probe();
-    expect(p.appearance).toBe('none');
-    expect(p.bgSize).toBe('6.72px 6.72px, 6.72px 6.72px');
-    expect(p.bg).toBe('rgb(24, 32, 25)');
-    expect(p.color).toBe('rgb(236, 234, 222)');
+    expect(await activeChip.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(92, 184, 126)');
+  });
+
+  test('Progress survives duplicate exercise names and an empty strength series', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-23T10:00:00') });
+    await openFresh(page);
+    // Imported shape: the same exercise twice in one session, the
+    // weighted sets in the second entry. Progress must aggregate
+    // them, not read the first entry, empty the series, and throw.
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        sessions: [{
+          id: 1, date: '2026-12-22', template: 'A', place: 'home', week: 3, phase: 'Foundation',
+          notes: '', feeling: '', durationMin: 55, bikeTag: null, createdAt: '2026-12-22T00:00:00.000Z',
+          exercises: [
+            { name: 'Double kettlebell front squat', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: 8, minutes: null, watts: null, rpe: null, done: true }] },
+            { name: 'Double kettlebell front squat', order: 1, sets: [{ setNumber: 1, loadLb: 70, reps: 8, minutes: null, watts: null, rpe: null, done: true }] },
+          ],
+        }],
+      }));
+    }, STORAGE_KEY);
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    await expect(root(page)).toContainText('Best set 70 lb total × 8 · Tue, Dec 22');
+
+    // Empty strength series: bodyweight-only work gets no card and
+    // opening Progress still renders the rest of the page.
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        sessions: [{
+          id: 1, date: '2026-12-22', template: 'B', place: 'home', week: 3, phase: 'Foundation',
+          notes: '', feeling: '', durationMin: 40, bikeTag: null, createdAt: '2026-12-22T00:00:00.000Z',
+          exercises: [
+            { name: 'Nordic curl (eccentric)', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: 5, minutes: null, watts: null, rpe: null, done: true }] },
+          ],
+        }],
+      }));
+    }, STORAGE_KEY);
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Progress' }).click();
+    await expect(root(page)).toContainText('This Week');
+    await expect(root(page)).not.toContainText('Strength — Best Load');
   });
 
   test('RPE set input is 16px like Weight so iOS does not auto-zoom on focus', async ({ page }) => {
@@ -951,9 +1068,9 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(root(page)).toContainText('40 lb × 10/side');
     await root(page).getByRole('button', { name: '← All Sessions' }).click();
     await root(page).getByRole('button', { name: 'Progress' }).click();
-    await root(page).getByLabel('Exercise').selectOption('Dumbbell bench press');
-    await expect(root(page)).toContainText('best load total');
-    await expect(root(page)).toContainText('600 lb volume');
+    await root(page).getByRole('button', { name: 'Dumbbell bench press', exact: true }).click();
+    await expect(root(page)).toContainText('Best set 60 lb total × 10');
+    await expect(root(page).locator('.wt_tile_value', { hasText: '1,400 lb' })).toBeVisible();
   });
 
   test('replacement import invalidates a preserved edit draft for the same session', async ({ page }) => {
