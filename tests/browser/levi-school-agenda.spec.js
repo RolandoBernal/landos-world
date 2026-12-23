@@ -363,13 +363,14 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root.getByRole('heading', { name: 'Your week ahead' })).toBeVisible();
     await expect(root).toContainText('December 14–18, 2026');
     await expect(root).toContainText('Agenda fetched');
-    // Thursday is preselected as today; no review mechanics anywhere.
+    // Thursday is preselected as today. Phase 4A: the My week review
+    // card is the guided-review entry for this (target) week.
     await expect(root.getByRole('button', { name: /Thursday, December 17 \(today\)/ }))
       .toHaveAttribute('aria-pressed', 'true');
     await expect(root).toContainText('Review sheet due');
     await expect(root).toContainText('The Giver activity');
-    await expect(root).not.toContainText('Review my week');
-    await expect(root).not.toContainText('reviewed');
+    await expect(root.getByRole('button', { name: 'Review my week' })).toBeVisible();
+    await expect(root).toContainText('0 of 5 reviewed');
 
     // Pick Tuesday; entries follow the selected day.
     await root.getByRole('button', { name: /Tuesday, December 15/ }).click();
@@ -765,5 +766,310 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root.locator('.lsa_tabbar')).toBeVisible();
     await expect(root.getByRole('button', { name: 'Today', exact: true }))
       .toHaveAttribute('aria-current', 'page');
+  });
+});
+
+// ------------------------------------------------ Phase 4A review --
+// Synthetic data only. The seeded cache is served after the download
+// fails, exactly like a phone offline, so a completed review here
+// records content state 'cached'.
+const REVIEWS_KEY = 'lando-world:levi-school-agenda:reviews:v1';
+
+function targetMondayIso() {
+  const now = new Date();
+  const local = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = local.getDay();
+  const delta = day === 0 ? 1 : day === 6 ? 2 : -(day - 1);
+  local.setDate(local.getDate() + delta);
+  const pad = (v) => String(v).padStart(2, '0');
+  return `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}`;
+}
+
+function addDays(iso, days) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + days));
+  return date.toISOString().slice(0, 10);
+}
+
+function reviewWeek(mondayIso, { notes = true, keywords = true } = {}) {
+  const entry = (text, order) => ({ text, paragraphs: [{ text }], order });
+  return {
+    label: 'Weekly Agenda — synthetic',
+    mondayIso,
+    fridayIso: addDays(mondayIso, 4),
+    intro: [],
+    subjects: [
+      {
+        name: 'Science – Ms. Example',
+        teacherNotes: notes
+          ? [{ text: 'Bring a charged laptop all week.', paragraphs: [{ text: 'Bring a charged laptop all week.' }], order: 2 }]
+          : [],
+        days: {
+          monday: [entry(keywords ? 'Quiz on cells. Study the diagram.' : 'Cells reading.', 3)],
+          tuesday: [entry('Density lab setup.', 4)],
+          wednesday: [entry('Density lab.', 5)],
+          thursday: [entry('Lab write-up.', 6)],
+          friday: [entry('Chapter review.', 7)],
+        },
+        unassignedRows: [],
+        order: 1,
+      },
+      {
+        name: 'Art (Coach Example)',
+        teacherNotes: [],
+        days: {
+          monday: [entry('Sketchbook check.', 9)],
+          tuesday: [], wednesday: [], thursday: [], friday: [],
+        },
+        unassignedRows: [],
+        order: 8,
+      },
+    ],
+    everythingElse: [],
+    warnings: [],
+  };
+}
+
+async function seedReview(page, {
+  role = null, result = null, reviews = null, mondayIso = targetMondayIso(),
+} = {}) {
+  await mockWeather(page);
+  await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
+    status: 500, body: 'synthetic failure',
+  }));
+  const cachedWeek = reviewWeek(mondayIso);
+  const cacheResult = result || {
+    status: 'structured', boundary: 'confident', warnings: [],
+    weeks: [cachedWeek], currentWeek: cachedWeek, sourceOrder: [], error: null,
+  };
+  await page.goto('/#/');
+  await page.evaluate(({
+    settingsKey, cacheKey, reviewsKey, sourceUrl, role: seedRole,
+    cacheResult: seedResult, reviews: seedReviews,
+  }) => {
+    window.localStorage.setItem(settingsKey, JSON.stringify({
+      version: 1, sourceUrl, classes: {}, role: seedRole,
+    }));
+    window.localStorage.setItem(cacheKey, JSON.stringify({
+      version: 1,
+      fetchedAt: new Date().toISOString(),
+      sourceFingerprint: window.LandoLSA.sourceFingerprint(
+        window.LandoLSAApp.downloadUrlFor(sourceUrl),
+      ),
+      result: seedResult,
+    }));
+    if (seedReviews) window.localStorage.setItem(reviewsKey, JSON.stringify(seedReviews));
+    else window.localStorage.removeItem(reviewsKey);
+  }, {
+    settingsKey: SETTINGS_KEY, cacheKey: CACHE_KEY, reviewsKey: REVIEWS_KEY,
+    sourceUrl: SOURCE_URL, role, cacheResult, reviews,
+  });
+  await page.goto('/#/levi-school-agenda');
+  await page.reload();
+  return mondayIso;
+}
+
+async function savedReviews(page) {
+  return page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) || '{}'),
+    REVIEWS_KEY);
+}
+
+test.describe("Levi's School Agenda (LSA) Phase 4A guided review", () => {
+  test('full review: Mon-Fri, notes expanded, finale, Done, revisit keeps the time', async ({ page }) => {
+    const monday = await seedReview(page);
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root.getByRole('button', { name: 'Review my week' })).toBeVisible();
+    await expect(root).toContainText('0 of 5 reviewed');
+
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+      await expect(root.getByRole('button', { name: `Mark ${day} reviewed` })).toBeVisible();
+      await root.getByRole('button', { name: `Mark ${day} reviewed` }).click();
+    }
+    // Teacher notes in one place, expanded, after the days.
+    await expect(root.getByRole('heading', { name: 'Teacher notes' })).toBeVisible();
+    await expect(root).toContainText('Bring a charged laptop all week.');
+    await root.getByRole('button', { name: 'Next' }).click();
+    // Extractive finale, never claimed complete.
+    await expect(root.getByRole('heading', { name: 'Worth remembering' })).toBeVisible();
+    await expect(root).toContainText('not a complete list');
+    await expect(root).toContainText('Quiz on cells.');
+    await root.getByRole('button', { name: 'Finish review' }).click();
+    await expect(root).toContainText('Sunday review done.');
+
+    const record = (await savedReviews(page))[monday];
+    expect(record.daysReviewed).toEqual(
+      ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+    );
+    expect(record.reviewedAt).toBeTruthy();
+    expect(record.contentState).toBe('cached');
+    await expect(root.getByRole('button', { name: 'Revisit my week' })).toBeVisible();
+    await expect(root).toContainText('Reviewed from a saved copy on this device.');
+
+    // Today shows the quiet status, tapping through to My week.
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root).toContainText('Sunday review done');
+    await root.locator('.lsa_review_status').click();
+    await expect(root.getByRole('button', { name: 'Revisit my week' })).toBeVisible();
+
+    // Revisit re-runs the flow and never moves the original time.
+    await root.getByRole('button', { name: 'Revisit my week' }).click();
+    for (let i = 0; i < 6; i += 1) {
+      await root.getByRole('button', { name: 'Next' }).click();
+    }
+    await root.getByRole('button', { name: 'Finish revisit' }).click();
+    await expect(root).toContainText('Sunday review done.');
+    expect((await savedReviews(page))[monday].reviewedAt).toBe(record.reviewedAt);
+  });
+
+  test('partial review persists across leaving and reload; Continue resumes', async ({ page }) => {
+    const monday = await seedReview(page);
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    await root.getByRole('button', { name: 'Mark Monday reviewed' }).click();
+    await root.getByRole('button', { name: 'Mark Tuesday reviewed' }).click();
+    await root.getByRole('button', { name: 'Leave for now' }).click();
+    await expect(root.getByRole('button', { name: 'Continue review — 2 of 5' }))
+      .toBeVisible();
+    await expect(root).toContainText('2 of 5 days reviewed.');
+
+    await page.reload();
+    await expect(root.getByRole('button', { name: 'Continue review — 2 of 5' }))
+      .toBeVisible();
+    expect((await savedReviews(page))[monday].daysReviewed)
+      .toEqual(['monday', 'tuesday']);
+    expect((await savedReviews(page))[monday].reviewedAt).toBeNull();
+
+    // Continue resumes at Wednesday; Back returns to Tuesday.
+    await root.getByRole('button', { name: 'Continue review — 2 of 5' }).click();
+    await expect(root.getByRole('button', { name: 'Mark Wednesday reviewed' }))
+      .toBeVisible();
+    await root.getByRole('button', { name: '← Back' }).click();
+    await expect(root.getByRole('button', { name: 'Mark Tuesday reviewed' }))
+      .toBeVisible();
+  });
+
+  test('no notes and no keywords: notes/finale steps are skipped, Friday finishes', async ({ page }) => {
+    const monday = targetMondayIso();
+    const quietWeek = reviewWeek(monday, { notes: false, keywords: false });
+    await seedReview(page, {
+      mondayIso: monday,
+      result: {
+        status: 'structured', boundary: 'confident', warnings: [],
+        weeks: [quietWeek], currentWeek: quietWeek, sourceOrder: [], error: null,
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+      await root.getByRole('button', { name: `Mark ${day} reviewed` }).click();
+    }
+    await expect(root).toContainText('Sunday review done.');
+    expect((await savedReviews(page))[monday].reviewedAt).toBeTruthy();
+  });
+
+  test('source-order agenda: collapsed reading step records the warning state', async ({ page }) => {
+    const monday = await seedReview(page, {
+      result: {
+        status: 'source-order', boundary: 'uncertain',
+        warnings: ['week-heading-not-found'],
+        weeks: [], currentWeek: null,
+        sourceOrder: [
+          { kind: 'paragraph', text: 'Science: read chapter 4.', paragraphs: [{ text: 'Science: read chapter 4.' }] },
+          { kind: 'paragraph', text: 'Art: bring sketchbook.', paragraphs: [{ text: 'Art: bring sketchbook.' }] },
+        ],
+        error: null,
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('format looked unusual');
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    await expect(root.getByRole('heading', { name: 'Everything from the teachers' }))
+      .toBeVisible();
+    await expect(root).toContainText('Science: read chapter 4.');
+    await root.getByRole('button', { name: 'Mark as reviewed' }).click();
+    await expect(root).toContainText('Sunday review done.');
+    const record = (await savedReviews(page))[monday];
+    expect(record.contentState).toBe('source-order');
+    expect(record.daysReviewed).toHaveLength(5);
+    await expect(root).toContainText(
+      'Reviewed — the agenda format looked unusual this week.',
+    );
+  });
+
+  test('stale week offers no review entry and no Done', async ({ page }) => {
+    const staleMonday = addDays(targetMondayIso(), -7);
+    await seedReview(page, { mondayIso: staleMonday });
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('hasn’t been updated for next week yet');
+    await expect(root.getByRole('button', { name: /Review my week|Continue review/ }))
+      .toHaveCount(0);
+    await root.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(root.locator('.lsa_review_status')).toHaveCount(0);
+    expect(await savedReviews(page)).toEqual({});
+  });
+
+  test('role gating: Levi phone hides link/classes, role buttons stay, switch back works', async ({ page }) => {
+    await seedReview(page);
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.getByRole('heading', { name: 'Agenda link' })).toBeVisible();
+    await expect(root.getByRole('heading', { name: 'This phone is' })).toBeVisible();
+    await root.getByRole('button', { name: 'Levi’s', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'Agenda link' })).toHaveCount(0);
+    await expect(root.getByRole('heading', { name: 'Levi’s classes' })).toHaveCount(0);
+    await expect(root.getByLabel('School agenda link')).toHaveCount(0);
+    await expect(root.getByRole('button', { name: 'Levi’s', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true');
+    await expect(root.getByRole('button', { name: 'A parent’s', exact: true }))
+      .toBeVisible();
+
+    // Persists across reload; a parent can switch it back, no PIN.
+    await page.reload();
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.getByRole('heading', { name: 'Agenda link' })).toHaveCount(0);
+    await root.getByRole('button', { name: 'A parent’s', exact: true }).click();
+    await expect(root.getByRole('heading', { name: 'Agenda link' })).toBeVisible();
+    await expect(root.getByRole('heading', { name: 'Levi’s classes' })).toBeVisible();
+    const saved = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)),
+      SETTINGS_KEY);
+    expect(saved.role).toBe('parent');
+  });
+
+  test('parent status card: partial progress, then Done on a parent phone with warning', async ({ page }) => {
+    const monday = targetMondayIso();
+    await seedReview(page, {
+      role: 'parent',
+      reviews: {
+        [monday]: {
+          monday,
+          daysReviewed: ['monday', 'tuesday', 'wednesday'],
+          reviewedAt: null, contentState: null, weekLabel: '',
+          recordedBy: null, contentFingerprint: null,
+        },
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('3 of 5 days reviewed.');
+    await expect(root.getByRole('button', { name: 'Continue review — 3 of 5' }))
+      .toBeVisible();
+
+    await seedReview(page, {
+      role: 'parent',
+      reviews: {
+        [monday]: {
+          monday,
+          daysReviewed: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+          reviewedAt: new Date().toISOString(),
+          contentState: 'source-order', weekLabel: 'Weekly Agenda — synthetic',
+          recordedBy: 'parent', contentFingerprint: null,
+        },
+      },
+    });
+    await expect(root).toContainText('on a parent phone');
+    await expect(root).toContainText(
+      'Reviewed — the agenda format looked unusual this week.',
+    );
+    await expect(root.getByRole('button', { name: 'Revisit my week' })).toBeVisible();
   });
 });
