@@ -262,6 +262,66 @@ test.describe('Workout Tracker (LWWT)', () => {
     await expect(strength).toContainText('Kettlebell deadlift, Goblet squat');
   });
 
+  test('history card fits mobile width with all seven feelings; logged duration wins over summed sets', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await openFresh(page);
+    const set = (setNumber, fields) => ({ setNumber, loadLb: null, reps: null, minutes: null, watts: null, rpe: null, done: true, ...fields });
+    // FTP shape: 10 + 5x6 + 10 = 50 summed set minutes; the Wahoo clock
+    // (with recoveries) is the logged 66.
+    const ftpExercises = [
+      { name: 'Warm-up', order: 0, sets: [set(1, { minutes: 10, watts: 150 })] },
+      { name: 'Intervals', order: 1, sets: [1, 2, 3, 4, 5].map((i) => set(i, { minutes: 6, watts: 250, rpe: 8 })) },
+      { name: 'Cool-down', order: 2, sets: [set(1, { minutes: 10 })] },
+    ];
+    const sessions = [
+      {
+        id: 2, date: '2026-12-22', template: 'Bike1', place: 'trainer', week: 1, phase: 'Foundation',
+        notes: '', feeling: 'Strong, Solid, Steady, Flat, Tired legs, Sore, Cooked', durationMin: 66,
+        bikeTag: 'FTP1', createdAt: '2026-12-22T00:00:00.000Z', exercises: ftpExercises,
+      },
+      {
+        id: 1, date: '2026-12-15', template: 'Bike1', place: 'trainer', week: 1, phase: 'Foundation',
+        notes: '', feeling: '', durationMin: null,
+        bikeTag: 'FTP1', createdAt: '2026-12-15T00:00:00.000Z', exercises: ftpExercises,
+      },
+    ];
+    const payload = { version: 1, exportedAt: '2026-12-23T00:00:00.000Z', sessionCount: 2, setCount: 14, sessions };
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles({ name: 'seed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+    await expect(root(page)).toContainText('Imported 2 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    const cards = root(page).getByRole('button', { name: /Bike 1 session/ });
+    // Logged duration (66) beats summed set minutes (50).
+    await expect(cards.nth(0).locator('.wt_tile_value').first()).toHaveText('1 h 6 min');
+    // No logged duration: summed set minutes are the fallback.
+    await expect(cards.nth(1).locator('.wt_tile_value').first()).toHaveText('50 min');
+    await expect(cards.nth(0).locator('.wt_feeling_pill')).toHaveText('Strong, Solid, Steady, Flat, Tired legs, Sore, Cooked');
+
+    // Nothing escapes the 320px viewport: not the card, not the pill,
+    // not a stat value, and the page itself does not scroll sideways.
+    const geom = await page.evaluate(() => {
+      const card = document.querySelector('.wt_row--card');
+      const pill = card.querySelector('.wt_feeling_pill');
+      const values = [...card.querySelectorAll('.wt_tile_value')];
+      const r = (el) => el.getBoundingClientRect();
+      return {
+        innerWidth: window.innerWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+        cardRight: r(card).right,
+        pillRight: r(pill).right,
+        pillHeight: r(pill).height,
+        valuesInside: values.every((v) => r(v).right <= r(card).right && v.scrollWidth <= v.clientWidth + 1),
+      };
+    });
+    expect(geom.docScrollWidth).toBeLessThanOrEqual(geom.innerWidth);
+    expect(geom.cardRight).toBeLessThanOrEqual(geom.innerWidth);
+    expect(geom.pillRight).toBeLessThanOrEqual(geom.cardRight);
+    expect(geom.pillHeight).toBeGreaterThan(30); // wrapped to multiple lines
+    expect(geom.valuesInside).toBe(true);
+  });
+
   test('opening and closing a guide keeps the page scroll position', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 700 });
     await openFresh(page);

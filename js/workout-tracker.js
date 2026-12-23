@@ -2254,7 +2254,9 @@
   function sessionTiles(s) {
     const bike = isRideTemplate(s.template);
     const tiles = [];
-    const minutes = bike ? (s.totalMinutes > 0 ? s.totalMinutes : s.durationMin) : s.durationMin;
+    // The explicitly logged session duration wins (an FTP session's
+    // summed set minutes omit recoveries); summed sets are the fallback.
+    const minutes = s.durationMin != null && s.durationMin > 0 ? s.durationMin : s.totalMinutes;
     if (minutes != null && minutes > 0) tiles.push(['Time', fmtDuration(minutes)]);
     if (bike) {
       if (s.intervals && s.intervals.minutes != null) {
