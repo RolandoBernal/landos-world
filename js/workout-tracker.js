@@ -1537,6 +1537,20 @@
       doneSets: sets.filter((x) => x.done).length,
       totalSets: sets.length,
       exerciseNames: names,
+      // History-card stat tiles read these; all already stored on the
+      // session (FIT metrics) or its sets (top RPE, interval shape).
+      distanceKm: s.distanceKm ?? null,
+      normalizedPower: s.normalizedPower ?? null,
+      avgHr: s.avgHr ?? null,
+      topRpe: sets.reduce((acc, x) => (x.done && x.rpe != null ? (acc == null ? x.rpe : Math.max(acc, x.rpe)) : acc), null),
+      intervals: (() => {
+        const done = sets.filter((x) => x.done && x.exerciseName === 'Intervals' && x.minutes != null);
+        if (done.length < 2) return null;
+        const sameMinutes = done.every((x) => x.minutes === done[0].minutes);
+        const watts = done.map((x) => x.watts).filter((w) => w != null);
+        const sameWatts = watts.length === done.length && watts.every((w) => w === watts[0]);
+        return { count: done.length, minutes: sameMinutes ? done[0].minutes : null, watts: sameWatts ? watts[0] : null };
+      })(),
       totalVolume: sets.reduce((acc, x) => acc + (x.done ? (x.loadLb ?? 0) * (x.reps ?? 0) * volumeMultiplier(x.exerciseName) : 0), 0),
       totalMinutes: sets.reduce((acc, x) => acc + (x.done ? (x.minutes ?? 0) : 0), 0),
     };
@@ -2233,17 +2247,46 @@
     <div class="wt_rows">${d.recent.slice(0, 3).map((s) => sessionRowHtml(s, true)).join('')}</div>` : ''}`;
   }
 
+  // History card stat tiles (Option C, Chief 2026-12-22): up to three
+  // tiles, Time first for every session type, filled only from data the
+  // session actually has — a hand-logged ride or a strength session with
+  // no duration logged simply shows fewer, wider tiles, never a filler.
+  function sessionTiles(s) {
+    const bike = isRideTemplate(s.template);
+    const tiles = [];
+    // The explicitly logged session duration wins (an FTP session's
+    // summed set minutes omit recoveries); summed sets are the fallback.
+    const minutes = s.durationMin != null && s.durationMin > 0 ? s.durationMin : s.totalMinutes;
+    if (minutes != null && minutes > 0) tiles.push(['Time', fmtDuration(minutes)]);
+    if (bike) {
+      if (s.intervals && s.intervals.minutes != null) {
+        tiles.push(['Work', `${s.intervals.count} × ${s.intervals.minutes} min`]);
+        if (s.intervals.watts != null) tiles.push(['Target', `${s.intervals.watts} W`]);
+      }
+      if (s.distanceKm != null) tiles.push(['Distance', `${s.distanceKm.toFixed(1)} km`]);
+      if (s.normalizedPower != null) tiles.push(['NP', `${s.normalizedPower} W`]);
+      if (s.avgHr != null) tiles.push(['HR avg', `${s.avgHr}`]);
+    } else {
+      tiles.push(['Sets', `${s.doneSets}/${s.totalSets}`]);
+      if (s.totalVolume > 0) tiles.push(['Volume', `${Math.round(s.totalVolume).toLocaleString()} lb`]);
+    }
+    if (s.topRpe != null) tiles.push(['RPE', `${s.topRpe}`]);
+    return tiles.slice(0, 3);
+  }
+
   function sessionRowHtml(s, compact = false) {
     const bike = isRideTemplate(s.template);
     const tag = s.template === 'Bike1' ? parseBike1Tag(s.bikeTag) : null;
     const isHM = s.template === 'Bike1' && s.bikeTag === 'HM';
     const placeLabel = s.place === 'gym' ? 'Gym' : s.place === 'trainer' ? 'Trainer' : s.place === 'outdoors' ? 'Outdoors' : 'Home';
-    return `
+    if (compact) {
+      // Start's Recent list keeps the slim row; only History gets tiles.
+      return `
     <div class="wt_row">
       <div class="wt_row_main">
         <p class="wt_row_title">${esc(templateShortName(s.template))} · ${esc(prettyDate(s.date))}</p>
         ${tag ? `<p class="wt_row_sub">${esc(bike1WorkoutName(tag))}</p>` : isHM ? '<p class="wt_row_sub">Half Monty (test)</p>' : ''}
-        <p class="wt_row_meta">${placeLabel} · Week ${s.week} · ${esc(s.phase)}${s.feeling ? ` · ${esc(s.feeling)}` : ''}${compact ? '' : ` · ${esc(s.exerciseNames.slice(0, 3).join(', '))}${s.exerciseNames.length > 3 ? '…' : ''}`}</p>
+        <p class="wt_row_meta">${placeLabel} · Week ${s.week} · ${esc(s.phase)}${s.feeling ? ` · ${esc(s.feeling)}` : ''}</p>
       </div>
       <div class="wt_row_stats">
         <p class="wt_row_sets">${s.doneSets}/${s.totalSets} sets</p>
@@ -2251,6 +2294,31 @@
           ? (s.totalMinutes > 0 ? `<p class="wt_row_vol">${fmtDurationBoth(s.totalMinutes)} total</p>` : '')
           : (s.totalVolume > 0 ? `<p class="wt_row_vol">${Math.round(s.totalVolume).toLocaleString()} lb moved</p>` : '')}
       </div>
+    </div>`;
+    }
+    const tiles = sessionTiles(s);
+    const rpeInTiles = tiles.some(([label]) => label === 'RPE');
+    const metaParts = [
+      prettyDate(s.date),
+      placeLabel,
+      `Week ${s.week}`,
+      s.phase,
+      ...(tag ? [bike1WorkoutName(tag)] : isHM ? ['Half Monty (test)'] : []),
+      ...(!bike && s.exerciseNames.length > 0
+        ? [`${s.exerciseNames.slice(0, 3).join(', ')}${s.exerciseNames.length > 3 ? ` +${s.exerciseNames.length - 3} more` : ''}`]
+        : []),
+      ...(s.topRpe != null && !rpeInTiles ? [`RPE ${s.topRpe}`] : []),
+    ];
+    return `
+    <div class="wt_row wt_row--card${bike ? '' : ' wt_row--strength'}">
+      <div class="wt_card_top">
+        <p class="wt_row_title">${esc(templateShortName(s.template))}</p>
+        ${s.feeling ? `<span class="wt_feeling_pill">${esc(s.feeling)}</span>` : ''}
+      </div>
+      ${tiles.length > 0 ? `<div class="wt_tiles wt_tiles--${tiles.length}">${tiles.map(([label, value]) => `
+        <div class="wt_tile"><p class="wt_tile_label">${esc(label)}</p><p class="wt_tile_value">${esc(value)}</p></div>`).join('')}
+      </div>` : ''}
+      <p class="wt_row_meta wt_card_meta">${esc(metaParts.join(' · '))}</p>
     </div>`;
   }
 
@@ -2846,7 +2914,10 @@
     // returning to All Sessions) resets scroll like any page entry, while
     // same-screen re-renders (delete confirmations, edits in place) do not.
     const historyKey = currentView === 'history' ? (detailId != null ? `session-${detailId}` : 'list') : '';
-    const viewKey = `${currentView}:${settingsOpen ? 'settings' : draft ? 'logger' : ''}:${demoName || ''}:${historyKey}`;
+    // The guide sheet is a fixed overlay, not a screen: demoName stays
+    // out of the key, or opening/closing a guide resets the page scroll
+    // to the top and the exercise you were looking at is lost.
+    const viewKey = `${currentView}:${settingsOpen ? 'settings' : draft ? 'logger' : ''}:${historyKey}`;
     if (viewKey !== lastViewKey) {
       lastViewKey = viewKey;
       // Only scroll the document when LWWT is the shell's active view — a

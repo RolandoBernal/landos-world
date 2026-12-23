@@ -36,7 +36,7 @@ test.describe('Workout Tracker (LWWT)', () => {
 
     // Saving returns to History with the new session listed.
     await expect(root(page).getByRole('button', { name: /Day A/ }).first()).toBeVisible();
-    await expect(root(page)).toContainText('800 lb moved');
+    await expect(root(page).locator('.wt_tile_value', { hasText: '800 lb' })).toBeVisible();
 
     await root(page).getByRole('button', { name: 'Progress' }).click();
     const select = root(page).getByLabel('Exercise');
@@ -219,6 +219,139 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: '← All Sessions' }).click();
     await expect(root(page).getByRole('button', { name: /Bike 2 session/ })).toBeVisible();
     await expect(root(page).getByRole('button', { name: '← All Sessions' })).toHaveCount(0);
+  });
+
+  test('history cards show stat tiles, Time first, feeling in full', async ({ page }) => {
+    await openFresh(page);
+    const set = (setNumber, fields) => ({ setNumber, loadLb: null, reps: null, minutes: null, watts: null, rpe: null, done: true, ...fields });
+    const sessions = [
+      {
+        id: 2, date: '2026-12-21', template: 'FreeRide', place: 'outdoors', week: 1, phase: 'Foundation',
+        notes: '', feeling: 'Solid', durationMin: null, bikeTag: null, createdAt: '2026-12-21T00:00:00.000Z',
+        distanceKm: 32.8, normalizedPower: 213, avgHr: 138,
+        exercises: [{ name: 'Free ride', order: 0, sets: [set(1, { minutes: 87, rpe: 6 })] }],
+      },
+      {
+        id: 1, date: '2026-12-17', template: 'C', place: 'gym', week: 1, phase: 'Foundation',
+        notes: '', feeling: 'Steady, Tired legs', durationMin: 52, bikeTag: null, createdAt: '2026-12-17T00:00:00.000Z',
+        exercises: [
+          { name: 'Kettlebell deadlift', order: 0, sets: [set(1, { loadLb: 70, reps: 10, rpe: 7 }), set(2, { loadLb: 70, reps: 10, rpe: 7 })] },
+          { name: 'Goblet squat', order: 1, sets: [set(1, { loadLb: 35, reps: 8, rpe: 6 })] },
+        ],
+      },
+    ];
+    const payload = { version: 1, exportedAt: '2026-12-22T00:00:00.000Z', sessionCount: 2, setCount: 4, sessions };
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles({ name: 'seed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+    await expect(root(page)).toContainText('Imported 2 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    const ride = root(page).getByRole('button', { name: /Free Ride session/ });
+    await expect(ride.locator('.wt_tile_label')).toHaveText(['Time', 'Distance', 'NP']);
+    await expect(ride.locator('.wt_tile_value')).toHaveText(['1 h 27 min', '32.8 km', '213 W']);
+    await expect(ride.locator('.wt_feeling_pill')).toHaveText('Solid');
+    await expect(ride).toContainText('RPE 6');
+    await expect(ride).not.toContainText('1/1 sets');
+
+    // Strength: logged duration is the Time tile, first, same as rides.
+    const strength = root(page).getByRole('button', { name: /Day C session/ });
+    await expect(strength.locator('.wt_tile_label')).toHaveText(['Time', 'Sets', 'Volume']);
+    await expect(strength.locator('.wt_tile_value')).toHaveText(['52 min', '3/3', '1,680 lb']);
+    await expect(strength.locator('.wt_feeling_pill')).toHaveText('Steady, Tired legs');
+    await expect(strength).toContainText('Kettlebell deadlift, Goblet squat');
+  });
+
+  test('history card fits mobile width with all seven feelings; logged duration wins over summed sets', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await openFresh(page);
+    const set = (setNumber, fields) => ({ setNumber, loadLb: null, reps: null, minutes: null, watts: null, rpe: null, done: true, ...fields });
+    // FTP shape: 10 + 5x6 + 10 = 50 summed set minutes; the Wahoo clock
+    // (with recoveries) is the logged 66.
+    const ftpExercises = [
+      { name: 'Warm-up', order: 0, sets: [set(1, { minutes: 10, watts: 150 })] },
+      { name: 'Intervals', order: 1, sets: [1, 2, 3, 4, 5].map((i) => set(i, { minutes: 6, watts: 250, rpe: 8 })) },
+      { name: 'Cool-down', order: 2, sets: [set(1, { minutes: 10 })] },
+    ];
+    const sessions = [
+      {
+        id: 2, date: '2026-12-22', template: 'Bike1', place: 'trainer', week: 1, phase: 'Foundation',
+        notes: '', feeling: 'Strong, Solid, Steady, Flat, Tired legs, Sore, Cooked', durationMin: 66,
+        bikeTag: 'FTP1', createdAt: '2026-12-22T00:00:00.000Z', exercises: ftpExercises,
+      },
+      {
+        id: 1, date: '2026-12-15', template: 'Bike1', place: 'trainer', week: 1, phase: 'Foundation',
+        notes: '', feeling: '', durationMin: null,
+        bikeTag: 'FTP1', createdAt: '2026-12-15T00:00:00.000Z', exercises: ftpExercises,
+      },
+    ];
+    const payload = { version: 1, exportedAt: '2026-12-23T00:00:00.000Z', sessionCount: 2, setCount: 14, sessions };
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).locator('[data-wt-import-file]').setInputFiles({ name: 'seed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+    await expect(root(page)).toContainText('Imported 2 sessions.');
+    await page.locator('#lwwt_settings_toggle').click();
+    await root(page).getByRole('button', { name: 'History' }).click();
+
+    const cards = root(page).getByRole('button', { name: /Bike 1 session/ });
+    // Logged duration (66) beats summed set minutes (50).
+    await expect(cards.nth(0).locator('.wt_tile_value').first()).toHaveText('1 h 6 min');
+    // No logged duration: summed set minutes are the fallback.
+    await expect(cards.nth(1).locator('.wt_tile_value').first()).toHaveText('50 min');
+    await expect(cards.nth(0).locator('.wt_feeling_pill')).toHaveText('Strong, Solid, Steady, Flat, Tired legs, Sore, Cooked');
+
+    // Nothing escapes the 320px viewport: not the card, not the pill,
+    // not a stat value, and the page itself does not scroll sideways.
+    const geom = await page.evaluate(() => {
+      const card = document.querySelector('.wt_row--card');
+      const pill = card.querySelector('.wt_feeling_pill');
+      const values = [...card.querySelectorAll('.wt_tile_value')];
+      const r = (el) => el.getBoundingClientRect();
+      return {
+        innerWidth: window.innerWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+        cardRight: r(card).right,
+        pillRight: r(pill).right,
+        pillHeight: r(pill).height,
+        valuesInside: values.every((v) => r(v).right <= r(card).right && v.scrollWidth <= v.clientWidth + 1),
+      };
+    });
+    expect(geom.docScrollWidth).toBeLessThanOrEqual(geom.innerWidth);
+    expect(geom.cardRight).toBeLessThanOrEqual(geom.innerWidth);
+    expect(geom.pillRight).toBeLessThanOrEqual(geom.cardRight);
+    expect(geom.pillHeight).toBeGreaterThan(30); // wrapped to multiple lines
+    expect(geom.valuesInside).toBe(true);
+  });
+
+  test('opening and closing a guide keeps the page scroll position', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await openFresh(page);
+    // Scroll deep into Start, to a guide button near the bottom, and open
+    // it without Playwright's click auto-scrolling first.
+    const before = await page.evaluate(() => {
+      const btns = document.querySelectorAll('#workout-tracker-root [data-wt-action="open-guide"]');
+      const btn = btns[btns.length - 1];
+      btn.scrollIntoView({ block: 'center' });
+      const y = window.scrollY;
+      btn.click();
+      return y;
+    });
+    expect(before).toBeGreaterThan(400);
+    await expect(root(page).locator('.wt_sheet')).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+
+    await root(page).getByRole('button', { name: /Close demo for/ }).click();
+    await expect(root(page).locator('.wt_sheet')).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+
+    // Same via Esc.
+    await page.evaluate(() => {
+      const btns = document.querySelectorAll('#workout-tracker-root [data-wt-action="open-guide"]');
+      btns[btns.length - 1].click();
+    });
+    await expect(root(page).locator('.wt_sheet')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(root(page).locator('.wt_sheet')).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
   });
 
   test('opening a session deep in History starts its page at the top', async ({ page }) => {
@@ -812,7 +945,7 @@ test.describe('Workout Tracker (LWWT)', () => {
     await root(page).getByRole('button', { name: 'Finish & save session' }).click();
 
     // Volume: bench total load 60x10, row both sides 40x10x2.
-    await expect(root(page)).toContainText('1,400 lb moved');
+    await expect(root(page).locator('.wt_tile_value', { hasText: '1,400 lb' })).toBeVisible();
     await root(page).getByRole('button', { name: /Day A session/ }).first().click();
     await expect(root(page)).toContainText('60 lb total × 10');
     await expect(root(page)).toContainText('40 lb × 10/side');
