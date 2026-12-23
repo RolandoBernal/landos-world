@@ -1518,6 +1518,19 @@
     return s.exercises.flatMap((e) => e.sets.map((st) => ({ ...st, exerciseName: e.name, exerciseOrder: e.order })));
   }
 
+  // A session's clock time: the explicitly logged duration wins (a
+  // Wahoo ride's elapsed time, an FTP session's recoveries included);
+  // summed done-set minutes are only the fallback when no duration
+  // was logged. Same rule as the History tiles.
+  function sessionMinutes(s) {
+    if (s.durationMin != null && s.durationMin > 0) return s.durationMin;
+    return sessionSets(s).reduce((acc, x) => acc + (x.done ? (x.minutes ?? 0) : 0), 0);
+  }
+
+  function sessionVolume(s) {
+    return sessionSets(s).reduce((acc, x) => acc + (x.done ? (x.loadLb ?? 0) * (x.reps ?? 0) * volumeMultiplier(x.exerciseName) : 0), 0);
+  }
+
   function summarizeSession(s) {
     const sets = sessionSets(s);
     const names = [];
@@ -1551,7 +1564,7 @@
         const sameWatts = watts.length === done.length && watts.every((w) => w === watts[0]);
         return { count: done.length, minutes: sameMinutes ? done[0].minutes : null, watts: sameWatts ? watts[0] : null };
       })(),
-      totalVolume: sets.reduce((acc, x) => acc + (x.done ? (x.loadLb ?? 0) * (x.reps ?? 0) * volumeMultiplier(x.exerciseName) : 0), 0),
+      totalVolume: sessionVolume(s),
       totalMinutes: sets.reduce((acc, x) => acc + (x.done ? (x.minutes ?? 0) : 0), 0),
     };
   }
@@ -1664,6 +1677,85 @@
       }
     }
     return [...names].sort();
+  }
+
+  /* ---------------- Progress derivations ---------------- */
+
+  // Exercises that can chart a load: at least one done set with an
+  // actual weight on it. Bodyweight-only work and bike blocks
+  // (Warm-up, Cool-down, Intervals) never qualify — the old picker
+  // defaulted to "Cool-down" and opened on an empty state. Ordered
+  // most recently trained first, so the visible chips are the
+  // current program, not last season's lifts.
+  function listWeightedExercises(sessions) {
+    const lastDate = new Map();
+    for (const s of sessions) {
+      for (const e of s.exercises) {
+        if (!e.sets.some((st) => st.done && st.loadLb != null && st.loadLb > 0)) continue;
+        if (!lastDate.has(e.name) || s.date > lastDate.get(e.name)) lastDate.set(e.name, s.date);
+      }
+    }
+    return [...lastDate.keys()].sort((a, b) => (
+      lastDate.get(a) === lastDate.get(b) ? a.localeCompare(b) : lastDate.get(a) < lastDate.get(b) ? 1 : -1
+    ));
+  }
+
+  const isoOfDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // Weeks start on Monday.
+  function mondayOfISO(iso) {
+    const d = new Date(`${iso}T00:00:00`);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return isoOfDate(d);
+  }
+
+  function addDaysISO(iso, days) {
+    const d = new Date(`${iso}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    return isoOfDate(d);
+  }
+
+  // This calendar week (Mon–Sun) across every template: how many
+  // sessions, how much clock time, how much load moved.
+  function getThisWeek(sessions, today = todayISO()) {
+    const weekStart = mondayOfISO(today);
+    const weekEnd = addDaysISO(weekStart, 7);
+    const rows = sessions.filter((s) => s.date >= weekStart && s.date < weekEnd);
+    return {
+      weekStart,
+      sessions: rows.length,
+      minutes: rows.reduce((acc, s) => acc + sessionMinutes(s), 0),
+      volume: rows.reduce((acc, s) => acc + sessionVolume(s), 0),
+    };
+  }
+
+  // The last four Mon-start weeks on the bike, current week included.
+  // ALL ride templates count — Bike 1, Bike 2 and Free Ride (the old
+  // page counted only Bike 1/Bike 2, so real riding never showed).
+  // Time is each ride's clock time (logged duration first).
+  function getBikeWeeks(sessions, today = todayISO()) {
+    const currentMonday = mondayOfISO(today);
+    const weeks = [3, 2, 1, 0].map((ago) => ({
+      start: addDaysISO(currentMonday, -7 * ago),
+      rides: 0,
+      minutes: 0,
+    }));
+    let rides = 0;
+    let minutes = 0;
+    let bestNp = null;
+    for (const s of sessions) {
+      if (!isRideTemplate(s.template)) continue;
+      const monday = mondayOfISO(s.date);
+      const ago = Math.round((new Date(`${currentMonday}T00:00:00`) - new Date(`${monday}T00:00:00`)) / (7 * 86400000));
+      if (ago < 0 || ago > 3) continue;
+      const mins = sessionMinutes(s);
+      weeks[3 - ago].rides += 1;
+      weeks[3 - ago].minutes += mins;
+      rides += 1;
+      minutes += mins;
+      if (s.normalizedPower != null && (bestNp == null || s.normalizedPower > bestNp)) bestNp = s.normalizedPower;
+    }
+    return { rides, minutes, bestNp, weeks };
   }
 
   function nextSessionId(sessions) {
@@ -1930,6 +2022,7 @@
   let detailId = null;
   let confirmDeleteId = null;
   let selectedExercise = null;
+  let progressChipsExpanded = false;
   let demoName = null;
   let demoPlaceLabel = '';
   let settingsMsg = '';
@@ -2274,6 +2367,14 @@
     return tiles.slice(0, 3);
   }
 
+  // The History tile row, reused by Progress (This Week, bike weeks).
+  function tilesHtml(tiles) {
+    if (tiles.length === 0) return '';
+    return `<div class="wt_tiles wt_tiles--${tiles.length}">${tiles.map(([label, value]) => `
+        <div class="wt_tile"><p class="wt_tile_label">${esc(label)}</p><p class="wt_tile_value">${esc(value)}</p></div>`).join('')}
+      </div>`;
+  }
+
   function sessionRowHtml(s, compact = false) {
     const bike = isRideTemplate(s.template);
     const tag = s.template === 'Bike1' ? parseBike1Tag(s.bikeTag) : null;
@@ -2315,9 +2416,7 @@
         <p class="wt_row_title">${esc(templateShortName(s.template))}</p>
         ${s.feeling ? `<span class="wt_feeling_pill">${esc(s.feeling)}</span>` : ''}
       </div>
-      ${tiles.length > 0 ? `<div class="wt_tiles wt_tiles--${tiles.length}">${tiles.map(([label, value]) => `
-        <div class="wt_tile"><p class="wt_tile_label">${esc(label)}</p><p class="wt_tile_value">${esc(value)}</p></div>`).join('')}
-      </div>` : ''}
+      ${tilesHtml(tiles)}
       <p class="wt_row_meta wt_card_meta">${esc(metaParts.join(' · '))}</p>
     </div>`;
   }
@@ -2654,94 +2753,111 @@
 
   /* ---------------- Progress ---------------- */
 
-  function lineChartSvg(points, yOf, minY, maxY) {
-    const W = 320; const H = 180; const PL = 34; const PR = 10; const PT = 10; const PB = 22;
-    const iw = W - PL - PR; const ih = H - PT - PB;
-    const span = (maxY - minY) || 1;
-    const x = (i) => PL + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
-    const y = (v) => PT + ih - ((v - minY) / span) * ih;
-    const coords = points.map((p, i) => `${x(i).toFixed(1)},${y(yOf(p)).toFixed(1)}`).join(' ');
-    const grid = [0, 0.5, 1].map((f) => {
-      const gy = PT + ih * f;
-      const val = maxY - span * f;
-      return `<line x1="${PL}" y1="${gy}" x2="${W - PR}" y2="${gy}" stroke="var(--wt-border)" stroke-dasharray="3 3"/><text x="${PL - 4}" y="${gy + 3}" text-anchor="end" font-size="9" fill="var(--wt-dim)">${Math.round(val)}</text>`;
-    }).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" class="wt_chart" role="img" aria-hidden="true">
-      ${grid}
-      <polyline points="${coords}" fill="none" stroke="#e9a23b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-      ${points.map((p, i) => `<circle cx="${x(i)}" cy="${y(yOf(p))}" r="4" fill="#e9a23b"/>`).join('')}
-      <text x="${PL}" y="${H - 6}" font-size="9" fill="var(--wt-dim)">${esc(points[0].date.slice(5))}</text>
-      <text x="${W - PR}" y="${H - 6}" text-anchor="end" font-size="9" fill="var(--wt-dim)">${esc(points[points.length - 1].date.slice(5))}</text>
-    </svg>`;
+  // Short bar date: "Dec 22" — prettyDate's weekday is too wide
+  // under a bar.
+  function shortDate(iso) {
+    return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
+  // Simple labelled bars instead of the old line chart with 9px
+  // axes: every bar carries its value on top and its date below, so
+  // the page reads without decoding a scale. `kind` picks the fill:
+  // green for strength, amber for the bike (the History card accent
+  // colours).
+  function barsHtml(items, kind, ariaLabel) {
+    const max = Math.max(...items.map((i) => i.value), 0);
+    return `<div class="wt_bars" role="img" aria-label="${esc(ariaLabel)}">${items.map((i) => {
+      const pct = max > 0 && i.value > 0 ? Math.max(8, Math.round((i.value / max) * 100)) : 0;
+      return `
+        <div class="wt_bar">
+          <span class="wt_bar_value">${esc(i.label)}</span>
+          <span class="wt_bar_track"><span class="wt_bar_fill wt_bar_fill--${kind}" style="height:${pct}%"></span></span>
+          <span class="wt_bar_date">${esc(i.date)}</span>
+        </div>`;
+    }).join('')}
+      </div>`;
+  }
+
+  // Progress (redesign, Chief 2026-12-23): the old page opened on a
+  // bodyweight exercise with nothing to chart, counted only Bike 1 /
+  // Bike 2 minutes (Free Ride — nearly all real riding — never
+  // showed), and repeated itself in tiny type. Now: This Week tiles,
+  // a Best Load card with tappable exercise chips (weighted exercises
+  // only, no dropdown) and per-session bars, and an On the Bike card
+  // over the last four weeks counting every ride at its clock time.
+  // Sections appear only when their data exists; no filler tiles.
   function renderProgress() {
-    const logged = listExerciseNames(sessions());
-    const options = [...MAIN_LIFTS.filter((m) => logged.includes(m)), ...logged.filter((n) => !MAIN_LIFTS.includes(n))];
-    const bikeSeries = getBikeProgress(sessions()).filter((s) => s.points.length > 0);
-    if (options.length === 0 && bikeSeries.length === 0) {
+    const all = sessions();
+    if (all.length === 0) {
       return `<div class="wt_empty">
-        <p class="wt_empty_title">Nothing to chart yet</p>
-        <p class="wt_empty_text">Once you've logged a couple of sessions, each lift gets a line here — best load per session, so you can see the squat, deadlift, bench and press climb through the phases.</p>
+        <p class="wt_empty_title">Nothing to show yet</p>
+        <p class="wt_empty_text">Log a session from Start and this page fills in: your week at a glance, your best loads climbing, and your time on the bike.</p>
       </div>`;
     }
-    const active = selectedExercise && options.includes(selectedExercise) ? selectedExercise : options[0] ?? null;
     let html = '';
-    if (active) {
-      const allPoints = getProgressPoints(sessions(), active);
-      const points = allPoints.filter((p) => p.bestLoad != null);
+
+    const week = getThisWeek(all);
+    const weekTiles = [['Sessions', `${week.sessions}`]];
+    if (week.minutes > 0) weekTiles.push(['Time', fmtDuration(week.minutes)]);
+    if (week.volume > 0) weekTiles.push(['Volume', `${Math.round(week.volume).toLocaleString()} lb`]);
+    html += `
+    <h3 class="wt_progress_label">This Week</h3>
+    ${tilesHtml(weekTiles)}`;
+
+    const options = listWeightedExercises(all);
+    if (options.length > 0) {
+      // Default to a main lift when one is logged, else the most
+      // recently trained exercise.
+      const active = selectedExercise && options.includes(selectedExercise)
+        ? selectedExercise
+        : MAIN_LIFTS.find((m) => options.includes(m)) ?? options[0];
+      // A full program logs 15+ weighted exercises; wrapping every
+      // chip would bury the card. Show the six most recent (the
+      // active chip always among them) behind a Show all toggle.
+      const CHIP_LIMIT = 6;
+      let shownChips = progressChipsExpanded ? options : options.slice(0, CHIP_LIMIT);
+      if (!shownChips.includes(active)) shownChips = [...shownChips.slice(0, CHIP_LIMIT - 1), active];
+      const points = getProgressPoints(all, active).filter((p) => p.bestLoad != null && p.bestLoad > 0);
       const first = points[0];
       const lastP = points[points.length - 1];
-      const delta = first && lastP ? lastP.bestLoad - first.bestLoad : null;
+      const delta = points.length > 1 ? lastP.bestLoad - first.bestLoad : 0;
+      const unit = isTotalLoad(active) ? 'lb total' : exerciseConvention(active) === 'per-side' ? 'lb / side' : 'lb';
+      const shown = points.slice(-8);
       html += `
-      <label class="wt_field">
-        <span class="wt_label">Exercise</span>
-        <select aria-label="Exercise to chart" data-wt-change="progress-exercise">
-          ${options.map((n) => `<option value="${esc(n)}"${n === active ? ' selected' : ''}>${esc(n)}</option>`).join('')}
-        </select>
-      </label>
-      ${first && lastP ? `
-      <div class="wt_progress_head">
-        <p class="wt_progress_big">${lastP.bestLoad} <span>lb${isTotalLoad(active) ? ' total' : ''}</span></p>
-        <p class="wt_dim_text">best load${isTotalLoad(active) ? ' total' : ''} · ${esc(prettyDate(lastP.date))}${delta != null && points.length > 1 ? ` <span class="${delta >= 0 ? 'wt_delta_good' : 'wt_delta_bad'}">(${delta >= 0 ? '+' : ''}${delta} lb since ${esc(prettyDate(first.date))})</span>` : ''}</p>
-      </div>` : ''}
-      ${points.length >= 2
-        ? `<div class="wt_chart_box" aria-label="Best load chart for ${esc(active)}">${lineChartSvg(points, (p) => p.bestLoad, Math.min(...points.map((p) => p.bestLoad)) - 10, Math.max(...points.map((p) => p.bestLoad)) + 10)}</div>`
-        : `<p class="wt_chart_note">${points.length === 1 ? 'One session logged for this lift — the line appears after the second.' : "No weighted sets logged for this exercise yet (bodyweight work doesn't chart a load)."}</p>`}
-      <div class="wt_rows wt_rows--spaced">
-        ${[...allPoints].reverse().map((p) => `
-        <div class="wt_row wt_row--flat">
-          <span class="wt_row_date">${esc(prettyDate(p.date))}</span>
-          <span class="wt_row_point">${p.bestLoad != null
-            ? `Best <strong>${p.bestLoad} lb${isTotalLoad(active) ? ' total' : ''} × ${p.bestSetReps ?? '—'}${exerciseConvention(active) === 'per-side' ? '/side' : ''}</strong>${p.topRpe != null ? ` @ RPE ${p.topRpe}` : ''} · ${Math.round(p.volume).toLocaleString()} lb volume`
-            : 'Bodyweight sets'}</span>
-        </div>`).join('')}
-      </div>`;
+    <h3 class="wt_progress_label">Strength — Best Load</h3>
+    <section class="wt_card wt_progress_card" aria-label="Strength best load">
+      <div class="wt_chips" role="group" aria-label="Exercise">
+        ${shownChips.map((n) => `<button type="button" class="wt_chip${n === active ? ' wt_chip--active' : ''}" data-wt-action="progress-exercise" data-name="${esc(n)}" aria-pressed="${n === active}">${esc(n)}</button>`).join('')}
+        ${options.length > CHIP_LIMIT ? `<button type="button" class="wt_chip wt_chip--toggle" data-wt-action="progress-chips-toggle" aria-expanded="${progressChipsExpanded}">${progressChipsExpanded ? 'Show fewer' : `Show all ${options.length}`}</button>` : ''}
+      </div>
+      <p class="wt_progress_big">${lastP.bestLoad} <span>${unit}</span>${delta !== 0 ? ` <span class="wt_progress_delta ${delta > 0 ? 'wt_delta_good' : 'wt_delta_bad'}">${delta > 0 ? '▲ +' : '▼ −'}${Math.abs(delta)} since ${esc(shortDate(first.date))}</span>` : ''}</p>
+      <p class="wt_progress_sub">Best set ${lastP.bestLoad} ${unit}${lastP.bestSetReps != null ? ` × ${lastP.bestSetReps}${exerciseConvention(active) === 'per-side' ? '/side' : ''}` : ''} · ${esc(prettyDate(lastP.date))}</p>
+      ${barsHtml(
+        // Past five bars "Dec 22" collides at phone width; M/D fits.
+        shown.map((p) => ({ value: p.bestLoad, label: `${p.bestLoad}`, date: shown.length > 5 ? `${Number(p.date.slice(5, 7))}/${Number(p.date.slice(8, 10))}` : shortDate(p.date) })),
+        'strength',
+        `Best load per session for ${active}: ${shown.map((p) => `${p.bestLoad} ${unit} on ${prettyDate(p.date)}`).join(', ')}`,
+      )}
+      ${points.length > shown.length ? `<p class="wt_progress_note">Showing the last ${shown.length} of ${points.length} sessions.</p>` : ''}
+    </section>`;
     }
-    if (bikeSeries.length > 0) {
-      html += `<h3 class="wt_section_title wt_section_title--spaced">On the bike — minutes per session</h3>`;
-      for (const s of bikeSeries) {
-        const heading = s.template === 'Bike1' ? 'Bike 1 — Intervals' : 'Bike 2 — Endurance';
-        const lastP = s.points[s.points.length - 1];
-        const maxMin = Math.max(...s.points.map((p) => p.totalMinutes));
-        html += `
-        <div class="wt_bike_section">
-          <div class="wt_bike_head">
-            <h4 class="wt_card_title">${heading}</h4>
-            ${lastP ? `<p class="wt_dim_text">Latest <strong>${fmtDurationBoth(lastP.totalMinutes)}</strong> · ${esc(prettyDate(lastP.date))}</p>` : ''}
-          </div>
-          ${s.points.length >= 2
-            ? `<div class="wt_chart_box" aria-label="Total minutes chart for ${heading}">${lineChartSvg(s.points, (p) => p.totalMinutes, 0, Math.max(1, maxMin * 1.1))}</div>`
-            : '<p class="wt_chart_note">One session logged — the line appears after the second.</p>'}
-          <div class="wt_rows wt_rows--spaced">
-            ${[...s.points].reverse().map((p) => `
-            <div class="wt_row wt_row--flat">
-              <span class="wt_row_date">${esc(prettyDate(p.date))}</span>
-              <span class="wt_row_point"><strong>${fmtDurationBoth(p.totalMinutes)}</strong> total</span>
-            </div>`).join('')}
-          </div>
-        </div>`;
-      }
+
+    const bike = getBikeWeeks(all);
+    if (bike.rides > 0) {
+      const bikeTiles = [['Rides', `${bike.rides}`]];
+      if (bike.minutes > 0) bikeTiles.push(['Time', fmtDuration(bike.minutes)]);
+      if (bike.bestNp != null) bikeTiles.push(['Best NP', `${bike.bestNp} W`]);
+      html += `
+    <h3 class="wt_progress_label">On the Bike — Last 4 Weeks</h3>
+    <section class="wt_card wt_progress_card" aria-label="On the bike, last 4 weeks">
+      ${tilesHtml(bikeTiles)}
+      ${barsHtml(
+        bike.weeks.map((w) => ({ value: w.minutes, label: fmtDuration(w.minutes), date: shortDate(w.start) })),
+        'bike',
+        `Ride time per week: ${bike.weeks.map((w) => `${fmtDuration(w.minutes)} in the week of ${prettyDate(w.start)}`).join(', ')}`,
+      )}
+      <p class="wt_progress_note">All rides count — Bike 1, Bike 2 and Free Ride, using the Wahoo clock time.</p>
+    </section>`;
     }
     return html;
   }
@@ -3093,6 +3209,14 @@
         saveRestSeconds(Number(el.dataset.seconds));
         render();
         break;
+      case 'progress-exercise':
+        selectedExercise = el.dataset.name;
+        render();
+        break;
+      case 'progress-chips-toggle':
+        progressChipsExpanded = !progressChipsExpanded;
+        render();
+        break;
       case 'start':
         startSession(el.dataset.template);
         break;
@@ -3323,11 +3447,6 @@
   function onChange(event) {
     const el = event.target;
     if (!root.contains(el)) return;
-    if (el.dataset.wtChange === 'progress-exercise') {
-      selectedExercise = el.value;
-      render();
-      return;
-    }
     if (el.hasAttribute('data-wt-import-file')) {
       const file = el.files && el.files[0];
       el.value = '';
@@ -3455,6 +3574,10 @@
     getProgressPoints,
     getBikeProgress,
     listExerciseNames,
+    listWeightedExercises,
+    sessionMinutes,
+    getThisWeek,
+    getBikeWeeks,
     suggestedWeek,
     nextBike1Tag,
     sortSessionsDesc,

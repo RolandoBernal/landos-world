@@ -182,6 +182,87 @@ test('bike progress excludes Half Monty from Bike 1 and Free Ride from both', ()
   assert.equal(bike2.points[0].totalMinutes, 60);
 });
 
+test('progress bike weeks count every ride template at its clock time', () => {
+  const app = loadModule();
+  // Wed 2026-12-23; weeks start Mon Nov 30, Dec 7, Dec 14, Dec 21.
+  const ride = (id, date, template, extra = {}) => makeSession({
+    id, date, template, place: 'trainer',
+    exercises: [{ name: 'Ride', slot: 'Ride', order: 1, sets: [{ setNumber: 1, done: true, loadLb: null, reps: null, minutes: 50, watts: null, rpe: null }] }],
+    ...extra,
+  });
+  const bike = app.getBikeWeeks([
+    ride(1, '2026-12-22', 'FreeRide', { durationMin: 87, normalizedPower: 213 }),
+    ride(2, '2026-12-21', 'Bike1', { bikeTag: 'FTP2' }),
+    ride(3, '2026-12-16', 'Bike2', { durationMin: 66, normalizedPower: 180 }),
+    ride(4, '2026-12-01', 'FreeRide'),
+    ride(5, '2026-11-29', 'FreeRide', { durationMin: 300, normalizedPower: 250 }),
+    makeSession({ id: 6, date: '2026-12-22', template: 'A' }),
+  ], '2026-12-23');
+  // Free Ride counts; the logged duration (87) beats summed set
+  // minutes (50); the Nov 29 ride is outside the four weeks.
+  assert.equal(bike.rides, 4);
+  assert.equal(bike.minutes, 87 + 50 + 66 + 50);
+  assert.equal(bike.bestNp, 213);
+  assert.deepEqual([...bike.weeks.map((w) => w.start)], ['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21']);
+  assert.deepEqual([...bike.weeks.map((w) => w.minutes)], [50, 0, 66, 137]);
+  assert.deepEqual([...bike.weeks.map((w) => w.rides)], [1, 0, 1, 2]);
+  // No rides in the window: an honest zero, best NP absent.
+  const none = app.getBikeWeeks([ride(7, '2026-11-01', 'FreeRide')], '2026-12-23');
+  assert.equal(none.rides, 0);
+  assert.equal(none.bestNp, null);
+});
+
+test('progress chips list only exercises with actual weighted sets', () => {
+  const app = loadModule();
+  const session = makeSession({
+    exercises: [
+      { name: 'Cool-down', slot: 'Cool-down', order: 1, sets: [{ setNumber: 1, done: true, loadLb: null, reps: null, minutes: 10, watts: null, rpe: null }] },
+      { name: 'Nordic curl (eccentric)', slot: 'Hamstrings', order: 2, sets: [{ setNumber: 1, done: true, loadLb: null, reps: 5, minutes: null, watts: null, rpe: null }] },
+      { name: 'Gorilla row', slot: 'Row', order: 3, sets: [{ setNumber: 1, done: true, loadLb: 35, reps: 9, minutes: null, watts: null, rpe: null }] },
+      { name: 'Double kettlebell front squat', slot: 'Squat', order: 4, sets: [{ setNumber: 1, done: true, loadLb: 70, reps: 8, minutes: null, watts: null, rpe: null }] },
+      { name: 'Kettlebell swing', slot: 'Circuit', order: 5, sets: [{ setNumber: 1, done: false, loadLb: 35, reps: 11, minutes: null, watts: null, rpe: null }] },
+    ],
+  });
+  // Same-day ties alphabetical; Cool-down, bodyweight-only and
+  // not-done work never appear.
+  assert.deepEqual([...app.listWeightedExercises([session])], ['Double kettlebell front squat', 'Gorilla row']);
+  assert.deepEqual([...app.listWeightedExercises([])], []);
+  // Most recently trained first, so current-program chips lead.
+  const older = makeSession({
+    id: 2, date: '2026-11-01',
+    exercises: [{ name: 'Barbell back squat', slot: 'Main lift', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 135, reps: 8, minutes: null, watts: null, rpe: null }] }],
+  });
+  assert.deepEqual(
+    [...app.listWeightedExercises([older, session])],
+    ['Double kettlebell front squat', 'Gorilla row', 'Barbell back squat'],
+  );
+});
+
+test('progress this-week totals sessions, clock time and volume Mon–Sun', () => {
+  const app = loadModule();
+  const strength = (id, date, extra = {}) => makeSession({
+    id, date, template: 'A',
+    exercises: [{ name: 'Double kettlebell front squat', slot: 'Squat', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 70, reps: 8, minutes: null, watts: null, rpe: null }] }],
+    ...extra,
+  });
+  const week = app.getThisWeek([
+    strength(1, '2026-12-21', { durationMin: 55 }),
+    makeSession({
+      id: 2, date: '2026-12-23', template: 'FreeRide', place: 'outdoors', durationMin: 87,
+      exercises: [{ name: 'Free ride', slot: 'Ride', order: 1, sets: [{ setNumber: 1, done: true, loadLb: null, reps: null, minutes: 80, watts: null, rpe: null }] }],
+    }),
+    strength(3, '2026-12-20', { durationMin: 55 }),
+    strength(4, '2026-12-28', { durationMin: 55 }),
+  ], '2026-12-23');
+  assert.equal(week.weekStart, '2026-12-21');
+  assert.equal(week.sessions, 2);
+  // Logged durations win over summed set minutes (87, not 80).
+  assert.equal(week.minutes, 55 + 87);
+  assert.equal(week.volume, 70 * 8);
+  const empty = app.getThisWeek([], '2026-12-23');
+  assert.deepEqual([empty.sessions, empty.minutes, empty.volume], [0, 0, 0]);
+});
+
 test('import validation accepts the representative fixture', () => {
   const app = loadModule();
   const result = app.validateImportValue(fixture);
