@@ -434,7 +434,13 @@
     "Gorilla row": "gorilla-row.webp",
     "Dead-stop goblet squat": "dead-stop-goblet-squat.webp",
     "RDL row": "rdl-row.webp",
-    "Curl to press": "curl-to-press.webp"
+    "Curl to press": "curl-to-press.webp",
+    "Standing quad stretch": "standing-quad-stretch.webp",
+    "Half-kneeling hip flexor": "half-kneeling-hip-flexor.webp",
+    "Standing hamstring": "standing-hamstring.webp",
+    "Figure-4 glute": "figure-4-glute.webp",
+    "Wall calf": "wall-calf.webp",
+    "Gentle chest opener": "gentle-chest-opener.webp"
   };
   const MOTION_GUIDES = {
     "Barbell back squat": {
@@ -703,6 +709,36 @@
       "imgH": 2560
     },
     "Curl to press": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Standing quad stretch": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Half-kneeling hip flexor": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Standing hamstring": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Figure-4 glute": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Wall calf": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Gentle chest opener": {
       "split": 0.4954,
       "imgW": 640,
       "imgH": 2560
@@ -1012,6 +1048,54 @@
         "Suitcase carry: heavy in one hand, walk tall and level"
       ],
       "mistake": "Rushing the dead bug and letting your back arch off the floor"
+    },
+    "Standing quad stretch": {
+      "cues": [
+        "Heel to glute, knees together, stand tall",
+        "Hold a wall for balance, hips level",
+        "30 seconds a side — gentle pull, no bouncing"
+      ],
+      "mistake": "Arching your back or letting the knee drift out to the side"
+    },
+    "Half-kneeling hip flexor": {
+      "cues": [
+        "Half-kneel, tuck your tailbone under",
+        "Shift forward until the front of the kneeling hip stretches",
+        "Squeeze the glute of the kneeling leg, torso tall — 30 seconds a side"
+      ],
+      "mistake": "Arching your lower back instead of tucking and shifting"
+    },
+    "Standing hamstring": {
+      "cues": [
+        "Heel on the floor ahead, toes pulled up",
+        "Hinge from the hips with a flat back, hands on the standing thigh",
+        "Stop when the back of the front thigh stretches — 30 seconds a side"
+      ],
+      "mistake": "Rounding your back to reach farther"
+    },
+    "Figure-4 glute": {
+      "cues": [
+        "Ankle over the opposite knee, shin roughly level",
+        "Sit back slowly, hold a wall for balance",
+        "Stop when the glute of the crossed leg stretches — 30 seconds a side"
+      ],
+      "mistake": "Forcing the crossed knee down or rounding over"
+    },
+    "Wall calf": {
+      "cues": [
+        "Hands on the wall, staggered stance, back leg straight",
+        "Back heel down, lean in until the calf stretches",
+        "30 seconds a side, heel glued to the floor"
+      ],
+      "mistake": "Letting the back heel lift or the back knee bend"
+    },
+    "Gentle chest opener": {
+      "cues": [
+        "Hands clasped behind your back",
+        "Gently lift and open the chest, shoulders down",
+        "30 seconds total — easy stretch, no forcing the shoulders"
+      ],
+      "mistake": "Forcing the hands up or shrugging the shoulders to your ears"
     }
   };
 
@@ -2747,6 +2831,7 @@
             <div class="wt_cooldown_text">
               <p class="wt_cooldown_name">${esc(c.name)} <span class="wt_cooldown_dur">${c.seconds} s${c.sides === 2 ? ' / side' : ''}<span data-wt-cooldown-status="${ci}">${t && t.phase === 'running' && c.sides === 2 ? ` · side ${t.side} of 2` : t && t.phase === 'switch' ? ' · side 1 done' : ''}</span></span></p>
               <p class="wt_cooldown_cue">${esc(c.cue)}</p>
+              ${guideButton(c.name, true)}
             </div>
             <button type="button" class="wt_cooldown_timer${t && t.phase === 'running' ? ' wt_cooldown_timer--running' : t ? ' wt_cooldown_timer--ready' : ''}" data-wt-action="cooldown-timer" data-ci="${ci}" data-wt-cooldown-timer="${ci}" aria-label="${esc(cooldownTimerLabel(ci))}">${esc(cooldownTimerText(ci))}</button>
           </div>`;
@@ -3175,7 +3260,7 @@
         <div class="wt_sheet_head">
           <div>
             <h3 class="wt_sheet_title">${esc(name)}</h3>
-            <p class="wt_sheet_sub">${esc(demoPlaceLabel)} version · Illustrated guide</p>
+            <p class="wt_sheet_sub">${COOLDOWN_STRETCHES.some((c) => c.name === name) ? 'Illustrated guide' : `${esc(demoPlaceLabel)} version · Illustrated guide`}</p>
           </div>
           <button type="button" class="wt_cancel_btn" data-wt-action="close-guide" aria-label="Close demo for ${esc(name)}">✕ Close</button>
         </div>

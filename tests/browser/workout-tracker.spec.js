@@ -1426,4 +1426,40 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(session.cooldown.filter((c) => c.done).map((c) => c.name)).toEqual(['Wall calf']);
   });
 
+  test('cool-down stretch guides open the motion sheet and keep scroll position', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await openFresh(page);
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    const cooldown = root(page).locator('.wt_cooldown');
+    await expect(cooldown).toBeVisible();
+    // Every stretch row carries a Guide button.
+    await expect(cooldown.locator('[data-wt-action="open-guide"]')).toHaveCount(6);
+
+    // Open the last stretch's guide from deep in the logger without
+    // Playwright's click auto-scrolling first; scroll must not move.
+    const before = await page.evaluate(() => {
+      const btn = document.querySelector('#workout-tracker-root .wt_cooldown [data-name="Gentle chest opener"]');
+      btn.scrollIntoView({ block: 'center' });
+      const y = window.scrollY;
+      btn.click();
+      return y;
+    });
+    expect(before).toBeGreaterThan(400);
+    const sheet = root(page).locator('.wt_sheet');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole('heading', { name: 'Gentle chest opener' })).toBeVisible();
+    // Stretch subtitle is plain — no "Home version" place label.
+    await expect(sheet.locator('.wt_sheet_sub')).toHaveText('Illustrated guide');
+    await expect(sheet.locator('[data-wt-motion-stage]')).toBeVisible();
+    const img = sheet.locator('.wt_guide_static img');
+    await expect(img).toHaveAttribute('src', /assets\/workout-tracker\/gentle-chest-opener\.webp/);
+    await expect.poll(() => img.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
+    await expect(sheet).toContainText('no forcing the shoulders');
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+
+    await sheet.getByRole('button', { name: /Close demo/ }).click();
+    await expect(sheet).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  });
+
 });

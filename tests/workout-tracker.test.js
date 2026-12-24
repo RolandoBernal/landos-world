@@ -426,7 +426,7 @@ test('every LWWT runtime file is in the allowlist and the service worker precach
     'fonts/barlow-condensed-OFL.txt',
   ]);
   for (const file of Object.values(app.ILLUSTRATIONS)) runtimeFiles.add(`assets/workout-tracker/${file}`);
-  assert.equal(runtimeFiles.size, 46);
+  assert.equal(runtimeFiles.size, 52);
   for (const file of runtimeFiles) {
     assert.ok(fs.existsSync(path.join(projectRoot, file)), `missing file ${file}`);
     assert.ok(allowlist.includes(`'${file}'`), `allowlist missing ${file}`);
