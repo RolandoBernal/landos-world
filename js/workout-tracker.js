@@ -2,8 +2,18 @@
   // LWWT — Lando's World Workout Tracker. A vanilla-JS port of the validated
   // `space:workout-tracker` prototype: templates, rotation and progression
   // logic are carried over from the prototype's program.ts / actions.ts.
+  // The key keeps its original name (renaming it would orphan every
+  // stored workout); the version inside the value is the marker.
+  // Version 1 logged two-implement exercises as the combined total
+  // (70 = two 35s); version 2 logs one implement (35). Loading or
+  // importing a version 1 value halves those loads exactly once and
+  // rewrites it as version 2 in the same single write, so a reload
+  // can never halve twice. An older build reading version 2 data
+  // sees an unsupported version and blocks editing instead of
+  // misreading per-implement loads as totals.
   const STORAGE_KEY = 'lando-world:workout-tracker:v1';
-  const STORAGE_VERSION = 1;
+  const STORAGE_VERSION = 2;
+  const TOTAL_LOAD_VERSION = 1;
 
   const TEMPLATES_LIST = ['A', 'B', 'C', 'Bike1', 'Bike2', 'FreeRide'];
   const PLACES = ['gym', 'home', 'trainer', 'outdoors'];
@@ -72,15 +82,15 @@
     'Kettlebell deadlift',
   ];
 
-  // Logging conventions (Chief, 2026-12-21): two-implement exercises log
-  // the TOTAL of both sides (70 = two 35s) — how Chief has always logged;
-  // he never logged per-hand. Unilateral exercises log the single weight
-  // and reps PER SIDE, one logged set = both sides done (the weaker
-  // side's reps when they differ); the two-dumbbell per-side lifts
-  // (Bulgarian, step-up, lunges) log the combined total load with reps
-  // per side. Volume = total load x reps, doubled only for per-side
-  // reps (both sides). Stored loads are never rewritten.
-  const TOTAL_EXERCISES = new Set([
+  // Logging conventions (Chief, 2026-12-23, reversing 2026-12-21):
+  // record the number printed on one implement — two 35s log as 35,
+  // never 35+35 in your head mid-workout. The app does the arithmetic:
+  // volume multiplies by the implements in hand and, for per-side
+  // reps, by both sides. Unilateral exercises log reps PER SIDE, one
+  // logged set = both sides done (the weaker side's reps when they
+  // differ). Gorilla row is single-implement per-side: one bell moves
+  // per rep, so volume doubles for the two sides only.
+  const TWO_IMPLEMENT_EXERCISES = new Set([
     'Double kettlebell front squat',
     'Double kettlebell Romanian deadlift',
     'Double kettlebell deadlift',
@@ -106,19 +116,23 @@
     'Walking lunges',
     'Reverse lunges',
   ]);
-  const TOTAL_LOAD_PER_SIDE_EXERCISES = new Set([
+  const TWO_IMPLEMENT_PER_SIDE_EXERCISES = new Set([
     'Bulgarian split squat',
     'Weighted step-up',
     'Walking lunges',
     'Reverse lunges',
   ]);
-  const exerciseConvention = (name) => (TOTAL_EXERCISES.has(name) ? 'total' : PER_SIDE_EXERCISES.has(name) ? 'per-side' : null);
-  const isTotalLoad = (name) => TOTAL_EXERCISES.has(name) || TOTAL_LOAD_PER_SIDE_EXERCISES.has(name);
-  const volumeMultiplier = (name) => (exerciseConvention(name) === 'per-side' ? 2 : 1);
+  const isTwoImplement = (name) => TWO_IMPLEMENT_EXERCISES.has(name) || TWO_IMPLEMENT_PER_SIDE_EXERCISES.has(name);
+  const isPerSide = (name) => PER_SIDE_EXERCISES.has(name);
+  // Volume = logged load x reps x implements x sides: two-implement
+  // bilateral x2, two-implement per-side x4, single per-side x2,
+  // everything else x1. Halving a version 1 total and doubling its
+  // multiplier leaves every session's volume exactly as it was.
+  const volumeMultiplier = (name) => (isTwoImplement(name) ? 2 : 1) * (isPerSide(name) ? 2 : 1);
   const conventionHint = (name) => {
-    if (exerciseConvention(name) === 'total') return 'Log total lb — 70 means two 35s.';
-    if (TOTAL_LOAD_PER_SIDE_EXERCISES.has(name)) return 'Log total lb, both dumbbells — reps per side.';
-    if (exerciseConvention(name) === 'per-side') return 'Reps per side — one set = both sides done.';
+    if (TWO_IMPLEMENT_EXERCISES.has(name)) return 'Log lb each — 35 means two 35s.';
+    if (TWO_IMPLEMENT_PER_SIDE_EXERCISES.has(name)) return 'Log lb each, both dumbbells — reps per side.';
+    if (isPerSide(name)) return 'Reps per side — one set = both sides done.';
     return null;
   };
 
@@ -1432,8 +1446,36 @@
       return { status: 'blocked', data: null };
     }
     if (!isValidStoredValue(value)) return { status: 'blocked', data: null };
+    const normalized = sortSessionsDesc(value.sessions.map(normalizeSession));
+    if (value.version === TOTAL_LOAD_VERSION) {
+      // One-time conversion, persisted in the same single setItem
+      // write (setItem never half-writes): either the version 2
+      // value lands whole and no reload halves again, or the write
+      // is refused, the version 1 raw stays untouched, and the next
+      // load converts from it afresh — same result, never a double
+      // halving. The converted data is usable either way; any later
+      // save writes version 2. Drafts are built only from loaded
+      // (already converted) sessions, so an in-progress or edit
+      // draft never carries total loads.
+      const data = { version: STORAGE_VERSION, sessions: convertTotalLoadSessions(normalized) };
+      if (!saveData(data, storage)) knownRaw = raw;
+      return { status: 'ok', data };
+    }
     knownRaw = raw;
-    return { status: 'ok', data: { version: STORAGE_VERSION, sessions: sortSessionsDesc(value.sessions.map(normalizeSession)) } };
+    return { status: 'ok', data: { version: STORAGE_VERSION, sessions: normalized } };
+  }
+
+  // Version 1 stored two-implement loads as the combined total;
+  // halve exactly those, once, at the version boundary. Everything
+  // else — single-implement, per-side, machine, barbell, bike —
+  // is already per-implement and passes through untouched.
+  function convertTotalLoadSessions(sessions) {
+    return sessions.map((s) => ({
+      ...s,
+      exercises: s.exercises.map((e) => (isTwoImplement(e.name)
+        ? { ...e, sets: e.sets.map((st) => ({ ...st, loadLb: st.loadLb == null ? null : st.loadLb / 2 })) }
+        : e)),
+    }));
   }
 
   // Single setItem write. Returns false when the write throws — the previous
@@ -1492,7 +1534,7 @@
   function isValidStoredValue(value) {
     return Boolean(
       value && typeof value === 'object' && !Array.isArray(value)
-      && value.version === STORAGE_VERSION
+      && (value.version === STORAGE_VERSION || value.version === TOTAL_LOAD_VERSION)
       && Array.isArray(value.sessions)
       && value.sessions.every((s) => validateSession(s) === null),
     );
@@ -1632,7 +1674,7 @@
   // Validates a full export file value. Returns { ok, error?, sessions? }.
   function validateImportValue(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, error: 'The file is not a Workout Tracker export.' };
-    if (value.version !== STORAGE_VERSION) return { ok: false, error: 'Select a valid version 1 Workout Tracker JSON export.' };
+    if (value.version !== STORAGE_VERSION && value.version !== TOTAL_LOAD_VERSION) return { ok: false, error: 'Select a valid Workout Tracker JSON export.' };
     if (!Array.isArray(value.sessions)) return { ok: false, error: 'The export has no sessions list.' };
     const ids = new Set();
     for (const s of value.sessions) {
@@ -1643,7 +1685,11 @@
     }
     if (value.sessionCount !== value.sessions.length) return { ok: false, error: 'Invalid export: the header session count does not match the sessions in the file.' };
     if (value.setCount !== countSets(value.sessions)) return { ok: false, error: 'Invalid export: the header set count does not match the sets in the file.' };
-    return { ok: true, sessions: sortSessionsDesc(value.sessions.map(normalizeSession)) };
+    const normalized = sortSessionsDesc(value.sessions.map(normalizeSession));
+    // A version 1 export carries combined totals: convert on the way
+    // in. A version 2 export is already per-implement and must not
+    // halve again — the version in the file decides, nothing else.
+    return { ok: true, sessions: value.version === TOTAL_LOAD_VERSION ? convertTotalLoadSessions(normalized) : normalized };
   }
 
   function buildExport(data, exportedAt = new Date().toISOString()) {
@@ -1931,15 +1977,15 @@
 
   function fmtLast(last, exerciseName = '') {
     if (!last || last.sets.length === 0) return null;
-    const convention = exerciseConvention(exerciseName);
+    const convention = isPerSide(exerciseName) ? 'per-side' : null;
     const loads = last.sets.map((s) => s.loadLb);
     const sameLoad = loads.every((l) => l === loads[0]);
     const reps = last.sets.map((s) => (s.reps == null ? '—' : String(s.reps))).join(',');
     const rpes = last.sets.map((s) => s.rpe).filter((r) => r != null);
     const rpeTxt = rpes.length ? ` @ RPE ${Math.max(...rpes)}` : '';
-    const handTxt = isTotalLoad(exerciseName) ? ' total' : '';
+    const handTxt = isTwoImplement(exerciseName) ? ' each' : '';
     const sideTxt = convention === 'per-side' ? '/side' : '';
-    const loadTxt = sameLoad && loads[0] != null ? `${loads[0]} lb${handTxt}` : last.sets.map((s) => `${s.loadLb ?? '—'}${s.loadLb != null ? handTxt : ''}×${s.reps ?? '—'}${sideTxt}`).join(', ');
+    const loadTxt = sameLoad && loads[0] != null ? `${loads[0]} lb${handTxt}` : last.sets.map((s) => `${s.loadLb ?? '—'}${s.loadLb != null ? ` lb${handTxt}` : ''} × ${s.reps ?? '—'}${sideTxt}`).join(', ');
     return sameLoad ? `Last: ${loadTxt} × ${reps}${sideTxt}${rpeTxt} · ${prettyDate(last.date)}` : `Last: ${loadTxt}${rpeTxt} · ${prettyDate(last.date)}`;
   }
 
@@ -2109,14 +2155,21 @@
       if (rx.sets === 0) continue;
       const name = exerciseNameFor(ex, place);
       const last = lastMap.get(name);
-      const sets = Array.from({ length: rx.sets }, (_, i) => {
-        const ls = last ? last.sets[Math.min(i, last.sets.length - 1)] : undefined;
-        return {
-          load: ls?.loadLb != null ? String(ls.loadLb) : '',
-          reps: ls?.reps != null ? String(ls.reps) : (rx.reps != null ? String(rx.reps) : ''),
-          minutes: '', watts: '', rpe: '', done: false,
-        };
-      });
+      // Straight-set prefill (Chief, 2026-12-23): every set starts at
+      // the FIRST done set's load from last time, repeated — never
+      // the ramp recreated set by set (Dec 23's squat ramp would
+      // otherwise prefill past his straight-set cap). Reps come from
+      // the prescription, not last time, so a x12 day cannot override
+      // an 8-10 prescription; carries prescribe no reps, so they keep
+      // last time's first-set reps. The "Last:" hint still shows the
+      // full previous performance, ramp included. Caps themselves
+      // stay program guidance — the app does not enforce them.
+      const first = last?.sets[0];
+      const sets = Array.from({ length: rx.sets }, () => ({
+        load: first?.loadLb != null ? String(first.loadLb) : '',
+        reps: rx.reps != null ? String(rx.reps) : (first?.reps != null ? String(first.reps) : ''),
+        minutes: '', watts: '', rpe: '', done: false,
+      }));
       exercises.push({ name, slot: ex.slot, role: ex.role, label: `${rx.label} · ${rx.rpeLabel}${ex.note ? ` · ${ex.note}` : ''}`, bike: false, minutesStep: 1, showWatts: false, sets });
     }
     return {
@@ -2768,7 +2821,7 @@
       ${d.exercises.map((ex, ei) => {
         const last = lastMapFor([ex.name], d.sessionId).get(ex.name);
         const hint = ex.bike ? fmtBikeLast(last) : fmtLast(last, ex.name);
-        const convention = ex.bike ? null : exerciseConvention(ex.name);
+        const convention = ex.bike ? null : (isPerSide(ex.name) ? 'per-side' : null);
         return `
         <section class="wt_exercise" aria-label="${esc(ex.name)}">
           <div class="wt_exercise_head">
@@ -2797,7 +2850,7 @@
               </div>` : ''}` : `
               <div class="wt_stepper wt_stepper--grow">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="-5" aria-label="Decrease load for set ${si + 1} of ${esc(ex.name)}">−</button>
-                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${isTotalLoad(ex.name) ? ' total' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${isTotalLoad(ex.name) ? 'lb total' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
+                <input type="number" inputmode="decimal" class="wt_set_input" aria-label="Load in pounds${isTwoImplement(ex.name) ? ' each' : ''}, set ${si + 1} of ${esc(ex.name)}" placeholder="${isTwoImplement(ex.name) ? 'lb each' : 'lb'}" value="${esc(s.load)}" data-wt-set-input="load" data-ei="${ei}" data-si="${si}">
                 <button type="button" class="wt_step_btn" data-wt-action="bump" data-ei="${ei}" data-si="${si}" data-field="load" data-delta="5" aria-label="Increase load for set ${si + 1} of ${esc(ex.name)}">+</button>
               </div>
               <div class="wt_stepper">
@@ -3022,7 +3075,7 @@
           </div>
           <p class="wt_detail_sets">${e.sets.filter((x) => x.done).map((x) => ride
             ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
-            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${isTotalLoad(e.name) ? ' total' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
+            : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${isTwoImplement(e.name) ? ' each' : ''}` : ''} × ${x.reps ?? '—'}${isPerSide(e.name) ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
         ${cooldownSummary(full) ? `
         <div class="wt_cooldown_detail">
@@ -3119,7 +3172,7 @@
       const first = points[0] ?? null;
       const lastP = points[points.length - 1] ?? null;
       const delta = points.length > 1 ? lastP.bestLoad - first.bestLoad : 0;
-      const unit = isTotalLoad(active) ? 'lb total' : exerciseConvention(active) === 'per-side' ? 'lb / side' : 'lb';
+      const unit = isTwoImplement(active) ? 'lb each' : isPerSide(active) ? 'lb / side' : 'lb';
       const shown = points.slice(-8);
       html += `
     <h3 class="wt_progress_label">Strength — Best Load</h3>
@@ -3130,7 +3183,7 @@
       </div>
       ${lastP ? `
       <p class="wt_progress_big">${lastP.bestLoad} <span>${unit}</span>${delta !== 0 ? ` <span class="wt_progress_delta ${delta > 0 ? 'wt_delta_good' : 'wt_delta_bad'}">${delta > 0 ? '▲ +' : '▼ −'}${Math.abs(delta)} since ${esc(shortDate(first.date))}</span>` : ''}</p>
-      <p class="wt_progress_sub">Best set ${lastP.bestLoad} ${unit}${lastP.bestSetReps != null ? ` × ${lastP.bestSetReps}${exerciseConvention(active) === 'per-side' ? '/side' : ''}` : ''} · ${esc(prettyDate(lastP.date))}</p>
+      <p class="wt_progress_sub">Best set ${lastP.bestLoad} ${unit}${lastP.bestSetReps != null ? ` × ${lastP.bestSetReps}${isPerSide(active) ? '/side' : ''}` : ''} · ${esc(prettyDate(lastP.date))}</p>
       ${barsHtml(
         // Past five bars "Dec 22" collides at phone width; M/D fits.
         shown.map((p) => ({ value: p.bestLoad, label: `${p.bestLoad}`, date: shown.length > 5 ? `${Number(p.date.slice(5, 7))}/${Number(p.date.slice(8, 10))}` : shortDate(p.date) })),
@@ -3919,8 +3972,10 @@
     suggestedWeek,
     nextBike1Tag,
     sortSessionsDesc,
-    exerciseConvention,
-    isTotalLoad,
+    isTwoImplement,
+    isPerSide,
+    convertTotalLoadSessions,
+    STORAGE_VERSION,
     conventionHint,
     volumeMultiplier,
     FEELINGS,
@@ -3929,6 +3984,7 @@
     toggleFeeling,
     feelingForSave,
     fmtLast,
+    buildDraft,
     REST_SECOND_OPTIONS,
     DEFAULT_REST_SECONDS,
     loadRestSeconds,
