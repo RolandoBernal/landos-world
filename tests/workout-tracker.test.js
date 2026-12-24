@@ -82,7 +82,7 @@ test('loadState returns empty state when nothing is stored', () => {
 
 test('loadState protects unreadable or unsupported stored values', () => {
   const app = loadModule();
-  for (const raw of ['not json', '{"version":2,"sessions":[]}', '{"version":1,"sessions":"nope"}', '[]']) {
+  for (const raw of ['not json', '{"version":3,"sessions":[]}', '{"version":1,"sessions":"nope"}', '{"version":2,"sessions":"nope"}', '[]']) {
     const loaded = app.loadState(createStorage({ [STORAGE_KEY]: raw }));
     assert.equal(loaded.status, 'blocked', raw);
   }
@@ -242,7 +242,7 @@ test('progress this-week totals sessions, clock time and volume Mon–Sun', () =
   const app = loadModule();
   const strength = (id, date, extra = {}) => makeSession({
     id, date, template: 'A',
-    exercises: [{ name: 'Double kettlebell front squat', slot: 'Squat', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 70, reps: 8, minutes: null, watts: null, rpe: null }] }],
+    exercises: [{ name: 'Double kettlebell front squat', slot: 'Squat', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 35, reps: 8, minutes: null, watts: null, rpe: null }] }],
     ...extra,
   });
   const week = app.getThisWeek([
@@ -258,7 +258,7 @@ test('progress this-week totals sessions, clock time and volume Mon–Sun', () =
   assert.equal(week.sessions, 2);
   // Logged durations win over summed set minutes (87, not 80).
   assert.equal(week.minutes, 55 + 87);
-  assert.equal(week.volume, 70 * 8);
+  assert.equal(week.volume, 35 * 8 * 2); // 35 lb each, both bells
   const empty = app.getThisWeek([], '2026-12-23');
   assert.deepEqual([empty.sessions, empty.minutes, empty.volume], [0, 0, 0]);
 });
@@ -273,16 +273,16 @@ test('progress points aggregate duplicate exercise entries in one session', () =
     exercises: [
       { name: 'Double kettlebell front squat', slot: 'Squat', order: 1, sets: [{ setNumber: 1, done: true, loadLb: null, reps: 8, minutes: null, watts: null, rpe: null }] },
       { name: 'Double kettlebell front squat', slot: 'Squat', order: 2, sets: [
-        { setNumber: 1, done: true, loadLb: 60, reps: 8, minutes: null, watts: null, rpe: 7 },
-        { setNumber: 2, done: true, loadLb: 70, reps: 6, minutes: null, watts: null, rpe: 8 },
+        { setNumber: 1, done: true, loadLb: 30, reps: 8, minutes: null, watts: null, rpe: 7 },
+        { setNumber: 2, done: true, loadLb: 35, reps: 6, minutes: null, watts: null, rpe: 8 },
       ] },
     ],
   });
   const points = app.getProgressPoints([session], 'Double kettlebell front squat');
   assert.equal(points.length, 1);
-  assert.equal(points[0].bestLoad, 70);
+  assert.equal(points[0].bestLoad, 35);
   assert.equal(points[0].bestSetReps, 6);
-  assert.equal(points[0].volume, 60 * 8 + 70 * 6);
+  assert.equal(points[0].volume, (30 * 8 + 35 * 6) * 2); // per-implement load, both bells
   assert.equal(points[0].topRpe, 8);
   // An exercise with no weighted work is an empty series, not a throw.
   assert.deepEqual([...app.getProgressPoints([session], 'Nordic curl (eccentric)')], []);
@@ -771,68 +771,242 @@ test('workout tracker styles use the vendored local font only', () => {
   assert.ok(!css.includes('fonts.gstatic.com'));
 });
 
-test('total / per-side conventions cover template exercises; volume doubles only per-side reps', () => {
+test('per-implement conventions cover template exercises; volume counts implements and sides', () => {
   const app = loadModule();
   const templateNames = new Set(app.TEMPLATES.flatMap((t) => t.exercises.flatMap((e) => [e.gym, e.home])));
-  const total = ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Double kettlebell deadlift', 'Dumbbell bench press', 'RDL row', 'Curl to press', "Farmer's carry"];
-  const perSide = ['One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise', 'Bulgarian split squat', 'Angled dumbbell press', 'Gorilla row', 'Weighted step-up'];
-  for (const name of total) {
+  // Two-implement bilateral: log one implement (35 = two 35s), volume x2.
+  const twoImplement = ['Double kettlebell front squat', 'Double kettlebell Romanian deadlift', 'Double kettlebell deadlift', 'Dumbbell bench press', 'RDL row', 'Curl to press', "Farmer's carry"];
+  for (const name of twoImplement) {
     assert.ok(templateNames.has(name), `${name} must be a template exercise`);
-    assert.equal(app.exerciseConvention(name), 'total');
-    assert.equal(app.isTotalLoad(name), true);
-    assert.equal(app.volumeMultiplier(name), 1);
-  }
-  for (const name of perSide) {
-    assert.ok(templateNames.has(name), `${name} must be a template exercise`);
-    assert.equal(app.exerciseConvention(name), 'per-side');
-    assert.equal(app.volumeMultiplier(name), 2);
-  }
-  // Legacy history names flip to total too (Chief, 2026-12-21: he always
-  // logged the combined total, never per-hand), even though they left
-  // the templates. Stored numbers are untouched; labels/volume correct.
-  for (const name of ['Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row']) {
-    assert.equal(app.exerciseConvention(name), 'total', name);
-    assert.equal(app.volumeMultiplier(name), 1, name);
-  }
-  for (const name of ['Cable Pallof press', 'Band Pallof press', 'Walking lunges', 'Reverse lunges']) {
-    assert.equal(app.exerciseConvention(name), 'per-side', name);
+    assert.equal(app.isTwoImplement(name), true, name);
+    assert.equal(app.isPerSide(name), false, name);
     assert.equal(app.volumeMultiplier(name), 2, name);
   }
-  // Barbell / single-implement work keeps the plain convention.
+  // Single-implement per-side: unchanged, volume x2 for both sides.
+  // Gorilla row stays here — one bell moves per rep.
+  const perSide = ['One-arm dumbbell row', 'Suitcase carry', 'Single-leg calf raise', 'Angled dumbbell press', 'Gorilla row'];
+  for (const name of perSide) {
+    assert.ok(templateNames.has(name), `${name} must be a template exercise`);
+    assert.equal(app.isTwoImplement(name), false, name);
+    assert.equal(app.isPerSide(name), true, name);
+    assert.equal(app.volumeMultiplier(name), 2, name);
+  }
+  // Legacy history names follow the same convention even though they
+  // left the templates.
+  for (const name of ['Dumbbell overhead press', 'Incline dumbbell press', 'Dumbbell floor press', 'Bent-over dumbbell row']) {
+    assert.equal(app.isTwoImplement(name), true, name);
+    assert.equal(app.volumeMultiplier(name), 2, name);
+  }
+  for (const name of ['Cable Pallof press', 'Band Pallof press']) {
+    assert.equal(app.isTwoImplement(name), false, name);
+    assert.equal(app.isPerSide(name), true, name);
+    assert.equal(app.volumeMultiplier(name), 2, name);
+  }
+  // Barbell / single-implement bilateral work: plain, volume x1.
   for (const name of ['Barbell back squat', 'Goblet squat', 'Dead-stop goblet squat', 'Kettlebell swing', 'Nordic curl (eccentric)', 'Lat pulldown', 'Chest-supported row']) {
-    assert.equal(app.exerciseConvention(name), null, name);
+    assert.equal(app.isTwoImplement(name), false, name);
+    assert.equal(app.isPerSide(name), false, name);
     assert.equal(app.volumeMultiplier(name), 1, name);
   }
-  // Two-dumbbell per-side lifts: load is the combined total, reps per
-  // side, so volume doubles for both sides only.
+  // Two-dumbbell per-side lifts: log one dumbbell, reps per side,
+  // volume x4 (two implements, both sides).
   for (const name of ['Bulgarian split squat', 'Weighted step-up', 'Walking lunges', 'Reverse lunges']) {
-    assert.equal(app.isTotalLoad(name), true, name);
-    assert.equal(app.conventionHint(name), 'Log total lb, both dumbbells — reps per side.', name);
+    assert.equal(app.isTwoImplement(name), true, name);
+    assert.equal(app.isPerSide(name), true, name);
+    assert.equal(app.volumeMultiplier(name), 4, name);
+    assert.equal(app.conventionHint(name), 'Log lb each, both dumbbells — reps per side.', name);
   }
-  assert.equal(app.conventionHint('Double kettlebell front squat'), 'Log total lb — 70 means two 35s.');
+  assert.equal(app.conventionHint('Double kettlebell front squat'), 'Log lb each — 35 means two 35s.');
   assert.equal(app.conventionHint('One-arm dumbbell row'), 'Reps per side — one set = both sides done.');
   assert.equal(app.conventionHint('Barbell back squat'), null);
-  // Volume: total load x reps (x2 only for per-side reps); stored loads untouched.
+  // Volume: per-implement load x reps x implements x sides.
   const session = makeSession({
     exercises: [
-      { name: 'Incline dumbbell press', order: 0, sets: [{ setNumber: 1, done: true, loadLb: 30, reps: 10, minutes: null, watts: null, rpe: null }] },
+      { name: 'Incline dumbbell press', order: 0, sets: [{ setNumber: 1, done: true, loadLb: 15, reps: 10, minutes: null, watts: null, rpe: null }] },
       { name: 'One-arm dumbbell row', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 40, reps: 10, minutes: null, watts: null, rpe: null }] },
-      { name: 'Barbell back squat', order: 2, sets: [{ setNumber: 1, done: true, loadLb: 100, reps: 5, minutes: null, watts: null, rpe: null }] },
+      { name: 'Weighted step-up', order: 2, sets: [{ setNumber: 1, done: true, loadLb: 25, reps: 6, minutes: null, watts: null, rpe: null }] },
+      { name: 'Barbell back squat', order: 3, sets: [{ setNumber: 1, done: true, loadLb: 100, reps: 5, minutes: null, watts: null, rpe: null }] },
     ],
   });
-  assert.equal(app.summarizeSession(session).totalVolume, 30 * 10 + 40 * 10 * 2 + 100 * 5);
+  assert.equal(app.summarizeSession(session).totalVolume, 15 * 10 * 2 + 40 * 10 * 2 + 25 * 6 * 4 + 100 * 5);
   assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].volume, 300);
-  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].bestLoad, 30);
-  assert.equal(session.exercises[0].sets[0].loadLb, 30);
+  assert.equal(app.getProgressPoints([session], 'Incline dumbbell press')[0].bestLoad, 15);
 });
 
 test('last-time hint names the convention', () => {
   const app = loadModule();
   const last = { date: '2026-12-15', sets: [{ loadLb: 30, reps: 10, rpe: null }, { loadLb: 30, reps: 9, rpe: null }] };
-  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb total × 10,9/);
+  assert.match(app.fmtLast(last, 'Incline dumbbell press'), /30 lb each × 10,9/);
   assert.match(app.fmtLast(last, 'One-arm dumbbell row'), /30 lb × 10,9\/side/);
-  assert.match(app.fmtLast(last, 'Weighted step-up'), /30 lb total × 10,9\/side/);
+  assert.match(app.fmtLast(last, 'Weighted step-up'), /30 lb each × 10,9\/side/);
   assert.match(app.fmtLast(last, 'Barbell back squat'), /30 lb × 10,9 ·/);
+  // Ramp sets name each load with its unit.
+  const ramp = { date: '2026-12-15', sets: [{ loadLb: 50, reps: 12, rpe: null }, { loadLb: 85, reps: 12, rpe: 10 }] };
+  assert.match(app.fmtLast(ramp, 'Double kettlebell front squat'), /50 lb each × 12, 85 lb each × 12/);
+});
+
+// A Dec 23-like Day A as version 1 stored it: two-implement loads are
+// combined totals (squat ramp 100/120/140/150/170, RDL to 100, bench
+// 40/45/50), single-implement loads are already per-implement (row
+// 110/120/120, carry 120/140/140, calf 170). Old-formula volume is
+// exactly Chief's 29,920 lb.
+function dec23DayAV1() {
+  const set = (setNumber, loadLb, reps, rpe = null) => ({ setNumber, done: true, loadLb, reps, minutes: null, watts: null, rpe });
+  return makeSession({
+    id: 9, date: '2026-12-23', template: 'A', place: 'gym', week: 1, durationMin: 60, feeling: 'Solid, Steady',
+    exercises: [
+      { name: 'Double kettlebell front squat', order: 0, sets: [set(1, 100, 12), set(2, 120, 12), set(3, 140, 12, 10), set(4, 150, 12, 10), set(5, 170, 12, 10)] },
+      { name: 'Double kettlebell Romanian deadlift', order: 1, sets: [set(1, 90, 12), set(2, 95, 12), set(3, 100, 12)] },
+      { name: 'Dumbbell bench press', order: 2, sets: [set(1, 40, 11), set(2, 45, 12), set(3, 50, 12)] },
+      { name: 'One-arm dumbbell row', order: 3, sets: [set(1, 110, 10, 9), set(2, 120, 10, 9), set(3, 120, 10, 9)] },
+      { name: 'Suitcase carry', order: 4, sets: [set(1, 120, 2, 10), set(2, 140, 2, 10), set(3, 140, 2, 10)] },
+      { name: 'Single-leg calf raise', order: 5, sets: [set(1, 170, 12, 9), set(2, 170, 12, 9)] },
+    ],
+  });
+}
+
+test('version 1 storage migrates to per-implement loads once, volume unchanged', () => {
+  const app = loadModule();
+  const storage = createStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, sessions: [dec23DayAV1()] }) });
+  const loaded = app.loadState(storage);
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.data.version, 2);
+  const [session] = loaded.data.sessions;
+  const loadOf = (name) => [...session.exercises.find((e) => e.name === name).sets.map((st) => st.loadLb)];
+  assert.deepEqual(loadOf('Double kettlebell front squat'), [50, 60, 70, 75, 85]);
+  assert.deepEqual(loadOf('Double kettlebell Romanian deadlift'), [45, 47.5, 50]);
+  assert.deepEqual(loadOf('Dumbbell bench press'), [20, 22.5, 25]);
+  // Single-implement per-side loads pass through untouched.
+  assert.deepEqual(loadOf('One-arm dumbbell row'), [110, 120, 120]);
+  assert.deepEqual(loadOf('Suitcase carry'), [120, 140, 140]);
+  assert.deepEqual(loadOf('Single-leg calf raise'), [170, 170]);
+  // The invariant: same session, same volume as the total-load era.
+  assert.equal(app.summarizeSession(session).totalVolume, 29920);
+  // Best loads are per-implement now.
+  assert.equal(app.getProgressPoints([session], 'Double kettlebell front squat')[0].bestLoad, 85);
+  assert.equal(app.getProgressPoints([session], 'Dumbbell bench press')[0].bestLoad, 25);
+  assert.equal(app.getProgressPoints([session], 'One-arm dumbbell row')[0].bestLoad, 120);
+  // Last-time prefill reads the converted loads.
+  const [last] = app.getLastPerformance([session], ['Double kettlebell front squat']);
+  assert.deepEqual([...last.sets.map((st) => st.loadLb)], [50, 60, 70, 75, 85]);
+  // The conversion persisted as version 2 in the same write...
+  assert.equal(JSON.parse(storage.raw(STORAGE_KEY)).version, 2);
+  // ...so a reload never halves again.
+  const reloaded = app.loadState(storage);
+  assert.equal(app.summarizeSession(reloaded.data.sessions[0]).totalVolume, 29920);
+  assert.deepEqual(
+    [...reloaded.data.sessions[0].exercises[0].sets.map((st) => st.loadLb)],
+    [50, 60, 70, 75, 85],
+  );
+});
+
+test('migration write failure leaves version 1 intact and converts afresh next load', () => {
+  const app = loadModule();
+  const rawV1 = JSON.stringify({ version: 1, sessions: [dec23DayAV1()] });
+  const storage = createStorage({ [STORAGE_KEY]: rawV1 });
+  storage.failSet = true;
+  const loaded = app.loadState(storage);
+  // Converted data is usable in memory; the stored value is untouched.
+  assert.equal(loaded.status, 'ok');
+  assert.equal(app.summarizeSession(loaded.data.sessions[0]).totalVolume, 29920);
+  assert.equal(storage.raw(STORAGE_KEY), rawV1);
+  // Next load converts from the same version 1 raw — identical
+  // result, no double halving — and persists once writes work.
+  storage.failSet = false;
+  const retried = app.loadState(storage);
+  assert.deepEqual([...retried.data.sessions[0].exercises[0].sets.map((st) => st.loadLb)], [50, 60, 70, 75, 85]);
+  assert.equal(JSON.parse(storage.raw(STORAGE_KEY)).version, 2);
+  assert.equal(app.replaceIsStale(storage), false);
+});
+
+test('version 1 export converts on import; version 2 export never halves again', () => {
+  const app = loadModule();
+  const session = dec23DayAV1();
+  const v1Export = { version: 1, exportedAt: '2026-12-23T00:00:00.000Z', sessionCount: 1, setCount: 19, sessions: [session] };
+  const imported = app.prepareImport({ version: 2, sessions: [] }, v1Export);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.data.version, 2);
+  assert.equal(app.summarizeSession(imported.data.sessions[0]).totalVolume, 29920);
+  assert.deepEqual([...imported.data.sessions[0].exercises[0].sets.map((st) => st.loadLb)], [50, 60, 70, 75, 85]);
+  // Re-export and re-import: version 2 in, version 2 out, loads stable.
+  const exported = app.buildExport(imported.data);
+  assert.equal(exported.version, 2);
+  const reimported = app.prepareImport({ version: 2, sessions: [] }, exported);
+  assert.equal(reimported.ok, true);
+  assert.deepEqual([...reimported.data.sessions[0].exercises[0].sets.map((st) => st.loadLb)], [50, 60, 70, 75, 85]);
+  assert.equal(app.summarizeSession(reimported.data.sessions[0]).totalVolume, 29920);
+  // Unknown versions still reject plainly.
+  assert.equal(app.validateImportValue({ ...v1Export, version: 3 }).ok, false);
+});
+
+test('two-implement per-side history halves and keeps volume', () => {
+  const app = loadModule();
+  // Version 1 step-up: 50 total (two 25s) x 6/side. Volume was
+  // 50 x 6 x 2 sides; per-implement it is 25 x 6 x 4.
+  const session = makeSession({
+    exercises: [
+      { name: 'Weighted step-up', order: 0, sets: [{ setNumber: 1, done: true, loadLb: 50, reps: 6, minutes: null, watts: null, rpe: null }] },
+      { name: 'Gorilla row', order: 1, sets: [{ setNumber: 1, done: true, loadLb: 35, reps: 9, minutes: null, watts: null, rpe: null }] },
+    ],
+  });
+  const storage = createStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, sessions: [session] }) });
+  const [migrated] = app.loadState(storage).data.sessions;
+  assert.equal(migrated.exercises[0].sets[0].loadLb, 25);
+  assert.equal(migrated.exercises[1].sets[0].loadLb, 35); // gorilla row untouched
+  assert.equal(app.summarizeSession(migrated).totalVolume, 50 * 6 * 2 + 35 * 9 * 2);
+});
+
+test('straight-set prefill repeats first-set load, reps from prescription', () => {
+  const app = loadModule();
+  const storage = createStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, sessions: [dec23DayAV1()] }) });
+  const [migrated] = app.loadState(storage).data.sessions;
+  const names = migrated.exercises.map((e) => e.name);
+  const lastMap = new Map(app.getLastPerformance([migrated], names).map((l) => [l.exerciseName, l]));
+  const draft = app.buildDraft('A', 'gym', 1, lastMap);
+  const byName = Object.fromEntries(draft.exercises.map((e) => [e.name, e.sets]));
+  const loads = (n) => [...byName[n].map((st) => st.load)];
+  const reps = (n) => [...byName[n].map((st) => st.reps)];
+  // First done set's per-implement load, straight across — not the ramp.
+  assert.deepEqual(loads('Double kettlebell front squat'), ['50', '50', '50']);
+  assert.deepEqual(loads('Double kettlebell Romanian deadlift'), ['45', '45', '45']);
+  assert.deepEqual(loads('Dumbbell bench press'), ['20', '20', '20']);
+  assert.deepEqual(loads('One-arm dumbbell row'), ['110', '110', '110']);
+  assert.deepEqual(loads('Suitcase carry'), ['120', '120', '120']);
+  assert.deepEqual(loads('Single-leg calf raise'), ['170', '170']);
+  // Reps from the prescription (main 8, accessories 9, calves 11),
+  // never Dec 23's x12; the carry prescribes no reps, so it keeps
+  // last time's first-set reps.
+  assert.deepEqual(reps('Double kettlebell front squat'), ['8', '8', '8']);
+  assert.deepEqual(reps('Dumbbell bench press'), ['9', '9', '9']);
+  assert.deepEqual(reps('Suitcase carry'), ['2', '2', '2']);
+  assert.deepEqual(reps('Single-leg calf raise'), ['11', '11']);
+  assert.ok(draft.exercises.every((e) => e.sets.every((st) => st.rpe === '' && st.done === false)));
+});
+
+test('straight-set prefill edges: no prior, null-load prior, edit unchanged', () => {
+  const app = loadModule();
+  // No prior session: load blank, reps from the prescription, carry
+  // reps blank (nothing to fall back to).
+  const fresh = app.buildDraft('A', 'home', 1, new Map());
+  const squat = fresh.exercises.find((e) => e.name === 'Double kettlebell front squat');
+  assert.deepEqual([...squat.sets.map((st) => st.load)], ['', '', '']);
+  assert.deepEqual([...squat.sets.map((st) => st.reps)], ['8', '8', '8']);
+  const carry = fresh.exercises.find((e) => e.name === 'Suitcase carry');
+  assert.deepEqual([...carry.sets.map((st) => st.reps)], ['', '', '']);
+  // Bodyweight prior (Nordic, load null): load stays blank.
+  const nordicLast = new Map([['Nordic curl (eccentric)', {
+    exerciseName: 'Nordic curl (eccentric)', date: '2026-12-20',
+    sets: [{ loadLb: null, reps: 6, minutes: null, watts: null, rpe: 8, done: true }],
+  }]]);
+  const dayB = app.buildDraft('B', 'home', 1, nordicLast);
+  const nordic = dayB.exercises.find((e) => e.name === 'Nordic curl (eccentric)');
+  assert.deepEqual([...nordic.sets.map((st) => st.load)], ['', '']);
+  assert.deepEqual([...nordic.sets.map((st) => st.reps)], ['5', '5']); // prescription, not last time's 6
+  // Editing an existing session keeps its sets exactly as stored.
+  const existing = dec23DayAV1();
+  const edit = app.buildDraft('A', 'gym', 1, new Map(), existing);
+  assert.deepEqual([...edit.exercises[0].sets.map((st) => st.load)], ['100', '120', '140', '150', '170']);
+  assert.deepEqual([...edit.exercises[0].sets.map((st) => st.reps)], ['12', '12', '12', '12', '12']);
 });
 
 test('rest duration defaults to 1:30, persists per device, rejects junk', () => {
