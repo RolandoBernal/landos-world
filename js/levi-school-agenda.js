@@ -673,6 +673,32 @@
             : outcome.status === 'source-order' ? 'source-order' : 'structured',
       };
     }
+    // A non-Monday start (short week, holiday Monday) leaves mondayIso
+    // null but still carries the parsed range. Validate that range
+    // against the target week before the collapsed fallback, so a
+    // stale or future agenda can never be marked Done for the
+    // upcoming week. A range overlapping the target Mon-Fri (a Tue-Fri
+    // short week) stays eligible collapsed; a truly undated agenda
+    // (no range at all) keeps the spec'd collapsed treatment. Dates
+    // that are present but unusable cannot prove this is the target
+    // week, so they offer no review rather than a guessed one.
+    const rangeStart = week?.weekStartIso || null;
+    const rangeEnd = week?.weekEndIso || null;
+    if (rangeStart || rangeEnd) {
+      const validIso = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '')
+        && addDaysIso(iso, 0) === iso;
+      if ((rangeStart && !validIso(rangeStart))
+        || (rangeEnd && !validIso(rangeEnd))
+        || (rangeStart && rangeEnd && rangeEnd < rangeStart)) {
+        return ineligible('unavailable');
+      }
+      const effectiveStart = rangeStart || rangeEnd;
+      const effectiveEnd = rangeEnd || rangeStart;
+      if (effectiveEnd < targetMonday) return ineligible('stale-week');
+      if (effectiveStart > addDaysIso(targetMonday, 4)) {
+        return ineligible('future-week');
+      }
+    }
     const readable = (outcome.sourceOrder || []).some((block) => block.text)
       || (week?.subjects || []).length > 0;
     if (!readable) return ineligible('unavailable');
@@ -683,6 +709,19 @@
       collapsed: true,
       contentState: 'source-order',
     };
+  }
+
+  // Announcements before the week heading: the engine parks them at
+  // the front of everythingElse with negative order, outside
+  // sourceOrder (which starts at the heading). The collapsed review
+  // must show them first, or Levi misses them entirely — the notes
+  // step is skipped in the collapsed flow. In-week everythingElse
+  // (order >= 0) already rides in sourceOrder, so it is not repeated.
+  function preambleBlocks(week) {
+    return (week?.everythingElse || [])
+      .filter((block) => block?.text
+        && typeof block.order === 'number' && block.order < 0)
+      .sort((a, b) => a.order - b.order);
   }
 
   // The guided steps in order: Mon-Fri days (or the one collapsed
@@ -1584,7 +1623,7 @@
     function reviewSourceHtml(week) {
       const blocks = (outcome.sourceOrder || []).filter((block) => block.text);
       if (blocks.length) {
-        return blocks
+        return [...preambleBlocks(week), ...blocks]
           .map((block) => `<div class="lsa_source_block">${paragraphsHtml(block.paragraphs, block.text)}</div>`)
           .join('');
       }
@@ -2497,6 +2536,7 @@
     completeReviewRecord,
     reviewProgress,
     reviewPlan,
+    preambleBlocks,
     reviewSteps,
     contentFingerprintFor,
   };

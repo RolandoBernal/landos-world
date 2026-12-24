@@ -984,6 +984,13 @@ async function savedReviews(page) {
 }
 
 test.describe("Levi's School Agenda (LSA) Phase 4A guided review", () => {
+  // Review tests start past the once-per-device guidance sheet.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript((key) => {
+      window.localStorage.setItem(key, '1');
+    }, GUIDANCE_KEY);
+  });
+
   test('full review: Mon-Fri, notes expanded, finale, Done, revisit keeps the time', async ({ page }) => {
     const monday = await seedReview(page);
     const root = page.locator('#levi-school-agenda-root');
@@ -1118,6 +1125,69 @@ test.describe("Levi's School Agenda (LSA) Phase 4A guided review", () => {
     expect(await savedReviews(page)).toEqual({});
   });
 
+  test('stale non-Monday agenda offers no review entry and no Done', async ({ page }) => {
+    const monday = targetMondayIso();
+    const staleWeek = {
+      ...reviewWeek(addDays(monday, -7)),
+      mondayIso: null, fridayIso: null,
+      weekStartIso: addDays(monday, -6), weekEndIso: addDays(monday, -3),
+      warnings: ['week-start-not-monday'],
+    };
+    await seedReview(page, {
+      result: {
+        status: 'source-order', boundary: 'uncertain',
+        warnings: ['week-start-not-monday'],
+        weeks: [staleWeek], currentWeek: staleWeek,
+        sourceOrder: [
+          { kind: 'paragraph', text: 'Weekly Agenda — synthetic', paragraphs: [{ text: 'Weekly Agenda — synthetic' }] },
+          { kind: 'paragraph', text: 'Science: quiz Friday.', paragraphs: [{ text: 'Science: quiz Friday.' }] },
+        ],
+        error: null,
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root.getByRole('button', { name: /Review my week|Continue review/ }))
+      .toHaveCount(0);
+    expect(await savedReviews(page)).toEqual({});
+  });
+
+  test('collapsed review shows pre-heading announcements first, once', async ({ page }) => {
+    const monday = targetMondayIso();
+    const shortWeek = {
+      ...reviewWeek(monday),
+      mondayIso: null, fridayIso: null,
+      weekStartIso: addDays(monday, 1), weekEndIso: addDays(monday, 4),
+      warnings: ['week-start-not-monday', 'content-before-first-week-heading'],
+      everythingElse: [
+        { kind: 'paragraph', text: 'Picture day is Thursday.', paragraphs: [{ text: 'Picture day is Thursday.' }], order: -1 },
+        { kind: 'paragraph', text: 'In-week note.', paragraphs: [{ text: 'In-week note.' }], order: 6 },
+      ],
+    };
+    await seedReview(page, {
+      result: {
+        status: 'source-order', boundary: 'uncertain',
+        warnings: shortWeek.warnings,
+        weeks: [shortWeek], currentWeek: shortWeek,
+        sourceOrder: [
+          { kind: 'paragraph', text: 'Weekly Agenda — synthetic', paragraphs: [{ text: 'Weekly Agenda — synthetic' }] },
+          { kind: 'paragraph', text: 'Science: read chapter 4.', paragraphs: [{ text: 'Science: read chapter 4.' }] },
+          { kind: 'paragraph', text: 'In-week note.', paragraphs: [{ text: 'In-week note.' }] },
+        ],
+        error: null,
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    await expect(root.getByRole('heading', { name: 'Everything from the teachers' }))
+      .toBeVisible();
+    await expect(root).toContainText('Picture day is Thursday.');
+    const text = await root.innerText();
+    expect(text.indexOf('Picture day is Thursday.'))
+      .toBeLessThan(text.indexOf('Science: read chapter 4.'));
+    expect(text.split('Picture day is Thursday.')).toHaveLength(2);
+    expect(text.split('In-week note.')).toHaveLength(2);
+  });
+
   test('role gating: Levi phone hides link/classes, role buttons stay, switch back works', async ({ page }) => {
     await seedReview(page);
     const root = page.locator('#levi-school-agenda-root');
@@ -1128,6 +1198,8 @@ test.describe("Levi's School Agenda (LSA) Phase 4A guided review", () => {
     await expect(root.getByRole('heading', { name: 'Agenda link' })).toHaveCount(0);
     await expect(root.getByRole('heading', { name: 'Levi’s classes' })).toHaveCount(0);
     await expect(root.getByLabel('School agenda link')).toHaveCount(0);
+    // "How LSA works" stays on Levi's phone (spec §4).
+    await expect(root.getByRole('button', { name: 'How LSA works' })).toBeVisible();
     await expect(root.getByRole('button', { name: 'Levi’s', exact: true }))
       .toHaveAttribute('aria-pressed', 'true');
     await expect(root.getByRole('button', { name: 'A parent’s', exact: true }))

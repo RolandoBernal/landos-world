@@ -906,6 +906,56 @@ test('review plan: structured/cached/source-order eligible; stale and unavailabl
     { status: 'source-order', sourceMatches: true, currentWeek: null, sourceOrder: [] },
     target,
   ).eligible, false);
+
+  // Non-Monday start: mondayIso is null but the parsed range is known,
+  // so it is validated against the target week (2026-12-14..18) before
+  // the collapsed fallback. A stale Tue-Fri agenda (Dec 8-11) and a
+  // future Tue-Fri agenda (Dec 22-25) offer no review and no Done for
+  // the upcoming week.
+  const nonMonday = (weekStartIso, weekEndIso) => ({
+    ...fresh,
+    currentWeek: {
+      ...syntheticWeek, mondayIso: null, fridayIso: null,
+      weekStartIso, weekEndIso, warnings: ['week-start-not-monday'],
+    },
+    sourceOrder: [{ kind: 'paragraph', text: 'Quiz Friday.' }],
+  });
+  const stale = app.reviewPlan(nonMonday('2026-12-08', '2026-12-11'), target);
+  assert.equal(stale.eligible, false);
+  assert.equal(stale.reason, 'stale-week');
+  const future = app.reviewPlan(nonMonday('2026-12-22', '2026-12-25'), target);
+  assert.equal(future.eligible, false);
+  assert.equal(future.reason, 'future-week');
+  // A Tue-Fri short week overlapping the target week stays eligible,
+  // collapsed, with the warning state.
+  const shortWeek = app.reviewPlan(nonMonday('2026-12-15', '2026-12-18'), target);
+  assert.equal(shortWeek.eligible, true);
+  assert.equal(shortWeek.collapsed, true);
+  assert.equal(shortWeek.contentState, 'source-order');
+  assert.equal(shortWeek.monday, target);
+  // Dates present but unusable cannot prove this is the target week.
+  assert.equal(app.reviewPlan(nonMonday('2026-12-18', '2026-12-15'), target).eligible, false);
+  assert.equal(app.reviewPlan(nonMonday('not-a-date', '2026-12-18'), target).eligible, false);
+});
+
+test('preamble: announcements before the week heading lead the collapsed review', () => {
+  const week = {
+    ...syntheticWeek,
+    everythingElse: [
+      { kind: 'paragraph', text: 'In-week note.', paragraphs: [], order: 6 },
+      { kind: 'paragraph', text: 'Picture day is Thursday.', paragraphs: [], order: -1 },
+      { kind: 'paragraph', text: 'Book fair all week.', paragraphs: [], order: -2 },
+      { kind: 'paragraph', text: '', paragraphs: [], order: -3 },
+    ],
+  };
+  // Only the pre-heading blocks, in document order; in-week
+  // everythingElse already rides in sourceOrder and is not repeated.
+  assert.deepEqual(
+    plain(app.preambleBlocks(week).map((block) => block.text)),
+    ['Book fair all week.', 'Picture day is Thursday.'],
+  );
+  assert.deepEqual(plain(app.preambleBlocks(syntheticWeek)), []);
+  assert.deepEqual(plain(app.preambleBlocks(null)), []);
 });
 
 test('review steps: Mon-Fri, then notes, then finale; empty steps skipped', () => {
