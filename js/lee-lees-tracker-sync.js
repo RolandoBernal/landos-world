@@ -2111,7 +2111,23 @@
         if (getSharedSettingsQueue().some((item) => !sharedSettingsAreSame(item.payload, settings))) return;
       }
       const normalized = setSharedSettingsCache({ ...settings, syncStatus: 'synced', syncError: '' });
-      if (!getLocalSharedSettings || !sharedSettingsAreSame(getLocalSharedSettings(), normalized)) onSharedSettingsChange?.(normalized);
+      const localSettings = getLocalSharedSettings?.();
+      // The settings fingerprint deliberately excludes the insulin plan ID, so
+      // a device whose local plan was re-activated with unchanged values (new
+      // local ID, same meaning) would never apply the authoritative settings
+      // and would stay stuck on a Plan ID verification mismatch. When the
+      // meaning matches but the IDs differ, still apply locally so the device
+      // adopts the authoritative plan ID. This is a local heal only: nothing
+      // uploads and the revision does not move. A remote row without an
+      // explicit insulin plan must never replace the local plan identity.
+      const localPlanId = localSettings
+        ? normalizeSharedSettings(localSettings).insulinPlan.id
+        : null;
+      const planIdDiverged = normalized.hasExplicitInsulinPlan !== false
+        && localPlanId !== normalized.insulinPlan.id;
+      if (!getLocalSharedSettings || !sharedSettingsAreSame(localSettings, normalized) || planIdDiverged) {
+        onSharedSettingsChange?.(normalized);
+      }
     }
 
     async function reconcileSharedSettings() {

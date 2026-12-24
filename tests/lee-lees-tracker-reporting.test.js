@@ -67,6 +67,11 @@ function createTrackerRuntime(seed = {}, options = {}) {
       },
       renderSharedSyncMigrationPrompt,
       getEditorDoseResult,
+      buildPlanFromSettingsForm,
+      activatePendingPlan,
+      setPendingPlan(plan) {
+        currentEditor = { mode: 'plan-confirmation', pendingPlan: plan };
+      },
       buildRecordFromForm,
       renderCarbCalculator,
       setCalculatorContext(context, state = {}) {
@@ -172,6 +177,70 @@ function installPlans(runtime, plans, activeInsulinPlanId) {
 
 function editorForm({ date, time = '12:00' }) {
   return { elements: { date: { value: date }, time: { value: time } } };
+}
+
+function planActivationPlan(overrides = {}) {
+  return completeVerificationPlan({
+    id: 'plan-current',
+    supportedMealTypes: ['Breakfast', 'Lunch', 'Dinner'],
+    correctionRanges: [
+      { minGlucose: null, maxGlucose: 174, correctionUnits: 0 },
+      { minGlucose: 175, maxGlucose: 249, correctionUnits: 1 },
+      { minGlucose: 250, maxGlucose: 324, correctionUnits: 2 },
+      { minGlucose: 325, maxGlucose: 399, correctionUnits: 3 },
+      { minGlucose: 400, maxGlucose: 474, correctionUnits: 4 },
+      { minGlucose: 475, maxGlucose: 549, correctionUnits: 5 },
+      { minGlucose: 550, maxGlucose: null, correctionUnits: 6 },
+    ],
+    notes: 'Plan note',
+    createdAt: '2026-07-31T12:00:00.000Z',
+    updatedAt: '2026-07-31T12:00:00.000Z',
+    ...overrides,
+  });
+}
+
+function planSettingsForm(plan, overrides = {}) {
+  const elements = {
+    planName: { value: plan.name },
+    effectiveFrom: { value: plan.effectiveFrom },
+    bedtimeBaseUnits: { value: String(plan.bedtimeBaseUnits) },
+    insulinCarbRatioGrams: { value: String(plan.insulinCarbRatioGrams) },
+    doseRoundingMode: { value: plan.doseRoundingMode },
+    doseIncrementUnits: { value: String(plan.doseIncrementUnits) },
+    minimumAllowableDoseUnits: { value: String(plan.minimumAllowableDoseUnits) },
+    targetGlucoseMin: { value: String(plan.targetGlucoseMin) },
+    targetGlucoseMax: { value: String(plan.targetGlucoseMax) },
+    notes: { value: plan.notes || '' },
+    temporaryEatingAdjustmentEnabled: { checked: plan.temporaryEatingAdjustment.enabled },
+    temporaryEatingAdjustmentUnits: { value: String(plan.temporaryEatingAdjustment.units) },
+    temporaryEatingAdjustmentStartsDate: { value: '' },
+    temporaryEatingAdjustmentStartsTime: { value: '' },
+    temporaryEatingAdjustmentEndsDate: { value: '' },
+    temporaryEatingAdjustmentEndsTime: { value: '' },
+    temporaryEatingAdjustmentDurationDays: { value: '' },
+  };
+  plan.correctionRanges.forEach((range, index) => {
+    elements[`rangeMin${index}`] = { value: range.minGlucose == null ? '' : String(range.minGlucose) };
+    elements[`rangeMax${index}`] = { value: range.maxGlucose == null ? '' : String(range.maxGlucose) };
+    elements[`rangeUnits${index}`] = { value: String(range.correctionUnits) };
+  });
+  Object.entries(overrides).forEach(([key, value]) => {
+    elements[key] = { ...(elements[key] || {}), value };
+  });
+  return { elements };
+}
+
+function evaluateVerification(runtime, localPlan, authoritativePlan) {
+  return runtime.LeeLeeTrackerVerification.evaluateInsulinPlanVerification({
+    localPlan,
+    authoritative: {
+      settings: { version: 37, insulinPlan: authoritativePlan },
+      sourcePlan: authoritativePlan,
+      fetchedAt: '2026-12-24T06:07:06.746Z',
+    },
+    syncState: { configured: true, signedIn: true, sharedSettingsPendingCount: 0, conflictCount: 0 },
+    sharedSettingsStatus: { pendingCount: 0, conflictCount: 0 },
+  });
 }
 
 function countOccurrences(text, needle) {
@@ -2384,6 +2453,145 @@ test('current plan lookup honors the authoritative active-plan pointer when effe
   assert.equal(current.id, authoritativePlan.id);
   assert.equal(current.bedtimeBaseUnits, 17);
   assert.equal(runtime.LeeLeeTrackerStorage.getActiveInsulinPlan().id, authoritativePlan.id);
+});
+
+test('repeated unchanged plan activations keep the plan ID and a single open plan', () => {
+  const runtime = createTrackerRuntime({}, { editorAccess: true });
+  const plan = planActivationPlan();
+  installPlans(runtime, [plan], plan.id);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = runtime.editorTestAccess.buildPlanFromSettingsForm(planSettingsForm(plan));
+    assert.equal(result.error, undefined);
+    assert.equal(result.plan.id, plan.id);
+    assert.equal(result.plan.createdAt, plan.createdAt);
+    runtime.editorTestAccess.setPendingPlan(result.plan);
+    runtime.editorTestAccess.activatePendingPlan();
+  }
+
+  const document = runtime.LeeLeeTrackerStorage.loadTrackerData();
+  const sameIdPlans = document.insulinPlans.filter((item) => item.id === plan.id);
+  assert.equal(sameIdPlans.length, 1);
+  assert.equal(sameIdPlans[0].effectiveTo, null);
+  assert.equal(document.activeInsulinPlanId, plan.id);
+  assert.equal(runtime.LeeLeeTrackerStorage.getActiveInsulinPlan().id, plan.id);
+  assert.equal(
+    runtime.LeeLeeTrackerSharedSettings.createSharedSettingsSnapshot().insulinPlan.id,
+    plan.id,
+  );
+});
+
+test('activating a genuinely changed plan still mints a new ID and closes the old plan', () => {
+  const runtime = createTrackerRuntime({}, { editorAccess: true });
+  const plan = planActivationPlan();
+  installPlans(runtime, [plan], plan.id);
+
+  const notesOnly = runtime.editorTestAccess.buildPlanFromSettingsForm(
+    planSettingsForm(plan, { notes: 'Updated plan note' }),
+  );
+  assert.equal(notesOnly.error, undefined);
+  assert.notEqual(notesOnly.plan.id, plan.id);
+
+  const result = runtime.editorTestAccess.buildPlanFromSettingsForm(
+    planSettingsForm(plan, { insulinCarbRatioGrams: '12' }),
+  );
+  assert.equal(result.error, undefined);
+  assert.notEqual(result.plan.id, plan.id);
+  runtime.editorTestAccess.setPendingPlan(result.plan);
+  runtime.editorTestAccess.activatePendingPlan();
+
+  const document = runtime.LeeLeeTrackerStorage.loadTrackerData();
+  assert.equal(document.insulinPlans.length, 2);
+  assert.equal(document.activeInsulinPlanId, result.plan.id);
+  const previous = document.insulinPlans.find((item) => item.id === plan.id);
+  assert.equal(previous.effectiveTo, plan.effectiveFrom);
+  const active = runtime.LeeLeeTrackerStorage.getActiveInsulinPlan();
+  assert.equal(active.id, result.plan.id);
+  assert.equal(active.insulinCarbRatioGrams, 12);
+});
+
+test('divergent same-meaning local plan converges to VERIFIED after applying authoritative settings', () => {
+  const runtime = createTrackerRuntime();
+  const localPlan = planActivationPlan({ id: 'plan-local-divergent' });
+  const authoritativePlan = planActivationPlan({ id: 'plan-authoritative' });
+  installPlans(runtime, [localPlan], localPlan.id);
+
+  const before = evaluateVerification(runtime, localPlan, authoritativePlan);
+  assert.equal(before.status, 'MISMATCH');
+  assert.deepEqual(Array.from(before.mismatchedPaths), ['id']);
+
+  runtime.LeeLeeTrackerStorage.updateTrackerData((current) => (
+    runtime.LeeLeeTrackerSharedSettings.applySharedSettingsToDocument(current, {
+      patientName: 'Lee Bernal',
+      patientBirthDate: '2014-06-13',
+      clinicName: 'Vanderbilt Children',
+      clinicPhone: '615-555-0100',
+      insulinPlan: authoritativePlan,
+    })
+  ));
+
+  const active = runtime.LeeLeeTrackerStorage.getActiveInsulinPlan();
+  assert.equal(active.id, authoritativePlan.id);
+  const after = evaluateVerification(runtime, active, authoritativePlan);
+  assert.equal(after.status, 'VERIFIED');
+  assert.deepEqual(Array.from(after.mismatchedPaths), []);
+});
+
+test('cross-device sequence: heal, then a real change on the other device is adopted', () => {
+  const runtime = createTrackerRuntime();
+  const localPlan = planActivationPlan({ id: 'plan-local-divergent' });
+  const authoritativePlan = planActivationPlan({ id: 'plan-authoritative' });
+  installPlans(runtime, [localPlan], localPlan.id);
+  const applyAuthoritative = (insulinPlan) => {
+    runtime.LeeLeeTrackerStorage.updateTrackerData((current) => (
+      runtime.LeeLeeTrackerSharedSettings.applySharedSettingsToDocument(current, {
+        patientName: 'Lee Bernal',
+        insulinPlan,
+      })
+    ));
+    return runtime.LeeLeeTrackerStorage.getActiveInsulinPlan();
+  };
+
+  // Device A heals onto the authoritative ID with no user action.
+  let active = applyAuthoritative(authoritativePlan);
+  assert.equal(active.id, authoritativePlan.id);
+  assert.equal(evaluateVerification(runtime, active, authoritativePlan).status, 'VERIFIED');
+
+  // Device B changes a real dose value; that mints a new authoritative ID.
+  const changedPlan = planActivationPlan({ id: 'plan-device-b', insulinCarbRatioGrams: 12 });
+  const stale = evaluateVerification(runtime, active, changedPlan);
+  assert.equal(stale.status, 'MISMATCH');
+  assert.deepEqual(Array.from(stale.mismatchedPaths), ['id', 'insulinCarbRatioGrams']);
+
+  active = applyAuthoritative(changedPlan);
+  assert.equal(active.id, changedPlan.id);
+  assert.equal(active.insulinCarbRatioGrams, 12);
+  assert.equal(evaluateVerification(runtime, active, changedPlan).status, 'VERIFIED');
+});
+
+test('genuine dose-field difference still mismatches even with the same plan ID', () => {
+  const runtime = createTrackerRuntime();
+  const localPlan = planActivationPlan({ id: 'plan-authoritative', insulinCarbRatioGrams: 10 });
+  const authoritativePlan = planActivationPlan({ id: 'plan-authoritative', insulinCarbRatioGrams: 12 });
+
+  const result = evaluateVerification(runtime, localPlan, authoritativePlan);
+  assert.equal(result.status, 'MISMATCH');
+  assert.deepEqual(Array.from(result.mismatchedPaths), ['insulinCarbRatioGrams']);
+});
+
+test('empty plan ID is treated as missing and fails verification closed', () => {
+  const runtime = createTrackerRuntime();
+  const localPlan = planActivationPlan({ id: '' });
+  const authoritativePlan = planActivationPlan({ id: 'plan-authoritative' });
+
+  const result = evaluateVerification(runtime, localPlan, authoritativePlan);
+  assert.equal(result.status, 'NOT_VERIFIED');
+  assert.match(result.reasons.join(' '), /Plan ID/);
+
+  const snapshot = runtime.LeeLeeTrackerSharedSettings
+    .createSharedInsulinPlanSnapshot(localPlan);
+  assert.equal(typeof snapshot.id, 'string');
+  assert.notEqual(snapshot.id, '');
 });
 
 test('new current Log Entry guidance uses the active pointer for same-date plans', () => {

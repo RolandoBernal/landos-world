@@ -1409,6 +1409,221 @@ test('explicit remote clinical settings replace stale local cache without creati
   assert.equal(supabase.client.sharedSettingsRows.length, 1);
 });
 
+test('same-meaning plan with a divergent local ID adopts the authoritative ID on reconcile', async () => {
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      settings: { insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative' }) },
+    })],
+  });
+  const context = createSyncContext({
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  // Local plan was re-activated with unchanged values: same meaning, new ID.
+  let localSettings = sharedSettings({
+    insulinPlan: sharedInsulinPlan({ id: 'plan-local-divergent' }),
+  });
+  const applied = [];
+  const repository = context.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => localSettings,
+    onSharedSettingsChange: (value) => {
+      applied.push(value);
+      localSettings = value;
+    },
+  });
+
+  await repository.initialize();
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].insulinPlan.id, 'plan-authoritative');
+  assert.equal(localSettings.insulinPlan.id, 'plan-authoritative');
+  assert.equal(repository.getConflicts().length, 0);
+  assert.equal(repository.getSyncStatus().sharedSettingsPendingCount, 0);
+  assert.equal(supabase.client.rpcCalls.length, 0);
+
+  // After adoption the ID matches, so later reconciles must not re-fire.
+  await repository.syncSharedSettings();
+  assert.equal(applied.length, 1);
+});
+
+test('identical meaning and plan ID does not re-apply shared settings', async () => {
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      settings: { insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative' }) },
+    })],
+  });
+  const context = createSyncContext({
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  const applied = [];
+  const repository = context.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => sharedSettings({
+      insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative' }),
+    }),
+    onSharedSettingsChange: (value) => applied.push(value),
+  });
+
+  await repository.initialize();
+  await repository.syncSharedSettings();
+
+  assert.equal(applied.length, 0);
+  assert.equal(repository.getConflicts().length, 0);
+});
+
+test('null local shared settings still adopts the authoritative plan ID', async () => {
+  const context = createSyncContext({
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  const defaultPlan = context.LeeLeeTrackerSync.normalizeSharedInsulinPlan();
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      settings: {
+        patientName: '',
+        patientBirthDate: '',
+        clinicName: '',
+        clinicPhone: '',
+        insulinPlan: { ...defaultPlan, id: 'plan-authoritative' },
+      },
+    })],
+  });
+  const repositoryContext = createSyncContext({
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  const applied = [];
+  const repository = repositoryContext.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => null,
+    onSharedSettingsChange: (value) => applied.push(value),
+  });
+
+  await repository.initialize();
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].insulinPlan.id, 'plan-authoritative');
+});
+
+test('meaning-different remote plan still applies over a divergent local ID', async () => {
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      settings: { insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative', insulinCarbRatioGrams: 12 }) },
+    })],
+  });
+  const context = createSyncContext({
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  const applied = [];
+  const repository = context.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => sharedSettings({
+      insulinPlan: sharedInsulinPlan({ id: 'plan-local-divergent', insulinCarbRatioGrams: 20 }),
+    }),
+    onSharedSettingsChange: (value) => applied.push(value),
+  });
+
+  await repository.initialize();
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].insulinPlan.id, 'plan-authoritative');
+  assert.equal(applied[0].insulinPlan.insulinCarbRatioGrams, 12);
+});
+
+test('remote row without an explicit insulin plan never replaces the local plan ID', async () => {
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      payload: {
+        schemaVersion: 2,
+        patientClinic: {
+          patientName: 'Lee Bernal',
+          patientBirthDate: '2014-06-13',
+          clinicName: 'Vanderbilt Children',
+          clinicPhone: '615-555-0100',
+        },
+      },
+    })],
+  });
+  const context = createSyncContext({
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  const applied = [];
+  const repository = context.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => sharedSettings({
+      insulinPlan: {
+        ...context.LeeLeeTrackerSync.normalizeSharedInsulinPlan(),
+        id: 'plan-local-divergent',
+      },
+    }),
+    onSharedSettingsChange: (value) => applied.push(value),
+  });
+
+  await repository.initialize();
+  await repository.syncSharedSettings();
+
+  assert.equal(applied.length, 0);
+  assert.equal(repository.getConflicts().length, 0);
+});
+
+test('keeping the shared version heals a divergent local plan ID', async () => {
+  const localStorage = createLocalStorage({
+    'lando-world:lee-lees-tracker:sync-conflicts:v1': JSON.stringify([{
+      id: 'conflict-shared-settings',
+      recordId: 'shared-settings',
+      entityType: 'shared-settings',
+      operation: { recordId: 'shared-settings', baseVersion: 3 },
+      localRecord: sharedSettings({
+        insulinPlan: sharedInsulinPlan({ id: 'plan-local-divergent' }),
+      }),
+      sharedRecord: {
+        ...sharedSettings({
+          insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative' }),
+        }),
+        version: 4,
+      },
+      createdAt: '2026-08-14T13:00:00.000Z',
+    }]),
+  });
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      version: 4,
+      settings: { insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative' }) },
+    })],
+  });
+  const context = createSyncContext({
+    localStorage,
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  let localSettings = sharedSettings({
+    insulinPlan: sharedInsulinPlan({ id: 'plan-local-divergent' }),
+  });
+  const applied = [];
+  const repository = context.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => localSettings,
+    onSharedSettingsChange: (value) => {
+      applied.push(value);
+      localSettings = value;
+    },
+  });
+
+  await repository.initialize();
+  // The unresolved conflict blocks the ordinary reconcile heal.
+  assert.equal(applied.length, 0);
+  assert.equal(repository.getConflicts().length, 1);
+
+  await repository.keepSharedVersion('shared-settings');
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].insulinPlan.id, 'plan-authoritative');
+  assert.equal(repository.getConflicts().length, 0);
+});
+
 test('cross-device shared settings sync carries patient and dose updates', async () => {
   const supabase = createMockSupabase();
   const config = { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' };
