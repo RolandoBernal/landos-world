@@ -133,6 +133,57 @@
   const isBikeTemplate = (id) => id === 'Bike1' || id === 'Bike2';
   const isFreeRide = (id) => id === 'FreeRide';
   const isRideTemplate = (id) => isBikeTemplate(id) || id === 'FreeRide';
+  const isStrengthTemplate = (id) => id === 'A' || id === 'B' || id === 'C';
+
+  // Cool-down stretch block (Chief, 2026-12-23): the same six
+  // stretches appended to every Day A/B/C logger — not a separate
+  // rotation workout, so "what's next" and session counts never move.
+  // Cuff-safe by construction: no overhead hanging, no forced
+  // cross-body shoulder stretch, no direct ab work. Each stretch is
+  // a fixed 30-second hold (per side where sides is 2), timed
+  // independently of the user's rest-timer setting. Cool-down is
+  // stored on the session as its own optional `cooldown` array —
+  // never as exercises/sets — so sets, volume, Progress and the
+  // export set count cannot see it. The field is omitted entirely
+  // when nothing was checked off (and when editing a pre-cool-down
+  // session without touching it), so old sessions render and
+  // round-trip exactly as before.
+  const COOLDOWN_SECONDS = 30;
+  const COOLDOWN_STRETCHES = [
+    { name: 'Standing quad stretch', sides: 2, cue: 'Heel to glute, knees together, stand tall — hold a wall for balance.' },
+    { name: 'Half-kneeling hip flexor', sides: 2, cue: 'Half-kneel, tuck your tailbone, shift forward until the front of the hip stretches.' },
+    { name: 'Standing hamstring', sides: 2, cue: 'Heel on the floor ahead, toes up, hinge from the hips with a flat back.' },
+    { name: 'Figure-4 glute', sides: 2, cue: 'Ankle over the opposite knee, sit back slowly until the glute stretches.' },
+    { name: 'Wall calf', sides: 2, cue: 'Hands on the wall, back heel down, lean in until the calf stretches.' },
+    { name: 'Gentle chest opener', sides: 1, cue: 'Hands clasped behind your back, gently lift and open the chest — no forcing the shoulders.' },
+  ];
+
+  // The logger's cool-down rows: always the six current stretches,
+  // checked from a stored session's cooldown by name when editing.
+  // A pre-cool-down session (no field) starts all-unchecked — an
+  // edit never invents completed stretches.
+  function cooldownDraft(stored) {
+    const doneByName = new Map((Array.isArray(stored) ? stored : []).map((c) => [c.name, c.done === true]));
+    return COOLDOWN_STRETCHES.map((s) => ({ ...s, seconds: COOLDOWN_SECONDS, done: doneByName.get(s.name) === true }));
+  }
+
+  // What a draft stores, or null to omit the field: nothing checked
+  // on a session that never had a cool-down record stays absent.
+  // Once a record exists (something checked, or the edited session
+  // already carried one) the full six rows store explicitly, so
+  // unchecking everything is itself recorded (0/6), not erased.
+  function cooldownToStore(d) {
+    if (!isStrengthTemplate(d.template) || !Array.isArray(d.cooldown) || d.cooldown.length === 0) return null;
+    if (!d.cooldownWasStored && !d.cooldown.some((c) => c.done)) return null;
+    return d.cooldown.map((c) => ({ name: c.name, seconds: c.seconds, sides: c.sides, done: c.done === true }));
+  }
+
+  // { done, total } for History detail, or null when the session
+  // carries no cool-down record (every pre-cool-down session).
+  function cooldownSummary(s) {
+    if (!s || !Array.isArray(s.cooldown) || s.cooldown.length === 0) return null;
+    return { done: s.cooldown.filter((c) => c.done === true).length, total: s.cooldown.length };
+  }
 
   // Kettlebell-forward home program (Chief, 2026-12-21): Day A/B keep
   // the heavy squat/hinge/single-leg spine, Day C is a KB circuit.
@@ -383,7 +434,13 @@
     "Gorilla row": "gorilla-row.webp",
     "Dead-stop goblet squat": "dead-stop-goblet-squat.webp",
     "RDL row": "rdl-row.webp",
-    "Curl to press": "curl-to-press.webp"
+    "Curl to press": "curl-to-press.webp",
+    "Standing quad stretch": "standing-quad-stretch.webp",
+    "Half-kneeling hip flexor": "half-kneeling-hip-flexor.webp",
+    "Standing hamstring": "standing-hamstring.webp",
+    "Figure-4 glute": "figure-4-glute.webp",
+    "Wall calf": "wall-calf.webp",
+    "Gentle chest opener": "gentle-chest-opener.webp"
   };
   const MOTION_GUIDES = {
     "Barbell back squat": {
@@ -652,6 +709,36 @@
       "imgH": 2560
     },
     "Curl to press": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Standing quad stretch": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Half-kneeling hip flexor": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Standing hamstring": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Figure-4 glute": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Wall calf": {
+      "split": 0.4954,
+      "imgW": 640,
+      "imgH": 2560
+    },
+    "Gentle chest opener": {
       "split": 0.4954,
       "imgW": 640,
       "imgH": 2560
@@ -961,6 +1048,54 @@
         "Suitcase carry: heavy in one hand, walk tall and level"
       ],
       "mistake": "Rushing the dead bug and letting your back arch off the floor"
+    },
+    "Standing quad stretch": {
+      "cues": [
+        "Heel to glute, knees together, stand tall",
+        "Hold a wall for balance, hips level",
+        "30 seconds a side — gentle pull, no bouncing"
+      ],
+      "mistake": "Arching your back or letting the knee drift out to the side"
+    },
+    "Half-kneeling hip flexor": {
+      "cues": [
+        "Half-kneel, tuck your tailbone under",
+        "Shift forward until the front of the kneeling hip stretches",
+        "Squeeze the glute of the kneeling leg, torso tall — 30 seconds a side"
+      ],
+      "mistake": "Arching your lower back instead of tucking and shifting"
+    },
+    "Standing hamstring": {
+      "cues": [
+        "Heel on the floor ahead, toes pulled up",
+        "Hinge from the hips with a flat back, hands on the standing thigh",
+        "Stop when the back of the front thigh stretches — 30 seconds a side"
+      ],
+      "mistake": "Rounding your back to reach farther"
+    },
+    "Figure-4 glute": {
+      "cues": [
+        "Ankle over the opposite knee, shin roughly level",
+        "Sit back slowly, hold a wall for balance",
+        "Stop when the glute of the crossed leg stretches — 30 seconds a side"
+      ],
+      "mistake": "Forcing the crossed knee down or rounding over"
+    },
+    "Wall calf": {
+      "cues": [
+        "Hands on the wall, staggered stance, back leg straight",
+        "Back heel down, lean in until the calf stretches",
+        "30 seconds a side, heel glued to the floor"
+      ],
+      "mistake": "Letting the back heel lift or the back knee bend"
+    },
+    "Gentle chest opener": {
+      "cues": [
+        "Hands clasped behind your back",
+        "Gently lift and open the chest, shoulders down",
+        "30 seconds total — easy stretch, no forcing the shoulders"
+      ],
+      "mistake": "Forcing the hands up or shrugging the shoulders to your ears"
     }
   };
 
@@ -1396,6 +1531,12 @@
               done: st.done === true,
             })),
         })),
+      // Optional cool-down record (strength only, absent on every
+      // pre-cool-down session): keep only the known fields so an
+      // import/export round trip is stable in meaning.
+      ...(isStrengthTemplate(s.template) && Array.isArray(s.cooldown) && s.cooldown.length > 0
+        ? { cooldown: s.cooldown.map((c) => ({ name: c.name, seconds: c.seconds, sides: c.sides, done: c.done === true })) }
+        : {}),
     };
   }
 
@@ -1430,6 +1571,20 @@
     const tag = s.bikeTag ?? null;
     if (tag !== null && !BIKE_TAGS.includes(tag)) return `session ${s.id} has an invalid bike tag`;
     if (tag !== null && s.template !== 'Bike1') return `session ${s.id} carries a bike tag on a non-Bike 1 session`;
+    // Cool-down record: absent/null on every pre-cool-down export.
+    // When present it is strength-only, 1–12 explicit stretch rows —
+    // seconds are seconds, never reps in disguise.
+    if (s.cooldown != null) {
+      if (!isStrengthTemplate(s.template)) return `session ${s.id} carries a cool-down on a non-strength session`;
+      if (!Array.isArray(s.cooldown) || s.cooldown.length < 1 || s.cooldown.length > 12) return `session ${s.id} has an invalid cool-down`;
+      for (const c of s.cooldown) {
+        if (!c || typeof c !== 'object' || Array.isArray(c)) return `session ${s.id} has a cool-down stretch that is not an object`;
+        if (typeof c.name !== 'string' || c.name.length < 1 || c.name.length > 120) return `session ${s.id} has a cool-down stretch with an invalid name`;
+        if (!isIntIn(c.seconds, 1, 600)) return `session ${s.id} has a cool-down stretch with invalid seconds`;
+        if (c.sides !== 1 && c.sides !== 2) return `session ${s.id} has a cool-down stretch with invalid sides`;
+        if (typeof c.done !== 'boolean') return `session ${s.id} has a cool-down stretch whose done flag is not a boolean`;
+      }
+    }
     // Ride metrics mirror the prototype's zod limits; absent/null is always
     // fine (exports from before FIT import have none of these fields).
     if (!isNum(s.distanceKm ?? null, 0, 5000)) return `session ${s.id} has an invalid distance`;
@@ -1897,6 +2052,8 @@
         originalFeeling: existing.feeling ?? '',
         durationMin: numStr(existing.durationMin),
         ride: rideMetricsOf(existing),
+        cooldown: isStrengthTemplate(exId) ? cooldownDraft(existing.cooldown) : [],
+        cooldownWasStored: isStrengthTemplate(exId) && Array.isArray(existing.cooldown) && existing.cooldown.length > 0,
         exercises: existing.exercises.map((e, i) => {
           const block = blocks ? blocks.find((b) => b.name === e.name) : null;
           return {
@@ -1942,7 +2099,7 @@
       });
       return {
         sessionId: null, scheduledTag: parseBike1Tag(tag) || 'FTP1', date: todayISO(), template,
-        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, exercises,
+        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, cooldown: [], cooldownWasStored: false, exercises,
       };
     }
     const tpl = templateById(template);
@@ -1964,7 +2121,8 @@
     }
     return {
       sessionId: null, scheduledTag: 'FTP1', date: todayISO(), template, place, week,
-      bikeTag: null, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, exercises,
+      bikeTag: null, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null,
+      cooldown: cooldownDraft(null), cooldownWasStored: false, exercises,
     };
   }
 
@@ -1992,6 +2150,7 @@
           watts: parse(s.watts), rpe: parse(s.rpe), done: s.done,
         })),
       })),
+      ...(cooldownToStore(d) ? { cooldown: cooldownToStore(d) } : {}),
     };
   }
 
@@ -2216,6 +2375,110 @@
     if (restInterval == null) restInterval = window.setInterval(tickRestTimer, 250);
   }
 
+  // Cool-down stretch timer: one stretch at a time, fixed 30 seconds
+  // a side — deliberately separate state from the rest timer, so the
+  // user's rest setting can neither change it nor be changed by it,
+  // and a rest pill and a stretch countdown can run side by side.
+  // Same endsAt mechanism as rest, so time in another LsW app counts
+  // and lock/background drift self-corrects on the next tick. A
+  // per-side stretch ends side 1 in a green "Switch sides" state and
+  // waits for a second tap to start side 2 — auto-advancing would
+  // eat the seconds spent repositioning. Finishing the last side
+  // checks the stretch off. No sound/buzz, like rest.
+  let cooldownTimer = null; // { index, side, endsAt, phase: 'running'|'switch'|'done' }
+  let cooldownInterval = null;
+
+  function clearCooldownTimer() {
+    cooldownTimer = null;
+    if (cooldownInterval != null) { window.clearInterval(cooldownInterval); cooldownInterval = null; }
+  }
+
+  function cooldownTimerText(index) {
+    const row = draft?.cooldown?.[index];
+    if (!row) return '';
+    const t = cooldownTimer && cooldownTimer.index === index ? cooldownTimer : null;
+    if (!t) return `▶ ${row.seconds} s`;
+    if (t.phase === 'switch') return 'Switch sides';
+    if (t.phase === 'done') return '✓ Done';
+    const totalSec = Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
+    return `0:${String(totalSec).padStart(2, '0')}`;
+  }
+
+  function cooldownTimerLabel(index) {
+    const row = draft?.cooldown?.[index];
+    if (!row) return '';
+    const t = cooldownTimer && cooldownTimer.index === index ? cooldownTimer : null;
+    if (!t) return `Start ${row.seconds}-second timer for ${row.name}${row.sides === 2 ? ', side 1 of 2' : ''}`;
+    if (t.phase === 'switch') return `${row.name}, side 1 done. Switch sides, then tap to start side 2`;
+    if (t.phase === 'done') return `${row.name} done. Tap to restart the timer`;
+    return `${row.name}${row.sides === 2 ? `, side ${t.side} of 2` : ''}, ${cooldownTimerText(index)} remaining. Tap to stop the timer`;
+  }
+
+  // Repaint only the active row's timer button, status line and
+  // check circle — never a full render, which would steal input
+  // focus mid-logging (same rule as the rest tick). When the logger
+  // is not in the DOM (Settings overlay, another LsW app) this is a
+  // no-op and the next render paints the true state from the draft.
+  function paintCooldownRow(pulse = false) {
+    if (!root || !cooldownTimer || !draft) return;
+    const { index } = cooldownTimer;
+    const btn = root.querySelector(`[data-wt-cooldown-timer="${index}"]`);
+    if (btn) {
+      btn.textContent = cooldownTimerText(index);
+      btn.setAttribute('aria-label', cooldownTimerLabel(index));
+      btn.classList.toggle('wt_cooldown_timer--running', cooldownTimer.phase === 'running');
+      btn.classList.toggle('wt_cooldown_timer--ready', cooldownTimer.phase !== 'running');
+      if (pulse) {
+        btn.classList.remove('wt_cooldown_timer--pulse');
+        void btn.offsetWidth;
+        btn.classList.add('wt_cooldown_timer--pulse');
+        btn.addEventListener('animationend', () => btn.classList.remove('wt_cooldown_timer--pulse'), { once: true });
+      }
+    }
+    const status = root.querySelector(`[data-wt-cooldown-status="${index}"]`);
+    if (status) {
+      const row = draft.cooldown[index];
+      status.textContent = cooldownTimer.phase === 'running' && row.sides === 2
+        ? ` · side ${cooldownTimer.side} of 2`
+        : cooldownTimer.phase === 'switch' ? ' · side 1 done' : '';
+    }
+    const count = root.querySelector('[data-wt-cooldown-count]');
+    if (count) count.textContent = `${draft.cooldown.filter((c) => c.done).length}/${draft.cooldown.length}`;
+    const check = root.querySelector(`[data-wt-cooldown-check="${index}"]`);
+    if (check) {
+      const done = draft.cooldown[index].done;
+      check.classList.toggle('wt_done_btn--done', done);
+      check.setAttribute('aria-pressed', String(done));
+      check.setAttribute('aria-label', `Mark ${draft.cooldown[index].name} ${done ? 'not done' : 'done'}`);
+      check.textContent = done ? '✓' : '';
+    }
+  }
+
+  function tickCooldownTimer() {
+    if (!draft || !cooldownTimer) { clearCooldownTimer(); return; }
+    if (cooldownTimer.phase !== 'running') return;
+    if (Date.now() < cooldownTimer.endsAt) { paintCooldownRow(); return; }
+    // Expired — possibly while in another app or under Settings:
+    // transition the state now, paint if the row is on screen, and
+    // let the return render paint it otherwise.
+    const row = draft.cooldown[cooldownTimer.index];
+    if (row.sides === 2 && cooldownTimer.side === 1) {
+      cooldownTimer = { ...cooldownTimer, phase: 'switch' };
+      if (restLive) restLive.textContent = `Switch sides — ${row.name}`;
+    } else {
+      cooldownTimer = { ...cooldownTimer, phase: 'done' };
+      row.done = true;
+      if (restLive) restLive.textContent = `${row.name} done`;
+    }
+    if (cooldownInterval != null) { window.clearInterval(cooldownInterval); cooldownInterval = null; }
+    paintCooldownRow(true);
+  }
+
+  function startCooldownSide(index, side) {
+    cooldownTimer = { index, side, endsAt: Date.now() + COOLDOWN_SECONDS * 1000, phase: 'running' };
+    if (cooldownInterval == null) cooldownInterval = window.setInterval(tickCooldownTimer, 250);
+  }
+
   const sessions = () => (store.data ? store.data.sessions : []);
   const dash = () => getDashboard(sessions());
 
@@ -2235,6 +2498,7 @@
     draftError = '';
     resetFitState();
     clearRestTimer();
+    clearCooldownTimer();
     savedFlash = false;
     render();
   }
@@ -2551,6 +2815,29 @@
         </section>`;
       }).join('')}
       </div>
+      ${!bike ? `
+      <section class="wt_cooldown" aria-label="Cool-down stretches">
+        <div class="wt_cooldown_head">
+          <h3 class="wt_cooldown_title">Cool-down</h3>
+          <span class="wt_cooldown_count" data-wt-cooldown-count>${d.cooldown.filter((c) => c.done).length}/${d.cooldown.length}</span>
+        </div>
+        <p class="wt_dim_text">Six stretches, about 5½ minutes. Optional — save whenever you're ready, done or not.</p>
+        <div class="wt_cooldown_rows">
+        ${d.cooldown.map((c, ci) => {
+          const t = cooldownTimer && cooldownTimer.index === ci ? cooldownTimer : null;
+          return `
+          <div class="wt_cooldown_row">
+            <button type="button" class="wt_done_btn${c.done ? ' wt_done_btn--done' : ''}" data-wt-action="cooldown-toggle" data-ci="${ci}" data-wt-cooldown-check="${ci}" aria-pressed="${c.done}" aria-label="Mark ${esc(c.name)} ${c.done ? 'not done' : 'done'}">${c.done ? '✓' : ''}</button>
+            <div class="wt_cooldown_text">
+              <p class="wt_cooldown_name">${esc(c.name)} <span class="wt_cooldown_dur">${c.seconds} s${c.sides === 2 ? ' / side' : ''}<span data-wt-cooldown-status="${ci}">${t && t.phase === 'running' && c.sides === 2 ? ` · side ${t.side} of 2` : t && t.phase === 'switch' ? ' · side 1 done' : ''}</span></span></p>
+              <p class="wt_cooldown_cue">${esc(c.cue)}</p>
+              ${guideButton(c.name, true)}
+            </div>
+            <button type="button" class="wt_cooldown_timer${t && t.phase === 'running' ? ' wt_cooldown_timer--running' : t ? ' wt_cooldown_timer--ready' : ''}" data-wt-action="cooldown-timer" data-ci="${ci}" data-wt-cooldown-timer="${ci}" aria-label="${esc(cooldownTimerLabel(ci))}">${esc(cooldownTimerText(ci))}</button>
+          </div>`;
+        }).join('')}
+        </div>
+      </section>` : ''}
       <div class="wt_feeling_block">
         <span class="wt_label">How did it feel?</span>
         <div class="wt_feelings" role="group" aria-label="Session feeling — choose any that apply">
@@ -2674,6 +2961,7 @@
     store = { status: 'ok', data: nextData };
     draftError = '';
     clearRestTimer();
+    clearCooldownTimer();
     savedFlash = true;
     render();
     if (savedTimer != null) window.clearTimeout(savedTimer);
@@ -2736,6 +3024,11 @@
             ? `${x.minutes ?? '—'} min${x.watts != null ? ` @ ${x.watts} W` : ''}${x.rpe != null ? ` · RPE ${x.rpe}` : ''}`
             : `${x.loadLb ?? 'BW'}${x.loadLb != null ? ` lb${isTotalLoad(e.name) ? ' total' : ''}` : ''} × ${x.reps ?? '—'}${exerciseConvention(e.name) === 'per-side' ? '/side' : ''}${x.rpe != null ? ` @${x.rpe}` : ''}`).join(' · ') || 'No completed sets'}</p>
         </div>`).join('')}
+        ${cooldownSummary(full) ? `
+        <div class="wt_cooldown_detail">
+          <p class="wt_cooldown_detail_line">Cool-down ${cooldownSummary(full).done}/${cooldownSummary(full).total}</p>
+          ${full.cooldown.some((c) => c.done) ? `<p class="wt_detail_sets">${esc(full.cooldown.filter((c) => c.done).map((c) => c.name).join(' · '))}</p>` : ''}
+        </div>` : ''}
         ${full.notes ? `<p class="wt_detail_notes">“${esc(full.notes)}”</p>` : ''}
         ${full.durationMin != null ? `<p class="wt_dim_text">Duration: ${fmtDuration(full.durationMin)}</p>` : ''}
         ${rideMetricsLine(full) ? `
@@ -2967,7 +3260,7 @@
         <div class="wt_sheet_head">
           <div>
             <h3 class="wt_sheet_title">${esc(name)}</h3>
-            <p class="wt_sheet_sub">${esc(demoPlaceLabel)} version · Illustrated guide</p>
+            <p class="wt_sheet_sub">${COOLDOWN_STRETCHES.some((c) => c.name === name) ? 'Illustrated guide' : `${esc(demoPlaceLabel)} version · Illustrated guide`}</p>
           </div>
           <button type="button" class="wt_cancel_btn" data-wt-action="close-guide" aria-label="Close demo for ${esc(name)}">✕ Close</button>
         </div>
@@ -3009,7 +3302,7 @@
 
   function render() {
     if (!root) return;
-    if (!draft) clearRestTimer();
+    if (!draft) { clearRestTimer(); clearCooldownTimer(); }
     // Returning from Settings to an already-Ready timer pulses the
     // frame once, same as the pill; capture before renderRestBar
     // consumes the request. Renders while Settings is open keep the
@@ -3111,6 +3404,7 @@
     confirmDeleteId = null;
     resetFitState();
     clearRestTimer();
+    clearCooldownTimer();
     savedFlash = false;
     return true;
   }
@@ -3296,6 +3590,34 @@
       case 'rest-dismiss':
         dismissRestBar();
         break;
+      case 'cooldown-toggle': {
+        const row = draft?.cooldown?.[Number(el.dataset.ci)];
+        if (!row) break;
+        row.done = !row.done;
+        // A manual check/uncheck overrides any timer on that row.
+        if (cooldownTimer && cooldownTimer.index === Number(el.dataset.ci)) clearCooldownTimer();
+        render();
+        break;
+      }
+      case 'cooldown-timer': {
+        const ci = Number(el.dataset.ci);
+        const row = draft?.cooldown?.[ci];
+        if (!row) break;
+        const t = cooldownTimer && cooldownTimer.index === ci ? cooldownTimer : null;
+        if (t && t.phase === 'running') {
+          // Tap while counting stops that stretch's timer; the
+          // check-off is untouched either way.
+          clearCooldownTimer();
+        } else if (t && t.phase === 'switch') {
+          startCooldownSide(ci, 2);
+        } else {
+          // Idle, or redoing a finished stretch: (re)start side 1.
+          if (t && t.phase === 'done') row.done = false;
+          startCooldownSide(ci, 1);
+        }
+        render();
+        break;
+      }
       case 'bump': {
         const set = draft.exercises[ei]?.sets[si];
         if (!set) break;
@@ -3346,6 +3668,7 @@
           draftError = '';
           resetFitState();
           clearRestTimer();
+          clearCooldownTimer();
           savedFlash = false;
           render();
         }
@@ -3526,6 +3849,15 @@
             }
             tickRestTimer();
           }
+          // Same return repaint for a cool-down stretch timer: time
+          // away counts (endsAt), expiry while away lands in the
+          // Switch sides / Done state on return.
+          if (!shellView.hidden && cooldownTimer && draft) {
+            if (cooldownInterval == null && cooldownTimer.phase === 'running' && Date.now() < cooldownTimer.endsAt) {
+              cooldownInterval = window.setInterval(tickCooldownTimer, 250);
+            }
+            tickCooldownTimer();
+          }
         }).observe(shellView, { attributes: true, attributeFilter: ['hidden'] });
       }
     }
@@ -3601,6 +3933,9 @@
     DEFAULT_REST_SECONDS,
     loadRestSeconds,
     saveRestSeconds,
+    COOLDOWN_SECONDS,
+    COOLDOWN_STRETCHES,
+    cooldownSummary,
     renderApp: render,
   };
 

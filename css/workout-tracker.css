@@ -259,6 +259,39 @@
 .workout_tracker_app .wt_feeling { grid-column: span 3; min-height: 2.75rem; border: 1px solid var(--wt-border); background: var(--wt-surface); color: var(--wt-text); border-radius: 999px; padding: 0.375rem 0.25rem; font-size: 0.875rem; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .wt_feeling:nth-child(n+5) { grid-column: span 4; }
 .workout_tracker_app .wt_feeling--active { border-color: var(--wt-accent); background: var(--wt-accent); color: var(--wt-accent-ink); }
+/* Cool-down stretch block: a clearly separated card after the last
+   exercise. Each row is check circle + name/cue + fixed-30s timer
+   pill; amber while counting and green at Switch sides / Done, the
+   rest pill's language. The timer pill keeps a stable min-width so
+   the countdown never shifts the row. */
+.wt_cooldown { margin-top: 1.25rem; border: 1px solid var(--wt-border); background: var(--wt-surface); border-radius: 0.75rem; padding: 0.75rem 0.625rem; }
+.wt_cooldown_head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+.wt_cooldown_title { font-size: 1.5rem; font-weight: 600; text-transform: uppercase; line-height: 1.15; margin: 0; }
+.wt_cooldown_count { font-size: 0.875rem; font-weight: 700; color: var(--wt-dim); font-variant-numeric: tabular-nums; }
+.wt_cooldown_rows { display: flex; flex-direction: column; margin-top: 0.5rem; }
+.wt_cooldown_row { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem 0; border-top: 1px solid var(--wt-border); }
+.wt_cooldown_text { flex: 1; min-width: 0; }
+.wt_cooldown_name { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.125rem; font-weight: 600; text-transform: uppercase; line-height: 1.15; margin: 0; }
+.wt_cooldown_dur { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 0.75rem; font-weight: 600; text-transform: none; color: var(--wt-dim); white-space: nowrap; }
+.wt_cooldown_cue { font-size: 0.8125rem; line-height: 1.4; color: var(--wt-dim); margin: 0.125rem 0 0; }
+.wt_cooldown_timer { flex-shrink: 0; min-width: 5.25rem; min-height: 2.75rem; border: 2px solid var(--wt-border); border-radius: 999px; background: var(--wt-surface2); color: var(--wt-text); padding: 0.5rem 0.75rem; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 1.125rem; font-weight: 600; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.wt_cooldown_timer--running { background: var(--wt-accent); border-color: var(--wt-accent); color: var(--wt-accent-ink); }
+.wt_cooldown_timer--ready { background: var(--wt-good); border-color: var(--wt-good); color: #14211e; }
+:root[data-theme="light"] .wt_cooldown_timer--ready { color: #fffef9; }
+/* Ready pulse, same cadence as the rest pill: three pulses on
+   entering Switch sides / Done, then static; JS adds the class only
+   on that transition, so re-renders never replay it. */
+.wt_cooldown_timer--pulse { animation: wt_cooldown_pulse 0.55s ease-in-out 3; }
+@keyframes wt_cooldown_pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--wt-good) 0%, transparent); }
+  50% { transform: scale(1.07); box-shadow: 0 0 20px 4px color-mix(in srgb, var(--wt-good) 55%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wt_cooldown_timer--pulse { animation: none; }
+}
+/* History detail cool-down line, set off like the ride metrics. */
+.wt_cooldown_detail { margin-top: 0.75rem; border-top: 1px solid var(--wt-border); padding-top: 0.5rem; }
+.wt_cooldown_detail_line { font-size: 0.875rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: 0; }
 .wt_error { margin-top: 0.75rem; border: 1px solid var(--wt-danger); border-radius: 0.5rem; padding: 0.5rem 0.75rem; font-size: 0.875rem; color: var(--wt-danger); }
 .wt_fit_card { border: 1px solid var(--wt-border); background: var(--wt-surface); border-radius: 0.75rem; padding: 0.75rem; margin-top: 1rem; }
 .wt_fit_head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
