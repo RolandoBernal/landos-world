@@ -1302,4 +1302,128 @@ test.describe('Workout Tracker (LWWT)', () => {
     await sheet.getByRole('button', { name: /Close demo/ }).click();
     await expect(sheet).toHaveCount(0);
   });
+  test('cool-down block: fixed 30s timer, switch sides, check-off, History detail', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-23T10:00:00') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(page);
+    // A 3:00 rest setting must not move the fixed 30-second stretch timer.
+    await page.evaluate(() => window.localStorage.setItem('lando-world:workout-tracker:rest-seconds:v1', '180'));
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await page.clock.pauseAt(new Date('2026-12-23T10:05:00'));
+
+    const cooldown = root(page).locator('.wt_cooldown');
+    await expect(cooldown).toBeVisible();
+    await expect(cooldown).toContainText('Cool-down');
+    await expect(cooldown).toContainText('0/6');
+    for (const name of ['Standing quad stretch', 'Half-kneeling hip flexor', 'Standing hamstring', 'Figure-4 glute', 'Wall calf', 'Gentle chest opener']) {
+      await expect(cooldown).toContainText(name);
+    }
+    await expect(cooldown).toContainText('30 s / side');
+    await expect(cooldown).toContainText('no forcing the shoulders');
+
+    // Marking a set done starts the user's 3:00 rest, untouched by cool-down.
+    await root(page).getByRole('button', { name: 'Mark set 1 of Double kettlebell front squat done' }).click();
+    const bar = root(page).locator('[data-wt-rest]');
+    await expect(bar).toContainText('Rest 3:00');
+
+    // Per-side stretch: side 1 counts down from a fixed 0:30.
+    const quadTimer = cooldown.locator('[data-wt-cooldown-timer="0"]');
+    const quadCheck = cooldown.locator('[data-wt-cooldown-check="0"]');
+    await quadTimer.click();
+    await expect(quadTimer).toContainText('0:30');
+    await expect(quadTimer).toHaveClass(/wt_cooldown_timer--running/);
+    await expect(cooldown).toContainText('side 1 of 2');
+    await page.clock.fastForward(10_000);
+    await expect(quadTimer).toContainText('0:20');
+    await expect(bar).toContainText('Rest 2:50');
+
+    // Side 1 ends green in Switch sides, not checked off yet; the
+    // second tap starts side 2 (no seconds lost repositioning).
+    await page.clock.fastForward(20_000);
+    await expect(quadTimer).toContainText('Switch sides');
+    await expect(quadTimer).toHaveClass(/wt_cooldown_timer--ready/);
+    await expect(quadCheck).toHaveAttribute('aria-pressed', 'false');
+    await quadTimer.click();
+    await expect(quadTimer).toContainText('0:30');
+    await expect(cooldown).toContainText('side 2 of 2');
+    await page.clock.fastForward(30_000);
+    await expect(quadTimer).toContainText('✓ Done');
+    await expect(quadCheck).toHaveAttribute('aria-pressed', 'true');
+    await expect(cooldown).toContainText('1/6');
+
+    // Manual check-off works without the timer.
+    await cooldown.getByRole('button', { name: 'Mark Standing hamstring done' }).click();
+    await expect(cooldown).toContainText('2/6');
+
+    // The single-side chest opener finishes in one 30-second hold.
+    const chestTimer = cooldown.locator('[data-wt-cooldown-timer="5"]');
+    await chestTimer.click();
+    await expect(chestTimer).toContainText('0:30');
+    await page.clock.fastForward(30_000);
+    await expect(chestTimer).toContainText('✓ Done');
+    await expect(cooldown).toContainText('3/6');
+
+    // Saving with stretches unchecked works exactly as before; the
+    // History card tiles/meta carry no cool-down and sets are 1/17.
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    await page.clock.fastForward(1_000);
+    await expect(root(page).locator('.wt_tile_value', { hasText: '1/17' })).toBeVisible();
+    await expect(root(page)).not.toContainText('Cool-down 3/6');
+
+    // The detail page shows the compact cool-down result.
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await expect(root(page)).toContainText('Cool-down 3/6');
+    await expect(root(page)).toContainText('Standing quad stretch');
+    await expect(root(page)).toContainText('Gentle chest opener');
+
+    const stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    const session = JSON.parse(stored).sessions[0];
+    expect(session.cooldown).toHaveLength(6);
+    expect(session.cooldown.filter((c) => c.done)).toHaveLength(3);
+    expect(session.cooldown[0]).toEqual({ name: 'Standing quad stretch', seconds: 30, sides: 2, done: true });
+    expect(session.cooldown[5]).toEqual({ name: 'Gentle chest opener', seconds: 30, sides: 1, done: true });
+  });
+
+  test('saving without cool-down and editing a pre-cool-down session invent nothing', async ({ page }) => {
+    await openFresh(page);
+    // Bike and Free Ride loggers have no cool-down section.
+    await root(page).getByRole('button', { name: 'Start Bike 1 workout', exact: true }).click();
+    await expect(root(page).locator('.wt_cooldown')).toHaveCount(0);
+    await root(page).getByRole('button', { name: 'Cancel session' }).click();
+    await root(page).getByRole('button', { name: 'Start Free Ride', exact: true }).click();
+    await expect(root(page).locator('.wt_cooldown')).toHaveCount(0);
+    await root(page).getByRole('button', { name: 'Cancel session' }).click();
+
+    // Save a strength session with every stretch unchecked: no
+    // cooldown field is stored and History detail shows no line.
+    await root(page).getByRole('button', { name: 'Start Day A', exact: true }).click();
+    await expect(root(page).locator('.wt_cooldown')).toBeVisible();
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    await expect(root(page).getByRole('button', { name: /Day A session/ }).first()).toBeVisible();
+    let stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    expect('cooldown' in JSON.parse(stored).sessions[0]).toBe(false);
+    await root(page).getByRole('button', { name: /Day A session/ }).first().click();
+    await expect(root(page)).not.toContainText('Cool-down');
+
+    // Editing that pre-cool-down session shows all six unchecked;
+    // saving an unrelated edit still stores no cooldown field.
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+    const cooldown = root(page).locator('.wt_cooldown');
+    await expect(cooldown).toContainText('0/6');
+    await root(page).getByLabel('Session notes').fill('Edited later.');
+    await root(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(root(page)).toContainText('Edited later.');
+    stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    expect('cooldown' in JSON.parse(stored).sessions[0]).toBe(false);
+
+    // Checking one stretch during an edit records exactly that.
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+    await cooldown.getByRole('button', { name: 'Mark Wall calf done' }).click();
+    await root(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(root(page)).toContainText('Cool-down 1/6');
+    stored = await page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+    const session = JSON.parse(stored).sessions[0];
+    expect(session.cooldown.filter((c) => c.done).map((c) => c.name)).toEqual(['Wall calf']);
+  });
+
 });

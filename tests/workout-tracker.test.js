@@ -926,3 +926,91 @@ test('templates are the kettlebell-forward home program, bikes untouched', () =>
   assert.equal(app.prescriptionFor('circuit', 1, 'C', 'Kettlebell swing', tplC.exercises[0]).sets, 3);
   assert.equal(app.prescriptionFor('circuit', 4, 'C', 'Kettlebell swing', tplC.exercises[0]).label, '2 easy rounds × 10–12');
 });
+
+test('cool-down is the six cuff-safe stretches at a fixed 30 seconds', () => {
+  const app = loadModule();
+  assert.equal(app.COOLDOWN_SECONDS, 30);
+  assert.deepEqual(
+    [...app.COOLDOWN_STRETCHES.map((s) => [s.name, s.sides])],
+    [
+      ['Standing quad stretch', 2],
+      ['Half-kneeling hip flexor', 2],
+      ['Standing hamstring', 2],
+      ['Figure-4 glute', 2],
+      ['Wall calf', 2],
+      ['Gentle chest opener', 1],
+    ],
+  );
+  for (const s of app.COOLDOWN_STRETCHES) assert.ok(s.cue.length > 10, s.name);
+});
+
+const cooldownRows = (doneCount) => [
+  { name: 'Standing quad stretch', seconds: 30, sides: 2, done: doneCount > 0 },
+  { name: 'Half-kneeling hip flexor', seconds: 30, sides: 2, done: doneCount > 1 },
+  { name: 'Standing hamstring', seconds: 30, sides: 2, done: doneCount > 2 },
+  { name: 'Figure-4 glute', seconds: 30, sides: 2, done: doneCount > 3 },
+  { name: 'Wall calf', seconds: 30, sides: 2, done: doneCount > 4 },
+  { name: 'Gentle chest opener', seconds: 30, sides: 1, done: doneCount > 5 },
+];
+
+test('cool-down validation: absent is fine, malformed or ride-carried rejects', () => {
+  const app = loadModule();
+  assert.equal(app.validateSession(makeSession()), null);
+  assert.equal(app.validateSession(makeSession({ cooldown: cooldownRows(5) })), null);
+  assert.equal(app.validateSession(makeSession({ cooldown: cooldownRows(0) })), null);
+  assert.match(app.validateSession(makeSession({ template: 'Bike1', bikeTag: 'FTP1', cooldown: cooldownRows(6) })), /cool-down on a non-strength/);
+  assert.match(app.validateSession(makeSession({ cooldown: [] })), /invalid cool-down/);
+  assert.match(app.validateSession(makeSession({ cooldown: [{ name: 'X', seconds: 0, sides: 2, done: true }] })), /invalid seconds/);
+  assert.match(app.validateSession(makeSession({ cooldown: [{ name: 'X', seconds: 30, sides: 3, done: true }] })), /invalid sides/);
+  assert.match(app.validateSession(makeSession({ cooldown: [{ name: 'X', seconds: 30, sides: 2, done: 'yes' }] })), /done flag/);
+  assert.match(app.validateSession(makeSession({ cooldown: [{ name: '', seconds: 30, sides: 2, done: true }] })), /invalid name/);
+});
+
+test('cool-down never counts toward sets, volume, Progress or This Week', () => {
+  const app = loadModule();
+  const plain = makeSession();
+  const cooled = makeSession({ cooldown: cooldownRows(6) });
+  assert.deepEqual(app.summarizeSession(cooled).doneSets, app.summarizeSession(plain).doneSets);
+  assert.deepEqual(app.summarizeSession(cooled).totalSets, app.summarizeSession(plain).totalSets);
+  assert.equal(app.summarizeSession(cooled).totalVolume, app.summarizeSession(plain).totalVolume);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(app.getProgressPoints([cooled], 'Barbell back squat'))),
+    JSON.parse(JSON.stringify(app.getProgressPoints([plain], 'Barbell back squat'))),
+  );
+  assert.ok(!app.listExerciseNames([cooled]).some((n) => /quad|hamstring|calf|glute|chest opener|hip flexor/i.test(n)));
+  assert.ok(!app.listWeightedExercises([cooled]).some((n) => /quad|hamstring|calf|glute|chest opener|hip flexor/i.test(n)));
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(app.getThisWeek([cooled], '2026-11-20'))),
+    JSON.parse(JSON.stringify(app.getThisWeek([plain], '2026-11-20'))),
+  );
+  assert.deepEqual({ ...app.cooldownSummary(cooled) }, { done: 6, total: 6 });
+  assert.deepEqual({ ...app.cooldownSummary(makeSession({ cooldown: cooldownRows(5) })) }, { done: 5, total: 6 });
+  assert.equal(app.cooldownSummary(plain), null);
+});
+
+test('old exports import unchanged; new cool-down exports round-trip', () => {
+  const app = loadModule();
+  // The pre-cool-down fixture still validates and imports, and no
+  // session gains a cooldown field.
+  const oldImport = app.prepareImport({ version: 1, sessions: [] }, fixture, { replace: true });
+  assert.equal(oldImport.ok, true);
+  for (const s of oldImport.data.sessions) assert.ok(!('cooldown' in s), `session ${s.id}`);
+
+  // A session with a cool-down record exports and re-imports intact,
+  // and the header set count still counts sets only.
+  const cooled = makeSession({ cooldown: cooldownRows(5) });
+  const exported = app.buildExport({ version: 1, sessions: [cooled] }, '2026-12-23T00:00:00.000Z');
+  assert.equal(exported.setCount, 1);
+  const reimported = app.prepareImport({ version: 1, sessions: [] }, JSON.parse(JSON.stringify(exported)), { replace: true });
+  assert.equal(reimported.ok, true);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(reimported.data.sessions[0].cooldown)),
+    cooldownRows(5),
+  );
+
+  // Stored pre-cool-down data loads as-is (no field invented).
+  const storage = createStorage({ [STORAGE_KEY]: JSON.stringify({ version: 1, sessions: [makeSession()] }) });
+  const loaded = app.loadState(storage);
+  assert.equal(loaded.status, 'ok');
+  assert.ok(!('cooldown' in loaded.data.sessions[0]));
+});
