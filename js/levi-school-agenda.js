@@ -1,6 +1,10 @@
 (() => {
   // LSA — Levi's School Agenda, Phase 3 views + Settings, Phase 3.1
   // retrieval: native HTTP in the iOS app, manual .docx import fallback.
+  // Phase 4A adds the guided Sunday review, a local review record per
+  // week, and per-device role gating — all on-device only. Family sync
+  // of the link + review status is Phase 4B and is not built here; the
+  // Sunday reminder is Phase 5 (see the §10 interface in init).
   //
   // My week / Today / History / Settings on top of the Phase 1 engine
   // (window.LandoLSA) and the Phase 2 settings: the agenda source link
@@ -9,8 +13,7 @@
   // user-entered configuration — it is never hardcoded here or anywhere
   // in this repo (spec §4/§8). Class selection defaults to everything
   // chosen and anything turned off stays listed with a visible count, so
-  // a subject never silently disappears (spec §6). Guided review and
-  // Sunday notifications are later phases and are not implemented here.
+  // a subject never silently disappears (spec §6).
   //
   // Retrieval (Phase 3.1): a browser fetch to the school link can be
   // refused even though the same link opens fine as a page navigation,
@@ -30,7 +33,10 @@
   // ---------------------------------------------------------- settings --
 
   function defaultSettings() {
-    return { version: 1, sourceUrl: '', classes: {} };
+    // role: 'levi' | 'parent' | null (unset). Unset behaves as the
+    // original full Settings, so no existing phone loses setup access
+    // before a parent configures it (Phase 4 spec §4).
+    return { version: 1, sourceUrl: '', classes: {}, role: null };
   }
 
   function normalizeClassChoice(value) {
@@ -53,6 +59,7 @@
     const settings = defaultSettings();
     if (!value || typeof value !== 'object') return settings;
     if (typeof value.sourceUrl === 'string') settings.sourceUrl = value.sourceUrl.trim();
+    if (value.role === 'levi' || value.role === 'parent') settings.role = value.role;
     if (value.classes && typeof value.classes === 'object') {
       Object.entries(value.classes).forEach(([key, choice]) => {
         const normalized = normalizeClassChoice(choice);
@@ -525,6 +532,232 @@
       }));
   }
 
+  // ------------------------------------------------- review records --
+  // Phase 4A: one local review record per week, keyed by the target
+  // week's Monday date (the label is display text only, so a teacher
+  // fixing the label resets nothing and a new Monday starts fresh).
+  // Records live only on this device; Phase 4B syncs this same shape.
+  // Done is monotonic: once reviewedAt is set, no revisit moves it.
+  const REVIEWS_KEY = 'lando-world:levi-school-agenda:reviews:v1';
+  const REVIEW_CONTENT_STATES = ['structured', 'source-order', 'cached'];
+
+  // Same rule as the engine's targetMondayFor, kept here so the review
+  // record logic is testable without the engine loaded: on Sunday or
+  // Saturday the review is about the coming Monday; Mon-Fri, that
+  // week's Monday.
+  function targetMondayFor(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    const local = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const day = local.getDay();
+    const delta = day === 0 ? 1 : day === 6 ? 2 : -(day - 1);
+    local.setDate(local.getDate() + delta);
+    return localIsoDate(local);
+  }
+
+  function normalizeReviewRecord(value, monday) {
+    if (!value || typeof value !== 'object' || !monday) return null;
+    const daysReviewed = WEEKDAYS.map((day) => day.id)
+      .filter((id) => Array.isArray(value.daysReviewed) && value.daysReviewed.includes(id));
+    return {
+      monday,
+      daysReviewed,
+      reviewedAt: typeof value.reviewedAt === 'string' && value.reviewedAt
+        ? value.reviewedAt : null,
+      contentState: REVIEW_CONTENT_STATES.includes(value.contentState)
+        ? value.contentState : null,
+      weekLabel: typeof value.weekLabel === 'string' ? value.weekLabel.slice(0, 200) : '',
+      recordedBy: ['levi', 'parent', 'unset'].includes(value.recordedBy)
+        ? value.recordedBy : null,
+      contentFingerprint: typeof value.contentFingerprint === 'string'
+        ? value.contentFingerprint : null,
+    };
+  }
+
+  function parseReviews(raw) {
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return {};
+      const reviews = {};
+      Object.entries(parsed).forEach(([monday, value]) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(monday)) return;
+        const record = normalizeReviewRecord(value, monday);
+        if (record) reviews[monday] = record;
+      });
+      return reviews;
+    } catch {
+      return {};
+    }
+  }
+
+  function emptyReviewRecord(monday, weekLabel = '') {
+    return {
+      monday,
+      daysReviewed: [],
+      reviewedAt: null,
+      contentState: null,
+      weekLabel: weekLabel || '',
+      recordedBy: null,
+      contentFingerprint: null,
+    };
+  }
+
+  function withDayReviewed(record, dayId) {
+    const next = normalizeReviewRecord(record, record?.monday)
+      || emptyReviewRecord(record?.monday);
+    if (WEEKDAYS.some((day) => day.id === dayId) && !next.daysReviewed.includes(dayId)) {
+      next.daysReviewed = WEEKDAYS.map((day) => day.id)
+        .filter((id) => id === dayId || next.daysReviewed.includes(id));
+    }
+    return next;
+  }
+
+  // Completing a review stamps Done exactly once. A revisit that
+  // finishes again keeps the original reviewedAt, content state,
+  // recordedBy, and fingerprint — the first Done is the record.
+  function completeReviewRecord(record, {
+    nowIso, contentState, recordedBy, weekLabel, contentFingerprint,
+  } = {}) {
+    const next = normalizeReviewRecord(record, record?.monday)
+      || emptyReviewRecord(record?.monday);
+    if (next.reviewedAt) return next;
+    next.reviewedAt = nowIso || new Date().toISOString();
+    next.contentState = REVIEW_CONTENT_STATES.includes(contentState)
+      ? contentState : 'structured';
+    next.recordedBy = ['levi', 'parent', 'unset'].includes(recordedBy)
+      ? recordedBy : 'unset';
+    if (weekLabel) next.weekLabel = String(weekLabel).slice(0, 200);
+    next.contentFingerprint = contentFingerprint || null;
+    return next;
+  }
+
+  function reviewProgress(record) {
+    const count = record?.daysReviewed?.length || 0;
+    return { count, total: WEEKDAYS.length, done: Boolean(record?.reviewedAt) };
+  }
+
+  // Whether the loaded agenda can support a review for the target
+  // week, and in what shape (Phase 4 spec §3/§6):
+  // - a structured week covering the target Monday: Mon-Fri day steps;
+  //   a cached target week records content state 'cached';
+  // - readable content with an uncertain boundary (no confident
+  //   Monday, or no class structure): one collapsed reading step in
+  //   document order, keyed on the target Monday, state 'source-order'
+  //   with the parent-visible warning — never a guessed week;
+  // - a stale/future week, unavailable content, or a wrong-source
+  //   cache: no review entry and no Done against unseen content.
+  function reviewPlan(outcome, targetMonday) {
+    const ineligible = (reason) => ({
+      eligible: false, reason, monday: targetMonday, contentState: null, collapsed: false,
+    });
+    if (!outcome || outcome.status === 'unavailable' || outcome.sourceMatches === false) {
+      return ineligible('unavailable');
+    }
+    const week = outcome.currentWeek;
+    if (week?.mondayIso) {
+      if (week.mondayIso !== targetMonday) {
+        return ineligible(week.mondayIso < targetMonday ? 'stale-week' : 'future-week');
+      }
+      const collapsed = !(week.subjects || []).length;
+      if (collapsed && !(outcome.sourceOrder || []).some((block) => block.text)) {
+        return ineligible('unavailable');
+      }
+      return {
+        eligible: true,
+        reason: collapsed ? 'source-order-readable'
+          : outcome.fromCache ? 'cached-target-week' : 'current-week',
+        monday: targetMonday,
+        collapsed,
+        contentState: collapsed ? 'source-order'
+          : outcome.fromCache ? 'cached'
+            : outcome.status === 'source-order' ? 'source-order' : 'structured',
+      };
+    }
+    // A non-Monday start (short week, holiday Monday) leaves mondayIso
+    // null but still carries the parsed range. Validate that range
+    // against the target week before the collapsed fallback, so a
+    // stale or future agenda can never be marked Done for the
+    // upcoming week. A range overlapping the target Mon-Fri (a Tue-Fri
+    // short week) stays eligible collapsed; a truly undated agenda
+    // (no range at all) keeps the spec'd collapsed treatment. Dates
+    // that are present but unusable cannot prove this is the target
+    // week, so they offer no review rather than a guessed one.
+    const rangeStart = week?.weekStartIso || null;
+    const rangeEnd = week?.weekEndIso || null;
+    if (rangeStart || rangeEnd) {
+      const validIso = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso || '')
+        && addDaysIso(iso, 0) === iso;
+      if ((rangeStart && !validIso(rangeStart))
+        || (rangeEnd && !validIso(rangeEnd))
+        || (rangeStart && rangeEnd && rangeEnd < rangeStart)) {
+        return ineligible('unavailable');
+      }
+      const effectiveStart = rangeStart || rangeEnd;
+      const effectiveEnd = rangeEnd || rangeStart;
+      if (effectiveEnd < targetMonday) return ineligible('stale-week');
+      if (effectiveStart > addDaysIso(targetMonday, 4)) {
+        return ineligible('future-week');
+      }
+    }
+    const readable = (outcome.sourceOrder || []).some((block) => block.text)
+      || (week?.subjects || []).length > 0;
+    if (!readable) return ineligible('unavailable');
+    return {
+      eligible: true,
+      reason: 'source-order-readable',
+      monday: targetMonday,
+      collapsed: true,
+      contentState: 'source-order',
+    };
+  }
+
+  // Announcements before the week heading: the engine parks them at
+  // the front of everythingElse with negative order, outside
+  // sourceOrder (which starts at the heading). The collapsed review
+  // must show them first, or Levi misses them entirely — the notes
+  // step is skipped in the collapsed flow. In-week everythingElse
+  // (order >= 0) already rides in sourceOrder, so it is not repeated.
+  function preambleBlocks(week) {
+    return (week?.everythingElse || [])
+      .filter((block) => block?.text
+        && typeof block.order === 'number' && block.order < 0)
+      .sort((a, b) => a.order - b.order);
+  }
+
+  // The guided steps in order: Mon-Fri days (or the one collapsed
+  // reading step), then teacher notes in one place, then the
+  // "Worth remembering" finale. Empty notes/finale steps are skipped,
+  // never shown empty and never claimed complete. In the collapsed
+  // flow the notes are already in the reading step, so they are not
+  // duplicated as their own step.
+  function reviewSteps(plan, { hasNotes = false, hasHighlights = false } = {}) {
+    if (!plan?.eligible) return [];
+    const steps = plan.collapsed
+      ? [{ kind: 'source' }]
+      : WEEKDAYS.map((day) => ({ kind: 'day', dayId: day.id, label: day.label }));
+    if (!plan.collapsed && hasNotes) steps.push({ kind: 'notes' });
+    if (hasHighlights) steps.push({ kind: 'finale' });
+    return steps;
+  }
+
+  // Non-cryptographic fingerprint of the agenda content a review was
+  // done against, so a mid-week teacher edit can be noticed honestly
+  // ("refreshed after Sunday review") without un-doing the review.
+  // The week label is excluded: fixing a label typo is not a content
+  // change and resets/nags nothing.
+  function contentFingerprintFor(outcome) {
+    const week = outcome?.currentWeek;
+    const source = week
+      ? JSON.stringify({ ...week, label: '', sourceOrder: undefined })
+      : JSON.stringify(outcome?.sourceOrder || []);
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < source.length; i += 1) {
+      hash ^= source.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  }
+
   // Subject icon/color treatment from the approved reference, keyed by
   // plain subject-name words. Presentation only.
   function subjectVisual(className) {
@@ -658,6 +891,16 @@
     let selectedDay = weekdayIdForDate(new Date()) || 'monday';
     let historyIndex = null;
     const expandedNotes = new Set();
+    // Phase 4A review state: local records keyed by target Monday.
+    let reviews = {};
+    try {
+      reviews = parseReviews(window.localStorage.getItem(REVIEWS_KEY));
+    } catch {
+      storageOk = false;
+    }
+    let reviewStepIndex = 0;
+    let showReviewSuccess = false;
+    let reviewSuccessTimer = null;
 
     function persist() {
       try {
@@ -669,6 +912,43 @@
         return false;
       }
     }
+
+    function persistReviews() {
+      try {
+        window.localStorage.setItem(REVIEWS_KEY, JSON.stringify(reviews));
+        storageOk = true;
+        return true;
+      } catch {
+        storageOk = false;
+        return false;
+      }
+    }
+
+    function targetMonday() {
+      return engine?.targetMondayFor
+        ? engine.targetMondayFor(new Date())
+        : targetMondayFor(new Date());
+    }
+
+    function currentPlan() {
+      return reviewPlan(outcome, targetMonday());
+    }
+
+    function currentRecord() {
+      return reviews[targetMonday()] || null;
+    }
+
+    // Phase 5 interface (spec §10): the reminder, when built, reads
+    // the target Monday, whether that week is Done, and the local
+    // record — all on-device, no network. Phase 4A builds no
+    // notification machinery.
+    window.LandoLSAReview = {
+      status: () => ({
+        targetMonday: targetMonday(),
+        done: Boolean(currentRecord()?.reviewedAt),
+        record: currentRecord(),
+      }),
+    };
 
     function subjects() {
       return usableSubjects(outcome);
@@ -798,11 +1078,14 @@
     }
 
     function downloadButton(className = 'lsa_btn lsa_btn--primary') {
-      if (!showPwaDownloadSteps()) return '';
+      // Downloading/importing is parent setup; Levi's phone never
+      // offers it (§4).
+      if (settings.role === 'levi' || !showPwaDownloadSteps()) return '';
       return `<a class="${className}" href="${escapeHtml(downloadUrlFor(settings.sourceUrl))}" target="_blank" rel="noopener noreferrer">${stepNumber(1)}<span>Download agenda file</span></a>`;
     }
 
     function importButton(className = 'lsa_btn', step = null) {
+      if (settings.role === 'levi') return '';
       return `<button type="button" class="${className}" data-lsa-action="import-agenda"${loading || importing ? ' disabled' : ''}>${stepNumber(step)}${icon('upload')}${importing ? 'Importing…' : 'Import agenda file (.docx)'}</button>`;
     }
 
@@ -811,7 +1094,7 @@
     }
 
     function recoveryActions() {
-      return useDownloadRecovery()
+      return useDownloadRecovery() && settings.role !== 'levi'
         ? downloadThenImportActions()
         : `${refreshButton()}${importButton()}${schoolAgendaLink()}`;
     }
@@ -951,7 +1234,7 @@
         + '<button type="button" class="lsa_textbtn" data-lsa-action="open-settings">Settings</button></p>';
     }
 
-    function subjectCardHtml(entry, weekdayId, weekKey) {
+    function subjectCardHtml(entry, weekdayId, weekKey, includeNotes = true) {
       const { subject, option } = entry;
       const visual = subjectVisual(option.className);
       const entries = subject.days?.[weekdayId] || [];
@@ -965,7 +1248,7 @@
       const notes = subject.teacherNotes || [];
       const unassigned = subject.unassignedRows || [];
       let notesHtml = '';
-      if (notes.length || unassigned.length) {
+      if (includeNotes && (notes.length || unassigned.length)) {
         const noteKey = `${weekKey}:${option.key}`;
         const expanded = expandedNotes.has(noteKey);
         const body = [
@@ -997,7 +1280,7 @@
         </article>`;
     }
 
-    function daySubjectsHtml(week, weekdayId, weekKey) {
+    function daySubjectsHtml(week, weekdayId, weekKey, includeNotes = true) {
       const { classes, chosen } = weekClasses(week, settings);
       if (!chosen.length) {
         if (!classes.length) {
@@ -1011,7 +1294,7 @@
           + 'nothing to show here. Turn Levi’s classes back on in Settings.</p>';
       }
       return `<div class="lsa_subjects">${chosen
-        .map((entry) => subjectCardHtml(entry, weekdayId, weekKey)).join('')}</div>`;
+        .map((entry) => subjectCardHtml(entry, weekdayId, weekKey, includeNotes)).join('')}</div>`;
     }
 
     // Fallback for content with no readable class heading (the parser's
@@ -1087,7 +1370,7 @@
       return html;
     }
 
-    function worthRememberingHtml(week) {
+    function worthRememberingHtml(week, bare = false) {
       const highlights = weekHighlights(engine, week, settings);
       if (!highlights.length) return '';
       const items = highlights.map((highlight) => {
@@ -1101,6 +1384,11 @@
             </span>
           </li>`;
       }).join('');
+      if (bare) {
+        return `
+          <p class="lsa_dim">Picked out by keyword from the teachers’ own words — not a complete list.</p>
+          <ul class="lsa_highlights">${items}</ul>`;
+      }
       return `
         <section class="lsa_card" aria-labelledby="lsa-worth-title">
           <div class="lsa_section_head"><h2 class="lsa_card_title" id="lsa-worth-title">Worth remembering</h2>${icon('flag')}</div>
@@ -1152,10 +1440,294 @@
       return [formatWeekRange(week), week.label].filter(Boolean).join(' · ');
     }
 
+    // ---------------------------------------------------- review UI --
+    // Phase 4A: the My week review card is the sole entry to the
+    // guided flow; Today shows a quiet status that taps through to
+    // My week. Parents read the same local record: reviewed/not, the
+    // time, partial progress, and any content-state warning.
+
+    function formatReviewedAt(iso) {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return '';
+      const day = date.toLocaleDateString(undefined, { weekday: 'long' });
+      const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      return `${day} ${time}`;
+    }
+
+    function reviewStatusText(record, forFlow = false) {
+      const { count, done } = reviewProgress(record);
+      if (done) {
+        const parentPhone = record.recordedBy === 'parent' ? ' on a parent phone' : '';
+        return `Reviewed ${formatReviewedAt(record.reviewedAt)}${parentPhone}.`;
+      }
+      if (count) return `${count} of 5 days reviewed.`;
+      // Inside the flow the count is the progress; on the parent
+      // status card the plain not-yet reads better.
+      return !forFlow && settings.role === 'parent' ? 'Not reviewed yet.' : '0 of 5 reviewed.';
+    }
+
+    function reviewWarningText(record, plan) {
+      const { done } = reviewProgress(record);
+      if (done && record.contentState === 'source-order') {
+        return 'Reviewed — the agenda format looked unusual this week.';
+      }
+      if (done && record.contentState === 'cached') {
+        return 'Reviewed from a saved copy on this device.';
+      }
+      if (!done && plan.collapsed) {
+        return 'This week’s agenda format looked unusual, so the review '
+          + 'reads everything in the teachers’ own order.';
+      }
+      return '';
+    }
+
+    // Mid-week teacher edits after Done: the status stands, with a
+    // quiet line and Revisit one tap away (spec §6). Content is
+    // compared by fingerprint so a plain refetch of the same agenda
+    // never claims a refresh happened.
+    function refreshedAfterReviewText(record) {
+      if (!record?.reviewedAt || !record.contentFingerprint) return '';
+      if (record.contentFingerprint === contentFingerprintFor(outcome)) return '';
+      const fetchedAt = outcome?.fetchedAt;
+      if (fetchedAt && fetchedAt > record.reviewedAt) {
+        return `Agenda refreshed ${formatFetchedAt(fetchedAt)}, after Sunday review.`;
+      }
+      return 'The agenda has changed since Sunday review.';
+    }
+
+    function reviewProgressBarHtml(record) {
+      const { count, done } = reviewProgress(record);
+      const percent = done ? 100 : Math.round((count / WEEKDAYS.length) * 100);
+      return `<div class="lsa_review_track" role="progressbar" aria-valuemin="0"
+        aria-valuemax="5" aria-valuenow="${done ? 5 : count}"
+        aria-label="${done ? 5 : count} of 5 days reviewed">
+        <span class="lsa_review_fill" style="width:${percent}%"></span></div>`;
+    }
+
+    function reviewCardHtml() {
+      const plan = currentPlan();
+      if (!plan.eligible) return '';
+      const record = currentRecord();
+      const { count, done } = reviewProgress(record);
+      const label = done ? 'Revisit my week'
+        : count ? `Continue review — ${count} of 5` : 'Review my week';
+      const warning = reviewWarningText(record, plan);
+      const refreshed = refreshedAfterReviewText(record);
+      return `
+        <section class="lsa_card lsa_review_card" aria-labelledby="lsa-review-title">
+          <p class="lsa_eyebrow">${icon('check')}Sunday review</p>
+          <h2 class="lsa_card_title" id="lsa-review-title">${done ? 'Sunday review done' : 'Review the week ahead'}</h2>
+          <p class="lsa_dim">${escapeHtml(reviewStatusText(record))}</p>
+          ${warning ? `<p class="lsa_dim">${escapeHtml(warning)}</p>` : ''}
+          ${refreshed ? `<p class="lsa_dim">${escapeHtml(refreshed)}</p>` : ''}
+          ${reviewProgressBarHtml(record)}
+          <div class="lsa_actions">
+            <button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="open-review">${escapeHtml(label)}</button>
+          </div>
+        </section>`;
+    }
+
+    function todayReviewStatusHtml() {
+      const plan = currentPlan();
+      const record = currentRecord();
+      if (!plan.eligible && !record) return '';
+      const { count, done } = reviewProgress(record);
+      const text = done ? `Sunday review done · ${reviewStatusText(record)}`
+        : count ? `Sunday review: ${count} of 5 days reviewed`
+          : 'Sunday review not done yet';
+      return `<button type="button" class="lsa_review_status" data-lsa-action="tab-week">
+        ${icon(done ? 'check' : 'clock')}<span>${escapeHtml(text)}</span>${icon('chevron')}
+      </button>`;
+    }
+
+    function reviewContentFlags(week) {
+      if (!week) return { hasNotes: false, hasHighlights: false };
+      const { chosen } = weekClasses(week, settings);
+      const hasNotes = chosen.some((entry) => entry.subject.teacherNotes.length
+        || entry.subject.unassignedRows.length)
+        || unnamedSubjects(week).some((subject) => subject.teacherNotes.length
+          || subject.unassignedRows.length)
+        || (week.intro || []).length > 0
+        || (week.everythingElse || []).length > 0;
+      return { hasNotes, hasHighlights: weekHighlights(engine, week, settings).length > 0 };
+    }
+
+    function currentReviewSteps() {
+      const plan = currentPlan();
+      return { plan, steps: reviewSteps(plan, reviewContentFlags(outcome?.currentWeek)) };
+    }
+
+    function dayStripHtml(record, currentDayId) {
+      const marked = new Set(record?.daysReviewed || []);
+      return `<div class="lsa_review_strip" aria-hidden="true">${WEEKDAYS.map((day) => `
+        <span class="lsa_review_day${marked.has(day.id) ? ' is-done' : ''}${day.id === currentDayId ? ' is-current' : ''}">
+          ${marked.has(day.id) ? '✓' : day.short}
+        </span>`).join('')}</div>`;
+    }
+
+    function unnamedDayHtml(week, weekdayId) {
+      const entries = unnamedSubjects(week)
+        .flatMap((subject) => subject.days?.[weekdayId] || []);
+      if (!entries.length) return '';
+      const body = entries.map((item) => `
+          ${item.label ? `<p class="lsa_entry_label">${escapeHtml(item.label)}</p>` : ''}
+          ${paragraphsHtml(item.paragraphs, item.text)}`).join('');
+      return `<div class="lsa_source_block"><h3 class="lsa_subject_name">More from the agenda</h3>${body}</div>`;
+    }
+
+    function reviewNotesHtml(week) {
+      const { chosen } = weekClasses(week, settings);
+      const blocks = [];
+      chosen.forEach((entry) => {
+        const notes = entry.subject.teacherNotes || [];
+        const unassigned = entry.subject.unassignedRows || [];
+        if (!notes.length && !unassigned.length) return;
+        const body = [
+          ...notes.map((note) => paragraphsHtml(note.paragraphs, note.text)),
+          ...unassigned.map((row) => row.cells
+            .filter((cell) => cell.text)
+            .map((cell) => paragraphsHtml(cell.paragraphs, cell.text))
+            .join('')),
+        ].join('');
+        blocks.push(`<div class="lsa_source_block"><h3 class="lsa_subject_name">${escapeHtml(entry.option.className)}</h3>${body}</div>`);
+      });
+      const unnamedNotes = unnamedSubjects(week)
+        .flatMap((subject) => subject.teacherNotes || []);
+      const unnamedRows = unnamedSubjects(week)
+        .flatMap((subject) => subject.unassignedRows || []);
+      if (unnamedNotes.length || unnamedRows.length) {
+        const body = [
+          ...unnamedNotes.map((note) => paragraphsHtml(note.paragraphs, note.text)),
+          ...unnamedRows.map((row) => row.cells
+            .filter((cell) => cell.text)
+            .map((cell) => paragraphsHtml(cell.paragraphs, cell.text))
+            .join('')),
+        ].join('');
+        blocks.push(`<div class="lsa_source_block"><h3 class="lsa_subject_name">More from the agenda</h3>${body}</div>`);
+      }
+      // School news rides along here so nothing in the agenda is
+      // skipped by the review.
+      const intro = week.intro || [];
+      if (intro.length) {
+        blocks.push(`<div class="lsa_source_block"><h3 class="lsa_subject_name">School news</h3>${
+          intro.map((item) => paragraphsHtml(item.paragraphs, item.text)).join('')}</div>`);
+      }
+      const rest = week.everythingElse || [];
+      if (rest.length) {
+        blocks.push(`<div class="lsa_source_block"><h3 class="lsa_subject_name">Everything from the teachers</h3>${
+          rest.map((block) => paragraphsHtml(block.paragraphs, block.text)).join('')}</div>`);
+      }
+      return blocks.join('');
+    }
+
+    function reviewSourceHtml(week) {
+      const blocks = (outcome.sourceOrder || []).filter((block) => block.text);
+      if (blocks.length) {
+        return [...preambleBlocks(week), ...blocks]
+          .map((block) => `<div class="lsa_source_block">${paragraphsHtml(block.paragraphs, block.text)}</div>`)
+          .join('');
+      }
+      if (!week) return '<p class="lsa_dim">Nothing readable was loaded.</p>';
+      // Undated week with class structure: everything, in document
+      // order as far as the parse recorded it, nothing dropped.
+      const parts = [];
+      (week.intro || []).forEach((item) => parts.push({ order: item.order, html: paragraphsHtml(item.paragraphs, item.text) }));
+      (week.subjects || []).forEach((subject) => {
+        const body = [
+          ...(subject.teacherNotes || []).map((note) => paragraphsHtml(note.paragraphs, note.text)),
+          ...WEEKDAYS.flatMap((day) => (subject.days?.[day.id] || []).map((item) => `
+            <p class="lsa_entry_label">${day.label}</p>
+            ${paragraphsHtml(item.paragraphs, item.text)}`)),
+          ...(subject.unassignedRows || []).map((row) => row.cells
+            .filter((cell) => cell.text)
+            .map((cell) => paragraphsHtml(cell.paragraphs, cell.text))
+            .join('')),
+        ].join('');
+        parts.push({
+          order: subject.order,
+          html: `<h3 class="lsa_subject_name">${escapeHtml(subject.name || 'More from the agenda')}</h3>${body}`,
+        });
+      });
+      (week.everythingElse || []).forEach((block) => parts.push({
+        order: block.order,
+        html: paragraphsHtml(block.paragraphs, block.text),
+      }));
+      return parts.sort((a, b) => (a.order || 0) - (b.order || 0))
+        .map((part) => `<div class="lsa_source_block">${part.html}</div>`)
+        .join('');
+    }
+
+    function reviewHtml() {
+      const { plan, steps } = currentReviewSteps();
+      const backRow = `<div class="lsa_review_nav">
+          <button type="button" class="lsa_textbtn" data-lsa-action="review-back">← Back</button>
+          <button type="button" class="lsa_textbtn" data-lsa-action="review-leave">Leave for now</button>
+        </div>`;
+      if (!plan.eligible || !steps.length) {
+        return `${backRow}
+          ${weekTitleHtml('Sunday review', 'No review to do', '')}
+          <section class="lsa_card">
+            <p class="lsa_dim">This agenda hasn’t been updated for next week yet,
+              so there is no review to mark done. Check My week or the original.</p>
+            <div class="lsa_actions">
+              <button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="tab-week">See My week</button>
+            </div>
+          </section>`;
+      }
+      const week = outcome.currentWeek;
+      const record = currentRecord();
+      const { done } = reviewProgress(record);
+      const index = Math.min(reviewStepIndex, steps.length - 1);
+      const step = steps[index];
+      const isLast = index === steps.length - 1;
+      let title;
+      let body = '';
+      let actionLabel;
+      if (step.kind === 'day') {
+        const day = weekDays(week).find((item) => item.id === step.dayId);
+        title = day?.iso
+          ? formatIsoDate(day.iso, { weekday: 'long', month: 'long', day: 'numeric' })
+          : step.label;
+        body = `${daySubjectsHtml(week, step.dayId, week.mondayIso || 'review', false)}
+          ${unnamedDayHtml(week, step.dayId)}
+          ${turnedOffHtml(week)}`;
+        actionLabel = done ? (isLast ? 'Finish revisit' : 'Next')
+          : `Mark ${step.label} reviewed`;
+      } else if (step.kind === 'source') {
+        title = 'Everything from the teachers';
+        body = `<p class="lsa_dim">This week’s agenda format looked unusual, so here it is
+            in the teachers’ own order. Read through it, then mark it reviewed.</p>
+          ${reviewSourceHtml(week)}
+          ${week ? turnedOffHtml(week) : ''}`;
+        actionLabel = done ? (isLast ? 'Finish revisit' : 'Next') : 'Mark as reviewed';
+      } else if (step.kind === 'notes') {
+        title = 'Teacher notes';
+        body = reviewNotesHtml(week);
+        actionLabel = isLast ? (done ? 'Finish revisit' : 'Finish review') : 'Next';
+      } else {
+        title = 'Worth remembering';
+        body = worthRememberingHtml(week, true);
+        actionLabel = done ? 'Finish revisit' : 'Finish review';
+      }
+      return `${backRow}
+        ${weekTitleHtml('Sunday review', title, done ? 'Revisiting — the original review time stands.' : '')}
+        <section class="lsa_card" aria-label="Sunday review step">
+          ${dayStripHtml(record, step.kind === 'day' ? step.dayId : null)}
+          ${reviewProgressBarHtml(record)}
+          <p class="lsa_dim">${escapeHtml(reviewStatusText(record, true))}</p>
+          ${body}
+          <div class="lsa_actions">
+            <button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="review-advance">${escapeHtml(actionLabel)}</button>
+          </div>
+        </section>`;
+    }
+
     function myWeekHtml() {
       const gate = stateCardHtml();
       if (gate) {
-        return `${weekTitleHtml('', 'Your week ahead', '')}${gate}`;
+        // A readable source-order agenda still gets its review entry
+        // above the gate card; stale/unavailable plans render no card.
+        return `${weekTitleHtml('', 'Your week ahead', '')}${reviewCardHtml()}${gate}`;
       }
       const current = state();
       const week = current.week;
@@ -1182,6 +1754,7 @@
       return `
         ${weekTitleHtml('', title, weekSubtitle(week))}
         ${freshnessBannerHtml()}
+        ${reviewCardHtml()}
         ${hero}
         ${weekBodyHtml(week, week.mondayIso || 'current')}`;
     }
@@ -1193,7 +1766,7 @@
       });
       const gate = stateCardHtml();
       if (gate) {
-        return `${weekTitleHtml('', 'Today', todayLabel)}${gate}`;
+        return `${weekTitleHtml('', 'Today', todayLabel)}${todayReviewStatusHtml()}${gate}`;
       }
       const week = state().week;
       const today = todayState(week, now);
@@ -1205,6 +1778,7 @@
         return `
           ${weekTitleHtml('', 'Today', todayLabel)}
           ${freshnessBannerHtml()}
+          ${todayReviewStatusHtml()}
           <section class="lsa_card">
             <h3 class="lsa_card_title">No school agenda for ${escapeHtml(weekendDay)}</h3>
             <p class="lsa_dim">The agenda covers Monday to Friday${range ? ` (${escapeHtml(range)})` : ''}. `
@@ -1222,6 +1796,7 @@
         return `
           ${weekTitleHtml('', 'Today', todayLabel)}
           ${freshnessBannerHtml()}
+          ${todayReviewStatusHtml()}
           <section class="lsa_card">
             <h3 class="lsa_card_title">No agenda for today</h3>
             <p class="lsa_dim">${escapeHtml(explanation)}</p>
@@ -1231,6 +1806,7 @@
       return `
         ${weekTitleHtml('', 'Today', [todayLabel, week.label].filter(Boolean).join(' · '))}
         ${freshnessBannerHtml()}
+        ${todayReviewStatusHtml()}
         <section class="lsa_card" aria-labelledby="lsa-today-title">
           <div class="lsa_section_head">
             <h3 class="lsa_card_title" id="lsa-today-title">Today’s classes</h3>
@@ -1331,7 +1907,35 @@
         </article>`;
     }
 
+    // Role is per device (spec §4): two tappable buttons, no dropdown,
+    // no PIN. The buttons stay visible on Levi's phone so a parent can
+    // always fix a wrongly-set phone — a guardrail, not security.
+    function roleSectionHtml() {
+      const button = (role, label) => `<button type="button"
+          class="lsa_role_btn${settings.role === role ? ' is-selected' : ''}"
+          data-lsa-action="set-role" data-lsa-role="${role}"
+          aria-pressed="${settings.role === role}">${label}</button>`;
+      return `
+        <section class="lsa_card" aria-labelledby="lsa-role-title">
+          <h2 class="lsa_card_title" id="lsa-role-title">This phone is</h2>
+          <p class="lsa_dim">On Levi’s phone, Settings keeps only “How LSA works” and this choice —
+            no agenda link or class setup to change by accident. A parent can
+            switch it back here anytime.</p>
+          <div class="lsa_role_options" role="group" aria-label="This phone is">
+            ${button('levi', 'Levi’s')}
+            ${button('parent', 'A parent’s')}
+          </div>
+          ${storageOk ? '' : '<p class="lsa_error">Settings could not be saved on this device. Changes apply until the app closes.</p>'}
+        </section>`;
+    }
+
     function settingsHtml() {
+      if (settings.role === 'levi') {
+        return `
+          ${weekTitleHtml('', 'Settings', 'Levi’s agenda on this phone.')}
+          <button type="button" class="lsa_btn lsa_how_btn" data-lsa-action="how-lsa-works">How LSA works</button>
+          ${roleSectionHtml()}`;
+      }
       const opts = options();
       const chosen = opts.filter((option) => option.selected).length;
       let classesBody;
@@ -1393,7 +1997,8 @@
           <p class="lsa_dim">Choose the classes that are Levi’s, with each teacher and period.
             Everything starts chosen, so nothing disappears by accident.</p>
           ${classesBody}
-        </section>`;
+        </section>
+        ${roleSectionHtml()}`;
     }
 
     // Settings is not a tab: it opens from the header gear (or a
@@ -1468,7 +2073,8 @@
       const body = tab === 'today' ? todayHtml()
         : tab === 'history' ? historyHtml()
           : tab === 'settings' ? settingsHtml()
-            : myWeekHtml();
+            : tab === 'review' ? reviewHtml()
+              : myWeekHtml();
       const shouldLockScroll = guidanceOpen
         && window.location.hash === '#/levi-school-agenda';
       if (shouldLockScroll && !guidanceScrollLocked) {
@@ -1497,7 +2103,14 @@
           <input type="file" id="lsa-import-file" class="lsa_file_input"
             accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             aria-label="Import agenda .docx file" tabindex="-1">
-          ${tab === 'settings' ? '' : `
+          ${showReviewSuccess ? `
+          <div class="lsa_success" data-lsa-action="dismiss-success" role="status" aria-label="Sunday review done">
+            <div class="lsa_success_card">
+              <span class="lsa_success_check" aria-hidden="true">${icon('check')}</span>
+              <p class="lsa_success_text">Sunday review done.</p>
+            </div>
+          </div>` : ''}
+          ${tab === 'settings' || tab === 'review' ? '' : `
           <div class="lsa_tabbar_shell">
             <nav class="lsa_tabbar" aria-label="Levi’s School Agenda">
               ${TABS.map((item) => `
@@ -1615,6 +2228,103 @@
       if (action === 'how-lsa-works') openGuidance('how-lsa-works');
       if (action === 'guidance-done') dismissGuidance();
       if (action === 'go-today') { tab = 'today'; setNotice(''); render(); }
+      if (action === 'set-role') {
+        const role = button.dataset.lsaRole;
+        if (role === 'levi' || role === 'parent') {
+          settings = { ...settings, role };
+          if (!persist()) setNotice('That change could not be saved on this device.', 'error');
+          else setNotice(role === 'levi'
+            ? 'This phone is set as Levi’s. Settings now keeps only the role choice.'
+            : 'This phone is set as a parent’s.');
+          render();
+        }
+      }
+      if (action === 'open-review') {
+        const { plan, steps } = currentReviewSteps();
+        if (!plan.eligible || !steps.length) return;
+        const record = currentRecord();
+        if (record?.reviewedAt) {
+          reviewStepIndex = 0;
+        } else {
+          // Resume at the first unmarked day, or past the days when
+          // they are all marked (left at notes/finale).
+          const marked = new Set(record?.daysReviewed || []);
+          const firstOpen = steps.findIndex((step) => step.kind === 'day'
+            && !marked.has(step.dayId));
+          reviewStepIndex = firstOpen === -1
+            ? Math.min(steps.findIndex((step) => step.kind !== 'day'), steps.length - 1)
+            : firstOpen;
+          if (reviewStepIndex < 0) reviewStepIndex = 0;
+        }
+        tab = 'review';
+        setNotice('');
+        render();
+        root.scrollIntoView({ block: 'start' });
+      }
+      if (action === 'review-back') {
+        if (reviewStepIndex > 0) reviewStepIndex -= 1;
+        else tab = 'week';
+        render();
+        root.scrollIntoView({ block: 'start' });
+      }
+      if (action === 'review-leave') {
+        tab = 'week';
+        render();
+        root.scrollIntoView({ block: 'start' });
+      }
+      if (action === 'dismiss-success') {
+        showReviewSuccess = false;
+        if (reviewSuccessTimer) clearTimeout(reviewSuccessTimer);
+        reviewSuccessTimer = null;
+        render();
+      }
+      if (action === 'review-advance') {
+        const { plan, steps } = currentReviewSteps();
+        // No Done against stale/unavailable content, ever: the flow
+        // only advances while the loaded agenda supports this review.
+        if (!plan.eligible || !steps.length) return;
+        const index = Math.min(reviewStepIndex, steps.length - 1);
+        const step = steps[index];
+        let record = reviews[plan.monday]
+          || emptyReviewRecord(plan.monday, outcome?.currentWeek?.label || '');
+        if (step.kind === 'day') record = withDayReviewed(record, step.dayId);
+        if (step.kind === 'source') {
+          WEEKDAYS.forEach((day) => { record = withDayReviewed(record, day.id); });
+        }
+        const isLast = index === steps.length - 1;
+        if (isLast) {
+          record = completeReviewRecord(record, {
+            nowIso: new Date().toISOString(),
+            contentState: plan.contentState,
+            recordedBy: settings.role || 'unset',
+            weekLabel: outcome?.currentWeek?.label || '',
+            contentFingerprint: contentFingerprintFor(outcome),
+          });
+        }
+        reviews = { ...reviews, [plan.monday]: record };
+        const saved = persistReviews();
+        if (isLast) {
+          tab = 'week';
+          reviewStepIndex = 0;
+          if (!saved) {
+            setNotice('The review could not be saved on this device.', 'error');
+          }
+          showReviewSuccess = true;
+          render();
+          root.scrollIntoView({ block: 'start' });
+          if (reviewSuccessTimer) clearTimeout(reviewSuccessTimer);
+          reviewSuccessTimer = setTimeout(() => {
+            showReviewSuccess = false;
+            reviewSuccessTimer = null;
+            render();
+          }, 2600);
+        } else {
+          if (!saved) setNotice('That mark could not be saved on this device.', 'error');
+          reviewStepIndex = index + 1;
+          render();
+          root.scrollIntoView({ block: 'start' });
+        }
+      }
       if (action === 'select-day') {
         selectedDay = button.dataset.lsaDay;
         render();
@@ -1732,6 +2442,11 @@
     });
 
     window.addEventListener('storage', (event) => {
+      if (event.key === REVIEWS_KEY) {
+        reviews = parseReviews(event.newValue);
+        render();
+        return;
+      }
       if (event.key === GUIDANCE_KEY) {
         guidanceSeen = event.newValue === '1';
         return;
@@ -1812,6 +2527,18 @@
     agendaState,
     weekHighlights,
     subjectVisual,
+    REVIEWS_KEY,
+    targetMondayFor,
+    normalizeReviewRecord,
+    parseReviews,
+    emptyReviewRecord,
+    withDayReviewed,
+    completeReviewRecord,
+    reviewProgress,
+    reviewPlan,
+    preambleBlocks,
+    reviewSteps,
+    contentFingerprintFor,
   };
   if (typeof window !== 'undefined') {
     window.LandoLSAApp = api;

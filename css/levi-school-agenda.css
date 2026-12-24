@@ -1029,6 +1029,162 @@
   color: var(--lsa-accent-soft-text);
 }
 
+/* Phase 4A guided review: card, progress, day strip, role choice,
+   success card. Existing tokens only, so every text/background pair
+   stays inside the contrast-checked palette. */
+.lsa_review_card .lsa_eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lsa_review_card .lsa_eyebrow .lsa_icon {
+  width: 16px;
+  height: 16px;
+}
+.lsa_review_track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--lsa-surface-2);
+  overflow: hidden;
+  margin-top: 14px;
+}
+.lsa_review_fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--lsa-accent);
+}
+.lsa_review_status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 50px;
+  margin-top: 16px;
+  border: 1px solid var(--lsa-border);
+  border-radius: 16px;
+  background: var(--lsa-surface);
+  box-shadow: var(--lsa-shadow);
+  color: var(--lsa-text);
+  padding: 10px 14px;
+  font-size: 14.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.lsa_review_status span { flex: 1; min-width: 0; }
+.lsa_review_status .lsa_icon {
+  width: 18px;
+  height: 18px;
+  color: var(--lsa-dim);
+}
+.lsa_review_nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+.lsa_review_strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
+  margin-bottom: 4px;
+}
+.lsa_review_day {
+  display: grid;
+  place-items: center;
+  min-height: 40px;
+  border: 1px solid var(--lsa-border);
+  border-radius: 12px;
+  background: var(--lsa-surface);
+  color: var(--lsa-dim);
+  font-size: 13px;
+  font-weight: 700;
+}
+.lsa_review_day.is-done {
+  border-color: var(--lsa-green-bg);
+  background: var(--lsa-green-bg);
+  color: var(--lsa-green);
+}
+.lsa_review_day.is-current {
+  border-color: var(--lsa-accent);
+  background: var(--lsa-accent);
+  color: var(--lsa-accent-ink);
+}
+.lsa_role_options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+.lsa_role_btn {
+  min-height: 50px;
+  border-radius: 999px;
+  border: 1px solid var(--lsa-border);
+  background: var(--lsa-surface);
+  color: var(--lsa-text);
+  padding: 10px 16px;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+.lsa_role_btn.is-selected {
+  border-color: var(--lsa-accent);
+  background: var(--lsa-accent);
+  color: var(--lsa-accent-ink);
+}
+.lsa_review_status:focus-visible,
+.lsa_role_btn:focus-visible {
+  outline: 3px solid var(--lsa-accent);
+  outline-offset: 2px;
+}
+/* House success card: dimmed screen, green check, no buttons,
+   self-dismissing (tap dismisses early). */
+.lsa_success {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgb(10 20 38 / 0.45);
+  padding: 24px;
+  box-sizing: border-box;
+}
+.lsa_success_card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  border-radius: 22px;
+  background: var(--lsa-surface);
+  box-shadow: var(--lsa-shadow);
+  padding: 28px 34px;
+  text-align: center;
+}
+.lsa_success_check {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--lsa-green-bg);
+  color: var(--lsa-green);
+}
+.lsa_success_check .lsa_icon {
+  width: 30px;
+  height: 30px;
+}
+.lsa_success_text {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--lsa-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .levi_school_agenda_view * {
     animation: none !important;

@@ -32,8 +32,10 @@ const engine = loadEngine();
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 test('settings parse/normalize: defaults, junk, and period bounds', () => {
-  assert.deepEqual(plain(app.parseSettings(null)), { version: 1, sourceUrl: '', classes: {} });
-  assert.deepEqual(plain(app.parseSettings('{nope')), { version: 1, sourceUrl: '', classes: {} });
+  assert.deepEqual(plain(app.parseSettings(null)),
+    { version: 1, sourceUrl: '', classes: {}, role: null });
+  assert.deepEqual(plain(app.parseSettings('{nope')),
+    { version: 1, sourceUrl: '', classes: {}, role: null });
   const parsed = app.parseSettings(JSON.stringify({
     version: 1,
     sourceUrl: '  https://example.com/agenda  ',
@@ -470,7 +472,7 @@ test('subject visuals key off plain subject words', () => {
   assert.equal(app.subjectVisual('Homeroom'), 'default');
 });
 
-test('Phase 3 surface: three tabs, Settings via gear, no review mechanics', () => {
+test('Phase 3/4A surface: three tabs, Settings via gear, guided review present', () => {
   const js = read('js/levi-school-agenda.js');
   for (const label of ['My week', 'Today', 'History']) {
     assert.ok(js.includes(`label: '${label}'`), `missing tab ${label}`);
@@ -480,10 +482,19 @@ test('Phase 3 surface: three tabs, Settings via gear, no review mechanics', () =
   assert.match(js, /data-lsa-action="open-settings" aria-label="Settings"/);
   assert.match(js, /data-lsa-action="settings-back">← Back</);
   for (const banned of [
-    'Review my week', 'reviewed', 'Sample agenda', 'Dec 17 demo',
+    'Sample agenda', 'Dec 17 demo',
     'Sample Middle School', 'Reset review', 'Weekly review', 'Ask Mom or Dad to check',
   ]) {
-    assert.ok(!js.includes(banned), `prototype/review text leaked: ${banned}`);
+    assert.ok(!js.includes(banned), `prototype text leaked: ${banned}`);
+  }
+  // Phase 4A guided review entry points and copy.
+  for (const present of [
+    'Review my week', 'Continue review', 'Revisit my week',
+    'Sunday review done.', 'Mark ${step.label} reviewed',
+    'Everything from the teachers', 'Teacher notes',
+    'This phone is', 'on a parent phone', 'days reviewed',
+  ]) {
+    assert.ok(js.includes(present), `review copy missing: ${present}`);
   }
   assert.match(js, /Worth remembering/);
   assert.match(js, /not a complete list/);
@@ -592,9 +603,9 @@ test('LSA floating pill nav matches LLT/TPC geometry in LSA tokens', () => {
   assert.match(tab[1], /color: var\(--lsa-dim\);/);
   // No scroll-hide: the pill never translates away on scroll.
   assert.ok(!/scroll-hidden|is-scroll/.test(css + js), 'no scroll-hide behavior');
-  // The shell does not render in Settings, so pill and veil hide
-  // together; Back is the visible exit.
-  assert.match(js, /tab === 'settings' \? '' : `/);
+  // The shell does not render in Settings or the guided review, so
+  // pill and veil hide together; Back is the visible exit.
+  assert.match(js, /tab === 'settings' \|\| tab === 'review' \? '' : `/);
   assert.ok(js.includes('lsa_tabbar_shell'), 'JS must render the pill inside the shell');
   // Bottom clearance clears pill (68px) + 12px offset + safe area.
   assert.match(css, /\.lsa_shell \{ padding-bottom: calc\(7rem \+ env\(safe-area-inset-bottom, 0px\)\); \}/);
@@ -752,4 +763,253 @@ test('native HTTP adapter: engine AbortSignal settles the request', async () => 
     (error) => error.name === 'AbortError',
   );
   assert.equal(calls, 1, 'pre-aborted signal never reaches the plugin');
+});
+
+// ------------------------------------------------ Phase 4A review --
+test('role: levi/parent persist in settings; junk and unset stay unset', () => {
+  assert.equal(app.parseSettings(JSON.stringify({ role: 'levi' })).role, 'levi');
+  assert.equal(app.parseSettings(JSON.stringify({ role: 'parent' })).role, 'parent');
+  assert.equal(app.parseSettings(JSON.stringify({ role: 'admin' })).role, null);
+  assert.equal(app.parseSettings(JSON.stringify({})).role, null);
+  // Role survives the class-choice round-trip untouched.
+  const withRole = { ...app.defaultSettings(), role: 'levi' };
+  assert.equal(app.withClassChoice(withRole, 'art', { selected: false }).role, 'levi');
+});
+
+test('target Monday matches the engine rule all week', () => {
+  // Sunday Dec 13 and Saturday Dec 19 are about Monday Dec 14 / 21;
+  // Mon-Fri are about their own Monday.
+  const cases = [
+    [new Date(2026, 11, 13), '2026-12-14'],
+    [new Date(2026, 11, 14), '2026-12-14'],
+    [new Date(2026, 11, 18), '2026-12-14'],
+    [new Date(2026, 11, 19), '2026-12-21'],
+    [new Date(2026, 11, 20), '2026-12-21'],
+  ];
+  for (const [date, monday] of cases) {
+    assert.equal(app.targetMondayFor(date), monday);
+    assert.equal(app.targetMondayFor(date), engine.targetMondayFor(date));
+  }
+});
+
+test('review record: partial marks persist, Done is monotonic, revisit never moves it', () => {
+  let record = app.emptyReviewRecord('2026-12-14', 'Weekly Agenda');
+  record = app.withDayReviewed(record, 'monday');
+  record = app.withDayReviewed(record, 'wednesday');
+  record = app.withDayReviewed(record, 'monday'); // duplicate mark is a no-op
+  record = app.withDayReviewed(record, 'saturday'); // not a school day
+  assert.deepEqual(plain(record.daysReviewed), ['monday', 'wednesday']);
+  assert.deepEqual(plain(app.reviewProgress(record)), { count: 2, total: 5, done: false });
+
+  // Storage round-trip keeps the partial record exactly.
+  const stored = app.parseReviews(JSON.stringify({ '2026-12-14': record }));
+  assert.deepEqual(plain(stored['2026-12-14'].daysReviewed), ['monday', 'wednesday']);
+  assert.equal(stored['2026-12-14'].reviewedAt, null);
+
+  const done = app.completeReviewRecord(record, {
+    nowIso: '2026-12-13T19:03:00.000Z',
+    contentState: 'cached',
+    recordedBy: 'parent',
+    weekLabel: 'Weekly Agenda',
+    contentFingerprint: 'abc12345',
+  });
+  assert.equal(done.reviewedAt, '2026-12-13T19:03:00.000Z');
+  assert.equal(done.contentState, 'cached');
+  assert.equal(done.recordedBy, 'parent');
+  assert.equal(app.reviewProgress(done).done, true);
+
+  // Finishing a revisit later changes nothing about the first Done.
+  const revisited = app.completeReviewRecord(done, {
+    nowIso: '2026-12-16T08:00:00.000Z',
+    contentState: 'structured',
+    recordedBy: 'levi',
+    weekLabel: 'Weekly Agenda (fixed label)',
+    contentFingerprint: 'different',
+  });
+  assert.deepEqual(plain(revisited), plain(done));
+
+  // Junk records and non-Monday keys are dropped, never crash.
+  assert.deepEqual(plain(app.parseReviews('{nope')), {});
+  assert.deepEqual(plain(app.parseReviews(JSON.stringify({ nope: record }))), {});
+  assert.equal(app.normalizeReviewRecord(null, '2026-12-14'), null);
+});
+
+test('week identity is the Monday: label-only edits reset nothing, new Monday is fresh', () => {
+  const done = app.completeReviewRecord(app.emptyReviewRecord('2026-12-14'), {
+    nowIso: '2026-12-13T19:03:00.000Z', contentState: 'structured', recordedBy: 'levi',
+  });
+  const reviews = app.parseReviews(JSON.stringify({ '2026-12-14': done }));
+  // Same Monday, whatever the label says now: the record stands.
+  assert.equal(reviews['2026-12-14'].reviewedAt, '2026-12-13T19:03:00.000Z');
+  // A new Monday has no record yet.
+  assert.equal(reviews['2026-12-21'], undefined);
+  // Fingerprint ignores the label but notices a content change.
+  const outcome = { currentWeek: syntheticWeek, sourceOrder: [] };
+  const relabeled = {
+    currentWeek: { ...syntheticWeek, label: 'Weekly Agenda Q2 Week 10' }, sourceOrder: [],
+  };
+  assert.equal(app.contentFingerprintFor(outcome), app.contentFingerprintFor(relabeled));
+  const edited = {
+    currentWeek: {
+      ...syntheticWeek,
+      intro: [{ text: 'Friday is a full day now.', paragraphs: [], order: 1 }],
+    },
+    sourceOrder: [],
+  };
+  assert.notEqual(app.contentFingerprintFor(outcome), app.contentFingerprintFor(edited));
+});
+
+test('review plan: structured/cached/source-order eligible; stale and unavailable never', () => {
+  const target = '2026-12-14';
+  const fresh = {
+    status: 'structured', sourceMatches: true, fromCache: false,
+    currentWeek: syntheticWeek, sourceOrder: [],
+  };
+  assert.deepEqual(plain(app.reviewPlan(fresh, target)), {
+    eligible: true, reason: 'current-week', monday: target,
+    collapsed: false, contentState: 'structured',
+  });
+  const cached = { ...fresh, fromCache: true };
+  assert.equal(app.reviewPlan(cached, target).contentState, 'cached');
+  assert.equal(app.reviewPlan(cached, target).eligible, true);
+
+  // Stale and future weeks offer no review and record no Done.
+  assert.equal(app.reviewPlan(fresh, '2026-12-21').eligible, false);
+  assert.equal(app.reviewPlan(fresh, '2026-12-21').reason, 'stale-week');
+  assert.equal(app.reviewPlan(fresh, '2026-12-07').reason, 'future-week');
+  assert.equal(app.reviewPlan({ status: 'unavailable' }, target).eligible, false);
+  assert.equal(app.reviewPlan({ ...fresh, sourceMatches: false }, target).eligible, false);
+  assert.equal(app.reviewPlan(null, target).eligible, false);
+
+  // Readable source-order text with no week: collapsed, keyed on the
+  // target Monday, warning state attached.
+  const sourceOrder = {
+    status: 'source-order', sourceMatches: true, fromCache: false,
+    currentWeek: null, sourceOrder: [{ kind: 'paragraph', text: 'Quiz Friday.' }],
+  };
+  assert.deepEqual(plain(app.reviewPlan(sourceOrder, target)), {
+    eligible: true, reason: 'source-order-readable', monday: target,
+    collapsed: true, contentState: 'source-order',
+  });
+  // Undated week with subjects: same collapsed treatment, never a
+  // guessed Monday presented as verified.
+  const undated = {
+    ...fresh, currentWeek: { ...syntheticWeek, mondayIso: null, fridayIso: null },
+  };
+  const undatedPlan = app.reviewPlan(undated, target);
+  assert.equal(undatedPlan.eligible, true);
+  assert.equal(undatedPlan.collapsed, true);
+  assert.equal(undatedPlan.contentState, 'source-order');
+  assert.equal(undatedPlan.monday, target);
+  // Nothing readable at all: no review.
+  assert.equal(app.reviewPlan(
+    { status: 'source-order', sourceMatches: true, currentWeek: null, sourceOrder: [] },
+    target,
+  ).eligible, false);
+
+  // Non-Monday start: mondayIso is null but the parsed range is known,
+  // so it is validated against the target week (2026-12-14..18) before
+  // the collapsed fallback. A stale Tue-Fri agenda (Dec 8-11) and a
+  // future Tue-Fri agenda (Dec 22-25) offer no review and no Done for
+  // the upcoming week.
+  const nonMonday = (weekStartIso, weekEndIso) => ({
+    ...fresh,
+    currentWeek: {
+      ...syntheticWeek, mondayIso: null, fridayIso: null,
+      weekStartIso, weekEndIso, warnings: ['week-start-not-monday'],
+    },
+    sourceOrder: [{ kind: 'paragraph', text: 'Quiz Friday.' }],
+  });
+  const stale = app.reviewPlan(nonMonday('2026-12-08', '2026-12-11'), target);
+  assert.equal(stale.eligible, false);
+  assert.equal(stale.reason, 'stale-week');
+  const future = app.reviewPlan(nonMonday('2026-12-22', '2026-12-25'), target);
+  assert.equal(future.eligible, false);
+  assert.equal(future.reason, 'future-week');
+  // A Tue-Fri short week overlapping the target week stays eligible,
+  // collapsed, with the warning state.
+  const shortWeek = app.reviewPlan(nonMonday('2026-12-15', '2026-12-18'), target);
+  assert.equal(shortWeek.eligible, true);
+  assert.equal(shortWeek.collapsed, true);
+  assert.equal(shortWeek.contentState, 'source-order');
+  assert.equal(shortWeek.monday, target);
+  // Dates present but unusable cannot prove this is the target week.
+  assert.equal(app.reviewPlan(nonMonday('2026-12-18', '2026-12-15'), target).eligible, false);
+  assert.equal(app.reviewPlan(nonMonday('not-a-date', '2026-12-18'), target).eligible, false);
+});
+
+test('preamble: announcements before the week heading lead the collapsed review', () => {
+  const week = {
+    ...syntheticWeek,
+    everythingElse: [
+      { kind: 'paragraph', text: 'In-week note.', paragraphs: [], order: 6 },
+      { kind: 'paragraph', text: 'Picture day is Thursday.', paragraphs: [], order: -1 },
+      { kind: 'paragraph', text: 'Book fair all week.', paragraphs: [], order: -2 },
+      { kind: 'paragraph', text: '', paragraphs: [], order: -3 },
+    ],
+  };
+  // Only the pre-heading blocks, in document order; in-week
+  // everythingElse already rides in sourceOrder and is not repeated.
+  assert.deepEqual(
+    plain(app.preambleBlocks(week).map((block) => block.text)),
+    ['Book fair all week.', 'Picture day is Thursday.'],
+  );
+  assert.deepEqual(plain(app.preambleBlocks(syntheticWeek)), []);
+  assert.deepEqual(plain(app.preambleBlocks(null)), []);
+});
+
+test('review steps: Mon-Fri, then notes, then finale; empty steps skipped', () => {
+  const plan = app.reviewPlan({
+    status: 'structured', sourceMatches: true, fromCache: false,
+    currentWeek: syntheticWeek, sourceOrder: [],
+  }, '2026-12-14');
+  assert.deepEqual(
+    plain(app.reviewSteps(plan, { hasNotes: true, hasHighlights: true })
+      .map((step) => step.kind)),
+    ['day', 'day', 'day', 'day', 'day', 'notes', 'finale'],
+  );
+  assert.deepEqual(
+    plain(app.reviewSteps(plan, { hasNotes: true, hasHighlights: true })
+      .slice(0, 5).map((step) => step.dayId)),
+    ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+  );
+  // No notes / no keyword match: steps skipped, never shown empty.
+  assert.deepEqual(
+    plain(app.reviewSteps(plan, { hasNotes: false, hasHighlights: false })
+      .map((step) => step.kind)),
+    ['day', 'day', 'day', 'day', 'day'],
+  );
+  assert.deepEqual(
+    plain(app.reviewSteps(plan, { hasNotes: false, hasHighlights: true })
+      .map((step) => step.kind)),
+    ['day', 'day', 'day', 'day', 'day', 'finale'],
+  );
+  // Collapsed: one reading step; notes are not duplicated, finale
+  // only where highlights are known.
+  const collapsed = { ...plan, collapsed: true, contentState: 'source-order' };
+  assert.deepEqual(
+    plain(app.reviewSteps(collapsed, { hasNotes: true, hasHighlights: false })
+      .map((step) => step.kind)),
+    ['source'],
+  );
+  assert.deepEqual(
+    plain(app.reviewSteps(collapsed, { hasNotes: true, hasHighlights: true })
+      .map((step) => step.kind)),
+    ['source', 'finale'],
+  );
+  assert.deepEqual(plain(app.reviewSteps({ eligible: false }, {})), []);
+});
+
+test('Phase 4A surface: local-only, no sync, Phase 5 interface exposed', () => {
+  const js = read('js/levi-school-agenda.js');
+  assert.match(js, /lando-world:levi-school-agenda:reviews:v1/);
+  assert.match(js, /window\.LandoLSAReview/);
+  // 4A is local-only: no Supabase, no sync machinery, no reminder.
+  assert.doesNotMatch(js, /createClient|lsa_reviews|lsa_family_settings/);
+  assert.doesNotMatch(js, /LocalNotifications|scheduleNotification/);
+  // Role gating hides link/class setup on Levi's phone; the role
+  // buttons themselves stay visible (guardrail, no PIN).
+  assert.match(js, /settings\.role === 'levi'/);
+  assert.match(js, /data-lsa-action="set-role"/);
+  assert.doesNotMatch(js, /<select/);
 });
