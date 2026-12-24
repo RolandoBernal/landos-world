@@ -1141,6 +1141,32 @@
   outline: 3px solid var(--lsa-accent);
   outline-offset: 2px;
 }
+/* Phase 4B link conflict: both links shown in full so a parent can
+   compare before choosing. Existing tokens only (text/dim on
+   surface-2 are contrast-checked pairs). */
+.lsa_sync_linkbox {
+  margin-top: 10px;
+  border: 1px solid var(--lsa-border);
+  border-radius: 14px;
+  background: var(--lsa-surface-2);
+  padding: 10px 14px;
+}
+.lsa_sync_linklabel {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--lsa-dim);
+}
+.lsa_sync_link {
+  display: block;
+  margin-top: 3px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--lsa-text);
+  overflow-wrap: anywhere;
+}
 /* House success card: dimmed screen, green check, no buttons,
    self-dismissing (tap dismisses early). */
 .lsa_success {

@@ -68,6 +68,7 @@ const PRECACHE_URLS = [
   './js/workout-tracker.js',
   './js/tire-pressure-calculator.js',
   './js/levi-school-agenda-engine.js',
+  './js/levi-school-agenda-sync.js',
   './js/levi-school-agenda.js',
   './violet-dineros/app.js',
   './violet-dineros/model.js',

@@ -1254,3 +1254,384 @@ test.describe("Levi's School Agenda (LSA) Phase 4A guided review", () => {
     await expect(root.getByRole('button', { name: 'Revisit my week' })).toBeVisible();
   });
 });
+
+// ------------------------------------------------ Phase 4B family sync --
+// Mocked Supabase (shared-client script route-stubbed, in-memory fake
+// persisted to localStorage so reloads keep the "cloud"), synthetic
+// data only — never the real agenda link or family account.
+const SYNC_KEY = 'lando-world:levi-school-agenda:sync:v1';
+const FAMILY_LINK = 'https://school.example.sharepoint.com/:w:/g/personal/example/family-agenda?e=synthetic';
+
+const LSA_SYNC_STUB = `(() => {
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const loadDb = () => JSON.parse(localStorage.getItem('fake-lsa-db')
+    || '{"lsa_family_settings":[],"lsa_reviews":[]}');
+  const saveDb = (db) => localStorage.setItem('fake-lsa-db', JSON.stringify(db));
+  const offline = () => localStorage.getItem('fake-lsa-offline') === '1';
+  window.__ensureCalls = 0;
+  const client = {
+    auth: {
+      async getSession() {
+        const id = localStorage.getItem('fake-lsa-session');
+        return { data: { session: id
+          ? { user: { id }, expires_at: Math.floor(Date.now() / 1000) + 3600 }
+          : null }, error: null };
+      },
+      async refreshSession() { return this.getSession(); },
+      async signOut() {
+        localStorage.removeItem('fake-lsa-session');
+        return { error: null };
+      },
+      onAuthStateChange() {
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
+    },
+    from(table) {
+      return {
+        select() {
+          const filters = [];
+          let orderColumn = null;
+          let range = null;
+          const query = {
+            eq(c, v) { filters.push([c, v]); return query; },
+            order(c) { orderColumn = c; return query; },
+            range(f, t) { range = [f, t]; return query; },
+            then(resolve, reject) {
+              if (offline()) {
+                return Promise.resolve({
+                  data: null, error: { code: '', message: 'Failed to fetch' },
+                }).then(resolve, reject);
+              }
+              const db = loadDb();
+              let rows = (db[table] || [])
+                .filter((r) => filters.every(([c, v]) => r[c] === v)).map(clone);
+              if (orderColumn) {
+                rows.sort((a, b) => String(a[orderColumn]).localeCompare(String(b[orderColumn])));
+              }
+              if (range) rows = rows.slice(range[0], range[1] + 1);
+              return Promise.resolve({ data: rows, error: null }).then(resolve, reject);
+            },
+          };
+          return query;
+        },
+        async insert(row) {
+          if (offline()) return { data: null, error: { code: '', message: 'Failed to fetch' } };
+          const db = loadDb();
+          db[table] = db[table] || [];
+          const duplicate = db[table].some((r) => r.user_id === row.user_id
+            && (table === 'lsa_family_settings' || r.monday_date === row.monday_date));
+          if (duplicate) {
+            return { data: null, error: { code: '23505', message: 'duplicate key value' } };
+          }
+          db[table].push(clone(row));
+          saveDb(db);
+          return { data: null, error: null };
+        },
+      };
+    },
+    async rpc(name, params) {
+      if (offline()) return { data: null, error: { code: '', message: 'Failed to fetch' } };
+      const table = name.includes('family_settings')
+        ? 'lsa_family_settings' : 'lsa_reviews';
+      const db = loadDb();
+      const row = (db[table] || []).find((r) => r.user_id === 'family-user'
+        && (table === 'lsa_family_settings' || r.monday_date === params.p_monday_date));
+      if (!row || row.version !== params.p_expected_version) {
+        return { data: null, error: null };
+      }
+      for (const [k, v] of Object.entries(params)) {
+        if (k.startsWith('p_') && !['p_expected_version', 'p_monday_date'].includes(k)) {
+          row[k.slice(2)] = clone(v);
+        }
+      }
+      row.version += 1;
+      saveDb(db);
+      return { data: clone(row), error: null };
+    },
+  };
+  window.__fakeLsaDb = loadDb;
+  globalThis.LandoSupabaseClient = {
+    getConfig: () => ({
+      url: 'https://fake.supabase.co', publishableKey: 'fake-key', configured: true,
+    }),
+    ensureClient: async () => { window.__ensureCalls += 1; return client; },
+  };
+})();`;
+
+function syncDoc(enabled) {
+  return {
+    schemaVersion: 1,
+    enabled,
+    accountId: enabled ? 'family-user' : null,
+    link: { version: 0, syncedUrl: null, pendingUrl: null, conflict: null },
+    reviews: {},
+    lastSyncedAt: null,
+    lastError: null,
+  };
+}
+
+async function seedSync(page, {
+  role = 'parent', link = SOURCE_URL, reviews = null, enabled = false,
+  db = null, signedIn = true, offline = false,
+} = {}) {
+  const monday = targetMondayIso();
+  await mockWeather(page);
+  await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
+    status: 500, body: 'synthetic failure',
+  }));
+  await page.route('**/js/landos-world-supabase-client.js*', (route) => route.fulfill({
+    contentType: 'text/javascript', body: LSA_SYNC_STUB,
+  }));
+  const cachedWeek = reviewWeek(monday);
+  await page.goto('/#/');
+  await page.evaluate((seed) => {
+    window.localStorage.setItem(seed.settingsKey, JSON.stringify({
+      version: 1, sourceUrl: seed.link, classes: {}, role: seed.role,
+    }));
+    window.localStorage.setItem(seed.cacheKey, JSON.stringify({
+      version: 1,
+      fetchedAt: new Date().toISOString(),
+      sourceFingerprint: window.LandoLSA.sourceFingerprint(
+        window.LandoLSAApp.downloadUrlFor(seed.sourceUrl),
+      ),
+      result: {
+        status: 'structured', boundary: 'confident', warnings: [],
+        weeks: [seed.cachedWeek], currentWeek: seed.cachedWeek,
+        sourceOrder: [], error: null,
+      },
+    }));
+    if (seed.reviews) {
+      window.localStorage.setItem(seed.reviewsKey, JSON.stringify(seed.reviews));
+    } else {
+      window.localStorage.removeItem(seed.reviewsKey);
+    }
+    window.localStorage.setItem(seed.syncKey, JSON.stringify(seed.doc));
+    window.localStorage.setItem('fake-lsa-db', JSON.stringify(
+      seed.db || { lsa_family_settings: [], lsa_reviews: [] },
+    ));
+    if (seed.signedIn) window.localStorage.setItem('fake-lsa-session', 'family-user');
+    else window.localStorage.removeItem('fake-lsa-session');
+    if (seed.offline) window.localStorage.setItem('fake-lsa-offline', '1');
+    else window.localStorage.removeItem('fake-lsa-offline');
+  }, {
+    settingsKey: SETTINGS_KEY, cacheKey: CACHE_KEY, reviewsKey: REVIEWS_KEY,
+    syncKey: SYNC_KEY, sourceUrl: SOURCE_URL, link, role, reviews,
+    doc: syncDoc(enabled), db, signedIn, offline, cachedWeek,
+  });
+  await page.goto('/#/levi-school-agenda');
+  await page.reload();
+  return monday;
+}
+
+const fakeDb = (page) => page.evaluate(() => window.__fakeLsaDb());
+const reviewRow = (monday, overrides = {}) => ({
+  user_id: 'family-user',
+  monday_date: monday,
+  days_reviewed: ['monday', 'tuesday', 'wednesday'],
+  reviewed_at: null,
+  content_state: null,
+  week_label: 'Weekly Agenda — synthetic',
+  recorded_by: null,
+  version: 1,
+  ...overrides,
+});
+
+test.describe("Levi's School Agenda (LSA) Phase 4B family sync", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript((key) => {
+      window.localStorage.setItem(key, '1');
+    }, GUIDANCE_KEY);
+  });
+
+  test('sync off: no Supabase calls from LSA, review queues locally', async ({ page }) => {
+    await seedSync(page, { role: 'levi', enabled: false });
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root.getByRole('button', { name: 'Review my week' })).toBeVisible();
+    const callsBefore = await page.evaluate(() => window.__ensureCalls);
+
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    await root.getByRole('button', { name: 'Mark Monday reviewed' }).click();
+    await root.getByRole('button', { name: 'Leave for now' }).click();
+    await expect(root).toContainText('1 of 5 days reviewed.');
+    await expect(root).not.toContainText('Waiting to sync');
+
+    expect(await page.evaluate(() => window.__ensureCalls)).toBe(callsBefore);
+    expect(await fakeDb(page)).toEqual({ lsa_family_settings: [], lsa_reviews: [] });
+    const doc = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)),
+      SYNC_KEY);
+    expect(doc.enabled).toBe(false);
+    expect(Object.values(doc.reviews)).toEqual([{ version: 0, dirty: true }]);
+  });
+
+  test('turning sync on seeds the link and pushes queued status; partial marks push', async ({ page }) => {
+    const monday = targetMondayIso();
+    await seedSync(page, {
+      role: 'parent',
+      enabled: false,
+      reviews: {
+        [monday]: {
+          monday, daysReviewed: ['monday', 'tuesday', 'wednesday'],
+          reviewedAt: null, contentState: null, weekLabel: '',
+          recordedBy: null, contentFingerprint: null,
+        },
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.getByRole('heading', { name: 'Family sync' })).toBeVisible();
+    await expect(root).toContainText('Off on this phone');
+    await expect(root).toContainText('The agenda itself is never uploaded');
+    const syncGroup = root.getByRole('group', { name: 'Family sync' });
+    await expect(syncGroup.getByRole('button', { name: 'Off', exact: true }))
+      .toHaveAttribute('aria-pressed', 'true');
+    await syncGroup.getByRole('button', { name: 'On', exact: true }).click();
+    await expect(root).toContainText('Family sync is on.');
+    await expect(root).toContainText('On · Last synced');
+
+    await expect.poll(async () => (await fakeDb(page)).lsa_family_settings.length).toBe(1);
+    let db = await fakeDb(page);
+    expect(db.lsa_family_settings[0].source_url).toBe(SOURCE_URL);
+    expect(db.lsa_reviews[0].days_reviewed).toEqual(['monday', 'tuesday', 'wednesday']);
+    expect(db.lsa_reviews[0].reviewed_at).toBeNull();
+
+    // Another partial mark pushes without waiting for Done.
+    await root.getByRole('button', { name: '← Back' }).click();
+    await root.getByRole('button', { name: 'Continue review — 3 of 5' }).click();
+    await root.getByRole('button', { name: 'Mark Thursday reviewed' }).click();
+    await expect.poll(async () => (await fakeDb(page)).lsa_reviews[0].days_reviewed.length)
+      .toBe(4);
+    db = await fakeDb(page);
+    expect(db.lsa_reviews[0].days_reviewed)
+      .toEqual(['monday', 'tuesday', 'wednesday', 'thursday']);
+  });
+
+  test('parent phone pulls partial progress, then Done, on open', async ({ page }) => {
+    const monday = targetMondayIso();
+    await seedSync(page, {
+      role: 'parent',
+      enabled: true,
+      db: {
+        lsa_family_settings: [{
+          user_id: 'family-user', source_url: SOURCE_URL, version: 1,
+          updated_by: 'parent',
+        }],
+        lsa_reviews: [reviewRow(monday)],
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('3 of 5 days reviewed.');
+
+    // Levi finishes on his phone (family copy moves); reopening pulls it.
+    await page.evaluate((mondayIso) => {
+      const db = JSON.parse(window.localStorage.getItem('fake-lsa-db'));
+      const row = db.lsa_reviews.find((r) => r.monday_date === mondayIso);
+      row.days_reviewed = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+      row.reviewed_at = new Date().toISOString();
+      row.content_state = 'structured';
+      row.recorded_by = 'parent';
+      row.version += 1;
+      window.localStorage.setItem('fake-lsa-db', JSON.stringify(db));
+    }, monday);
+    await page.reload();
+    await expect(root).toContainText('Sunday review done');
+    await expect(root).toContainText('on a parent phone');
+  });
+
+  test('toggle on with differing links shows both; choosing family replaces local', async ({ page }) => {
+    await seedSync(page, {
+      role: 'parent',
+      enabled: false,
+      db: {
+        lsa_family_settings: [{
+          user_id: 'family-user', source_url: FAMILY_LINK, version: 3,
+          updated_by: 'parent',
+        }],
+        lsa_reviews: [],
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await root.getByRole('group', { name: 'Family sync' })
+      .getByRole('button', { name: 'On', exact: true }).click();
+    await expect(root).toContainText('The agenda link was changed on another phone.');
+    await expect(root).toContainText(FAMILY_LINK);
+    await expect(root).toContainText(SOURCE_URL);
+    // Neither link was overwritten while the choice waits.
+    expect((await fakeDb(page)).lsa_family_settings[0].source_url).toBe(FAMILY_LINK);
+    await expect(root.getByLabel('School agenda link')).toHaveValue(SOURCE_URL);
+
+    await root.getByRole('button', { name: 'Use the family link' }).click();
+    await expect(root).toContainText('Using the family link on this phone.');
+    await expect(root.getByLabel('School agenda link')).toHaveValue(FAMILY_LINK);
+    await expect(root).not.toContainText('The agenda link was changed on another phone.');
+  });
+
+  test('signed out: honest copy, queue kept, Try again after sign-in pushes', async ({ page }) => {
+    const monday = targetMondayIso();
+    await seedSync(page, {
+      role: 'parent',
+      enabled: true,
+      signedIn: false,
+      reviews: {
+        [monday]: {
+          monday, daysReviewed: ['monday'],
+          reviewedAt: null, contentState: null, weekLabel: '',
+          recordedBy: null, contentFingerprint: null,
+        },
+      },
+    });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root).toContainText('isn’t signed in to the family account');
+    await expect(root).toContainText('Sign in in Lee Lee’s Tracker or Violet Dineros');
+    expect(await fakeDb(page)).toEqual({ lsa_family_settings: [], lsa_reviews: [] });
+
+    await page.evaluate(() => window.localStorage.setItem('fake-lsa-session', 'family-user'));
+    await root.getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(async () => (await fakeDb(page)).lsa_reviews.length).toBe(1);
+    await expect(root).toContainText('On · Last synced');
+  });
+
+  test('offline Done waits, then pushes when back online', async ({ page }) => {
+    await seedSync(page, { role: 'levi', enabled: true, offline: true });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+      await root.getByRole('button', { name: `Mark ${day} reviewed` }).click();
+    }
+    await root.getByRole('button', { name: 'Next' }).click();
+    await root.getByRole('button', { name: 'Finish review' }).click();
+    await expect(root).toContainText('Sunday review done.');
+    await expect(root).toContainText('Waiting to sync to family phones.');
+    expect((await fakeDb(page)).lsa_reviews).toEqual([]);
+
+    await page.evaluate(() => {
+      window.localStorage.removeItem('fake-lsa-offline');
+      window.dispatchEvent(new Event('online'));
+    });
+    await expect.poll(async () => (await fakeDb(page)).lsa_reviews.length).toBe(1);
+    const db = await fakeDb(page);
+    expect(db.lsa_reviews[0].reviewed_at).toBeTruthy();
+    expect(db.lsa_reviews[0].recorded_by).toBe('levi');
+    await expect(root).not.toContainText('Waiting to sync');
+  });
+
+  test('Levi setup sequence: sync on as parent, flip role, sync stays on', async ({ page }) => {
+    await seedSync(page, { role: 'parent', enabled: false });
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await root.getByRole('group', { name: 'Family sync' })
+      .getByRole('button', { name: 'On', exact: true }).click();
+    await expect(root).toContainText('On · Last synced');
+    await root.getByRole('button', { name: 'Levi’s', exact: true }).click();
+    await expect(root).toContainText('Family sync stays on.');
+    await expect(root.getByRole('heading', { name: 'Family sync' })).toHaveCount(0);
+    await expect(root.getByLabel('School agenda link')).toHaveCount(0);
+
+    await page.reload();
+    await root.getByRole('button', { name: 'Review my week' }).click();
+    await root.getByRole('button', { name: 'Mark Monday reviewed' }).click();
+    await expect.poll(async () => (await fakeDb(page)).lsa_reviews.length).toBe(1);
+    expect((await fakeDb(page)).lsa_reviews[0].days_reviewed).toEqual(['monday']);
+  });
+});
