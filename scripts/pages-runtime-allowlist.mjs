@@ -55,6 +55,7 @@ export const PAGES_RUNTIME_FILES = [
   'js/workout-tracker.js',
   'js/tire-pressure-calculator.js',
   'js/levi-school-agenda-engine.js',
+  'js/levi-school-agenda-sync.js',
   'js/levi-school-agenda.js',
   'js/pwa-manager.js',
   'js/road-bike-checklist.js',

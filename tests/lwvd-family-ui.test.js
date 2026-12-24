@@ -117,7 +117,7 @@ test('shipped surface: family-ui precached, allowlisted, privacy updated', () =>
   assert.match(privacy, /Violet Dineros Family Sharing/);
   assert.match(privacy, /off unless it is turned on/);
   assert.match(privacy, /Money Progress \(points and levels\) stays on the device/);
-  assert.match(privacy, /Effective date: December 18, 2026/);
+  assert.match(privacy, /Effective date: December 24, 2026/);
   assert.match(privacy, /allowance amount and schedule/);
   assert.match(privacy, /allowance entries added automatically on payday/);
 });

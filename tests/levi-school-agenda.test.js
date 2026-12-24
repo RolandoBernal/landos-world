@@ -1000,13 +1000,44 @@ test('review steps: Mon-Fri, then notes, then finale; empty steps skipped', () =
   assert.deepEqual(plain(app.reviewSteps({ eligible: false }, {})), []);
 });
 
-test('Phase 4A surface: local-only, no sync, Phase 5 interface exposed', () => {
+test('Phase 4B surface: opt-in Family sync, Phase 5 interface exposed', () => {
   const js = read('js/levi-school-agenda.js');
+  const syncJs = read('js/levi-school-agenda-sync.js');
   assert.match(js, /lando-world:levi-school-agenda:reviews:v1/);
   assert.match(js, /window\.LandoLSAReview/);
-  // 4A is local-only: no Supabase, no sync machinery, no reminder.
-  assert.doesNotMatch(js, /createClient|lsa_reviews|lsa_family_settings/);
-  assert.doesNotMatch(js, /LocalNotifications|scheduleNotification/);
+  assert.equal(app.FAMILY_SYNC_KEY, 'lando-world:levi-school-agenda:sync:v1');
+  assert.match(syncJs, /lando-world:levi-school-agenda:sync:v1/);
+  // Shared family client only — never a second Supabase client — and
+  // no Realtime, no reminder machinery (Phase 5), no server push.
+  assert.doesNotMatch(js + syncJs, /createClient/);
+  assert.match(js, /LandoSupabaseClient/);
+  assert.doesNotMatch(syncJs, /\.channel\(|postgres_changes/);
+  assert.doesNotMatch(js + syncJs, /LocalNotifications|scheduleNotification/);
+  // Toggle in parent Settings, conflict choice, honest queue copy.
+  for (const present of [
+    'Family sync', 'data-lsa-action="set-family-sync"',
+    'The agenda link was changed on another phone',
+    'Use the family link', 'Use this phone’s link',
+    'Waiting to sync to family phones',
+    'The agenda itself is never',
+  ]) {
+    assert.ok(js.includes(present), `sync copy missing: ${present}`);
+  }
+  // Shipped wiring: script order, allowlist, precache.
+  const html = read('index.html');
+  assert.ok(html.indexOf('js/levi-school-agenda-sync.js')
+    < html.indexOf('js/levi-school-agenda.js?v='));
+  assert.ok(read('scripts/pages-runtime-allowlist.mjs')
+    .includes("'js/levi-school-agenda-sync.js'"));
+  assert.ok(read('service-worker.js').includes("'./js/levi-school-agenda-sync.js'"));
+  // Privacy policy describes the shipped sync (spec §9).
+  const privacy = read('privacy-policy.html');
+  assert.match(privacy, /Family Sync is off unless it is turned on/);
+  assert.match(privacy, /agenda link and the weekly review status/);
+  assert.match(privacy, /same Supabase account used by Lee Lee's Tracker/);
+  assert.match(privacy, /its content is never uploaded/);
+  assert.match(privacy, /Turning Family Sync off, or signing out, stops syncing/);
+  assert.doesNotMatch(privacy, /Nothing about the agenda is uploaded/);
   // Role gating hides link/class setup on Levi's phone; the role
   // buttons themselves stay visible (guardrail, no PIN).
   assert.match(js, /settings\.role === 'levi'/);

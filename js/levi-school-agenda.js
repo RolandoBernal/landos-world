@@ -2,9 +2,10 @@
   // LSA — Levi's School Agenda, Phase 3 views + Settings, Phase 3.1
   // retrieval: native HTTP in the iOS app, manual .docx import fallback.
   // Phase 4A adds the guided Sunday review, a local review record per
-  // week, and per-device role gating — all on-device only. Family sync
-  // of the link + review status is Phase 4B and is not built here; the
-  // Sunday reminder is Phase 5 (see the §10 interface in init).
+  // week, and per-device role gating. Phase 4B adds opt-in Family sync
+  // of the link + review status (js/levi-school-agenda-sync.js), off by
+  // default per device; agenda content and class choices never sync.
+  // The Sunday reminder is Phase 5 (see the §10 interface in init).
   //
   // My week / Today / History / Settings on top of the Phase 1 engine
   // (window.LandoLSA) and the Phase 2 settings: the agenda source link
@@ -28,6 +29,7 @@
 
   const SETTINGS_KEY = 'lando-world:levi-school-agenda:settings:v1';
   const GUIDANCE_KEY = 'lando-world:levi-school-agenda:guidance-seen:v1';
+  const FAMILY_SYNC_KEY = 'lando-world:levi-school-agenda:sync:v1';
   const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
   // ---------------------------------------------------------- settings --
@@ -536,7 +538,8 @@
   // Phase 4A: one local review record per week, keyed by the target
   // week's Monday date (the label is display text only, so a teacher
   // fixing the label resets nothing and a new Monday starts fresh).
-  // Records live only on this device; Phase 4B syncs this same shape.
+  // Records live on this device; Phase 4B syncs this same shape
+  // (minus the device-local content fingerprint) when Family sync is on.
   // Done is monotonic: once reviewedAt is set, no revisit moves it.
   const REVIEWS_KEY = 'lando-world:levi-school-agenda:reviews:v1';
   const REVIEW_CONTENT_STATES = ['structured', 'source-order', 'cached'];
@@ -922,6 +925,100 @@
         storageOk = false;
         return false;
       }
+    }
+
+    // ------------------------------------------- Family sync (4B) --
+    // Opt-in per device, off by default. The sync module guarantees
+    // no connection calls while disabled; local review marks still
+    // queue (dirty flag only) so Done syncs when it is next on.
+    // Sign-in is the shared family account session: there is no
+    // reusable shared sign-in UI (LLT and LWVD each have their own
+    // form), so a signed-out phone gets plain copy pointing there
+    // instead of a third password form.
+    async function familyConnection() {
+      const shared = window.LandoSupabaseClient;
+      if (!shared?.ensureClient) return null;
+      let client;
+      try {
+        client = await shared.ensureClient();
+      } catch {
+        return null;
+      }
+      if (!client) return null;
+      let session = null;
+      try {
+        const { data } = await client.auth.getSession();
+        session = data?.session || null;
+        if (session?.expires_at && session.expires_at * 1000 <= Date.now()) {
+          const refreshed = await client.auth.refreshSession();
+          session = refreshed.data?.session || null;
+        }
+      } catch {
+        return null;
+      }
+      if (!session?.user?.id) return null;
+      return { client, userId: session.user.id };
+    }
+
+    const familySync = window.LandoLSASync?.createLsaSync
+      ? window.LandoLSASync.createLsaSync({
+        storage: {
+          getItem: (key) => window.localStorage.getItem(key),
+          setItem: (key, value) => window.localStorage.setItem(key, value),
+        },
+        getConnection: familyConnection,
+        getLocalLink: () => settings.sourceUrl,
+        setLocalLink: (url) => {
+          settings = { ...settings, sourceUrl: url };
+          persist();
+          // The loaded agenda belongs to the old link; an imported
+          // agenda belongs to no link, so it stays.
+          if (outcome?.origin !== 'import') outcome = null;
+          historyIndex = null;
+          if (url) loadAgenda();
+          else loadCachedImport();
+        },
+        getLocalReviews: () => reviews,
+        setLocalReviews: (next) => {
+          reviews = next;
+          persistReviews();
+        },
+        getRole: () => settings.role || 'unset',
+      })
+      : null;
+
+    // A sync finishing must never clobber text a parent is typing
+    // (link or teacher field); the status catches up on the next
+    // render after they leave the field.
+    function renderUnlessTyping() {
+      const active = document.activeElement;
+      if (active && root.contains(active) && active.tagName === 'INPUT') return;
+      render();
+    }
+
+    async function runFamilySync({ announce = false } = {}) {
+      if (!familySync?.getStatus().enabled) return null;
+      let result = null;
+      try {
+        const pending = familySync.syncNow();
+        renderUnlessTyping();
+        result = await pending;
+      } catch {
+        result = null;
+      }
+      if (announce && result?.linkConflict) {
+        setNotice('The agenda link was changed on another phone. '
+          + 'Choose which link to keep under Family sync.', 'error');
+      } else if (announce && result?.status === 'error') {
+        setNotice('Family sync couldn’t finish. Nothing on this phone '
+          + 'was changed, and anything waiting will sync later.', 'error');
+      }
+      renderUnlessTyping();
+      return result;
+    }
+
+    function queueFamilySync(options) {
+      runFamilySync(options).catch(() => {});
     }
 
     function targetMonday() {
@@ -1513,6 +1610,8 @@
         : count ? `Continue review — ${count} of 5` : 'Review my week';
       const warning = reviewWarningText(record, plan);
       const refreshed = refreshedAfterReviewText(record);
+      const syncStatus = familySync?.getStatus();
+      const waitingToSync = Boolean(syncStatus?.enabled && syncStatus.pendingCount > 0);
       return `
         <section class="lsa_card lsa_review_card" aria-labelledby="lsa-review-title">
           <p class="lsa_eyebrow">${icon('check')}Sunday review</p>
@@ -1520,6 +1619,7 @@
           <p class="lsa_dim">${escapeHtml(reviewStatusText(record))}</p>
           ${warning ? `<p class="lsa_dim">${escapeHtml(warning)}</p>` : ''}
           ${refreshed ? `<p class="lsa_dim">${escapeHtml(refreshed)}</p>` : ''}
+          ${waitingToSync ? '<p class="lsa_dim">Waiting to sync to family phones.</p>' : ''}
           ${reviewProgressBarHtml(record)}
           <div class="lsa_actions">
             <button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="open-review">${escapeHtml(label)}</button>
@@ -1929,6 +2029,97 @@
         </section>`;
     }
 
+    // Family sync toggle + status + link conflict (parent Settings
+    // only; Levi's phone keeps the state a parent set up here, and
+    // its Settings never exposes link editing — spec §4/§5).
+    function familySyncSectionHtml() {
+      if (!familySync) {
+        return `
+        <section class="lsa_card" aria-labelledby="lsa-sync-title">
+          <h2 class="lsa_card_title" id="lsa-sync-title">Family sync</h2>
+          <p class="lsa_dim">Family sync is not available in this build.
+            The agenda link and review status stay on this phone.</p>
+        </section>`;
+      }
+      const status = familySync.getStatus();
+      const toggle = (value, label) => `<button type="button"
+          class="lsa_role_btn${status.enabled === value ? ' is-selected' : ''}"
+          data-lsa-action="set-family-sync" data-lsa-sync-value="${value ? 'on' : 'off'}"
+          aria-pressed="${status.enabled === value}">${label}</button>`;
+      let statusLine;
+      if (!status.enabled) {
+        statusLine = 'Off on this phone. The agenda link and review status '
+          + 'are saved only here until you turn this on.';
+      } else if (status.syncing) {
+        statusLine = 'On · Syncing…';
+      } else if (status.lastResult === 'signed-out') {
+        statusLine = 'On, but this phone isn’t signed in to the family '
+          + 'account. Sign in in Lee Lee’s Tracker or Violet Dineros, '
+          + 'then come back here — nothing is lost, and anything waiting '
+          + 'on this phone will sync then.';
+      } else if (status.lastResult === 'error' || status.lastError) {
+        statusLine = /lsa_family_settings|lsa_reviews|schema cache|does not exist/i
+          .test(status.lastError || '')
+          ? 'On · Family sync couldn’t finish — the family account setup '
+            + 'may not be done yet. Nothing on this phone was changed, '
+            + 'and anything waiting will sync once setup is finished.'
+          : 'On · Family sync couldn’t finish. Check your connection '
+            + 'and try again. Nothing on this phone was changed, and '
+            + 'anything waiting will sync later.';
+      } else if (status.pendingCount > 0) {
+        statusLine = 'On · Waiting to sync.';
+      } else if (status.lastSyncedAt) {
+        statusLine = `On · Last synced ${formatSavedAt(status.lastSyncedAt)}.`;
+      } else {
+        statusLine = 'On.';
+      }
+      const conflict = status.linkConflict;
+      const linkBox = (label, url) => `
+          <div class="lsa_sync_linkbox">
+            <span class="lsa_sync_linklabel">${label}</span>
+            <span class="lsa_sync_link">${escapeHtml(url || 'No link')}</span>
+          </div>`;
+      const changedBy = conflict?.updatedBy === 'parent'
+        ? ' It was last changed on a parent phone.'
+        : conflict?.updatedBy === 'levi'
+          ? ' It was last changed on Levi’s phone.' : '';
+      const conflictHtml = conflict ? `
+          <p class="lsa_dim"><strong>The agenda link was changed on another phone.</strong>
+            This phone’s link was not saved to the family yet.${changedBy}
+            Choose which link every family phone should use.</p>
+          ${linkBox('Family link', conflict.familyUrl)}
+          ${linkBox('This phone’s link', conflict.localUrl)}
+          <div class="lsa_actions">
+            <button type="button" class="lsa_btn lsa_btn--primary" data-lsa-action="resolve-link-family">Use the family link</button>
+            <button type="button" class="lsa_btn" data-lsa-action="resolve-link-mine">Use this phone’s link</button>
+          </div>` : '';
+      const retryHtml = status.enabled && !status.syncing
+        && (status.lastResult === 'error' || status.lastResult === 'signed-out')
+        ? `<div class="lsa_actions">
+            <button type="button" class="lsa_btn" data-lsa-action="family-sync-retry">Try again</button>
+          </div>` : '';
+      return `
+        <section class="lsa_card" aria-labelledby="lsa-sync-title">
+          <h2 class="lsa_card_title" id="lsa-sync-title">Family sync</h2>
+          <p class="lsa_dim">Share the agenda link and Sunday review status
+            with family phones, so a parent can see “3 of 5 days reviewed”
+            or “Reviewed Sunday 7:03 PM”. The agenda itself is never
+            uploaded — each phone fetches it from the link. Class choices
+            stay on this phone.</p>
+          <div class="lsa_role_options" role="group" aria-label="Family sync">
+            ${toggle(false, 'Off')}
+            ${toggle(true, 'On')}
+          </div>
+          <p class="lsa_dim">${escapeHtml(statusLine)}</p>
+          ${conflictHtml}
+          ${retryHtml}
+          <p class="lsa_dim">Setting up Levi’s phone? Turn Family sync on
+            here first, then choose “Levi’s” under “This phone is” below.
+            Sync stays on, and Settings on his phone keeps only
+            “How LSA works” and the role choice.</p>
+        </section>`;
+    }
+
     function settingsHtml() {
       if (settings.role === 'levi') {
         return `
@@ -1967,7 +2158,9 @@
         <section class="lsa_card" aria-labelledby="lsa-link-title">
           <h2 class="lsa_card_title" id="lsa-link-title">Agenda link</h2>
           <p class="lsa_dim">Parent setup. Paste the school agenda link from the bulletin.
-            It is saved only on this device — never in the app itself.</p>
+            ${familySync?.getStatus().enabled
+              ? 'With Family sync on, this link is shared with family phones — it is never in the app itself.'
+              : 'It is saved only on this device — never in the app itself. Turn on Family sync below to share it with family phones.'}</p>
           <label class="lsa_field">
             <span class="lsa_field_label">School agenda link</span>
             <input type="url" class="lsa_input" id="lsa-source-url" value="${escapeHtml(settings.sourceUrl)}"
@@ -1979,6 +2172,7 @@
           </div>
           ${storageOk ? '' : '<p class="lsa_error">Settings could not be saved on this device. Changes apply until the app closes.</p>'}
         </section>
+        ${familySyncSectionHtml()}
         <section class="lsa_card" aria-labelledby="lsa-import-title">
           <h2 class="lsa_card_title" id="lsa-import-title">${showPwaDownloadSteps() ? 'Download, then import' : 'Import agenda file'}</h2>
           ${isNativePlatform() ? `<p class="lsa_dim">If the link won’t download into the app, download the
@@ -2235,9 +2429,65 @@
           if (!persist()) setNotice('That change could not be saved on this device.', 'error');
           else setNotice(role === 'levi'
             ? 'This phone is set as Levi’s. Settings now keeps only the role choice.'
+              + (familySync?.getStatus().enabled ? ' Family sync stays on.' : '')
             : 'This phone is set as a parent’s.');
           render();
         }
+      }
+      if (action === 'set-family-sync' && familySync) {
+        if (button.dataset.lsaSyncValue === 'on') {
+          familySync.setEnabled(true);
+          setNotice('Family sync is on. Checking the family link and review status…');
+          render();
+          runFamilySync({ announce: true }).then((result) => {
+            if (result?.status === 'ok' && !result.linkConflict) {
+              setNotice('Family sync is on.');
+              renderUnlessTyping();
+            } else if (result?.status === 'signed-out') {
+              setNotice('Family sync is on, but this phone isn’t signed in '
+                + 'to the family account yet. See Family sync below.', 'error');
+              renderUnlessTyping();
+            }
+          }).catch(() => {});
+        } else {
+          familySync.setEnabled(false);
+          setNotice('Family sync is off on this phone. The link and review '
+            + 'status saved here stay here.');
+          render();
+        }
+      }
+      if (action === 'family-sync-retry') {
+        queueFamilySync({ announce: true });
+      }
+      if (action === 'resolve-link-family' && familySync) {
+        familySync.resolveLinkConflict('family').then((result) => {
+          if (result?.status === 'conflict') {
+            setNotice('This phone’s link changed again. '
+              + 'Choose which link to keep under Family sync.', 'error');
+          } else {
+            setNotice('Using the family link on this phone.');
+          }
+          render();
+        }).catch(() => {});
+      }
+      if (action === 'resolve-link-mine' && familySync) {
+        setNotice('Saving this phone’s link for the family…');
+        render();
+        familySync.resolveLinkConflict('mine').then((result) => {
+          if (result?.linkConflict) {
+            setNotice('The agenda link was changed on another phone again. '
+              + 'Choose which link to keep under Family sync.', 'error');
+          } else if (result?.status === 'ok') {
+            setNotice('This phone’s link is now the family link.');
+          } else if (result?.status === 'signed-out') {
+            setNotice('This phone isn’t signed in to the family account, '
+              + 'so the link will sync after sign-in.', 'error');
+          } else {
+            setNotice('Family sync couldn’t finish. This phone’s link '
+              + 'will sync later.', 'error');
+          }
+          renderUnlessTyping();
+        }).catch(() => {});
       }
       if (action === 'open-review') {
         const { plan, steps } = currentReviewSteps();
@@ -2303,6 +2553,9 @@
         }
         reviews = { ...reviews, [plan.monday]: record };
         const saved = persistReviews();
+        // Partial marks and Done queue for Family sync (local flag
+        // only while sync is off — no network call either way here).
+        familySync?.noteReviewChanged(plan.monday);
         if (isLast) {
           tab = 'week';
           reviewStepIndex = 0;
@@ -2324,6 +2577,10 @@
           render();
           root.scrollIntoView({ block: 'start' });
         }
+        // Push partial progress / Done when sync is on. The success
+        // card never claims parents can see it yet — the review card
+        // shows "Waiting to sync" until this lands.
+        queueFamilySync();
       }
       if (action === 'select-day') {
         selectedDay = button.dataset.lsaDay;
@@ -2361,6 +2618,8 @@
         }
         settings = { ...settings, sourceUrl: result.url };
         const saved = persist();
+        familySync?.noteLinkChanged(result.url);
+        queueFamilySync({ announce: true });
         setNotice(saved ? 'Agenda link saved on this device. Loading the agenda…'
           : 'The link could not be saved on this device, but the agenda will load for now.',
         saved ? 'info' : 'error');
@@ -2411,10 +2670,12 @@
         if (outcome?.origin !== 'import') outcome = null;
         historyIndex = null;
         persist();
+        familySync?.noteLinkChanged('');
         setNotice(outcome?.origin === 'import'
           ? 'Agenda link removed from this device. The imported agenda and class choices are kept.'
           : 'Agenda link removed from this device. Class choices are kept.');
         render();
+        queueFamilySync({ announce: true });
         loadCachedImport();
       }
     });
@@ -2442,9 +2703,15 @@
     });
 
     window.addEventListener('storage', (event) => {
+      if (event.key === FAMILY_SYNC_KEY) {
+        familySync?.reload();
+        renderUnlessTyping();
+        return;
+      }
       if (event.key === REVIEWS_KEY) {
         reviews = parseReviews(event.newValue);
         render();
+        queueFamilySync();
         return;
       }
       if (event.key === GUIDANCE_KEY) {
@@ -2467,6 +2734,7 @@
         return;
       }
       render();
+      queueFamilySync();
     });
 
     function maybeLoad() {
@@ -2487,8 +2755,16 @@
       } else if (!settings.sourceUrl) {
         loadCachedImport();
       }
+      // Phase 4B: reconcile Family sync on LSA open (no-op, and no
+      // network call, while sync is off). If it adopts a family link,
+      // setLocalLink loads that agenda; the load above may fetch the
+      // old link first and loadAgenda discards its stale result.
+      queueFamilySync();
     }
     window.addEventListener('hashchange', maybeLoad);
+    // Coming back online reconciles too, so an offline Done pushes
+    // without waiting for the next LSA open.
+    window.addEventListener('online', () => queueFamilySync());
 
     render();
     maybeLoad();
@@ -2497,6 +2773,7 @@
   const api = {
     SETTINGS_KEY,
     GUIDANCE_KEY,
+    FAMILY_SYNC_KEY,
     PERIODS,
     WEEKDAYS,
     defaultSettings,
