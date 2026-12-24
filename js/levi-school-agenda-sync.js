@@ -255,6 +255,26 @@
       return RECORDED_BY.includes(value) ? value : 'unset';
     }
 
+    // Turning sync off mid-run stops the run before its next read or
+    // write: a write already in flight may land (its ack bookkeeping
+    // still applies), but nothing further is uploaded, and the run
+    // reports 'disabled' — never success — so lastSyncedAt only ever
+    // moves on a run that finished while sync stayed on.
+    function disabledError() {
+      const error = new Error('Family sync was turned off.');
+      error.code = 'LSA_SYNC_DISABLED';
+      return error;
+    }
+
+    function isDisabledError(error) {
+      return error?.code === 'LSA_SYNC_DISABLED';
+    }
+
+    function assertEnabled() {
+      refreshFromStorage();
+      if (!doc.enabled) throw disabledError();
+    }
+
     function pendingReviewCount() {
       const local = getLocalReviews() || {};
       let count = 0;
@@ -321,22 +341,89 @@
       return getStatus();
     }
 
-    function adoptFamilyLink(row) {
+    // The newest local link edit, re-read at decision time. An upload
+    // captures the URL it started with; an edit made while that
+    // request was in flight (pendingUrl / conflict side / the saved
+    // link itself) is newer and must survive whatever the upload's
+    // ack or stale-write recovery does next.
+    function newestLocalLinkEdit(fallbackUrl) {
+      refreshFromStorage();
+      if (doc.link.pendingUrl !== null) return doc.link.pendingUrl;
+      if (doc.link.conflict) return doc.link.conflict.localUrl;
+      const localUrl = getLocalLink() || '';
+      return localUrl !== fallbackUrl ? localUrl : fallbackUrl;
+    }
+
+    // Record the family link as reconciled at (version, familyUrl)
+    // without discarding a newer local edit: if this phone's link has
+    // moved past what was pushed/adopted, it stays as the pending
+    // edit against the new family version and the saved link is
+    // never overwritten.
+    function recordFamilyLink(version, familyUrl, pushedUrl) {
+      const newest = newestLocalLinkEdit(pushedUrl);
       doc.link = {
-        version: row.version,
-        syncedUrl: row.source_url || '',
-        pendingUrl: null,
+        version,
+        syncedUrl: familyUrl,
+        pendingUrl: newest !== familyUrl ? newest : null,
         conflict: null,
       };
-      if ((getLocalLink() || '') !== doc.link.syncedUrl) {
-        setLocalLink(doc.link.syncedUrl);
+      if (newest === familyUrl && (getLocalLink() || '') !== familyUrl) {
+        setLocalLink(familyUrl);
+      }
+    }
+
+    function adoptFamilyLink(row) {
+      refreshFromStorage();
+      const familyUrl = row.source_url || '';
+      if (doc.link.conflict && doc.link.conflict.localUrl !== familyUrl) {
+        // A waiting choice is not resolved by adopting over it; only
+        // the family side of the choice moves.
+        doc.link = {
+          version: row.version,
+          syncedUrl: familyUrl,
+          pendingUrl: null,
+          conflict: {
+            ...doc.link.conflict,
+            familyUrl,
+            familyVersion: row.version,
+            updatedBy: RECORDED_BY.includes(row.updated_by) ? row.updated_by : null,
+          },
+        };
+        return;
+      }
+      // Preserve a queued edit, or an edit that bypassed
+      // noteLinkChanged (saved link differs from the last synced
+      // link). The old synced link itself is not an edit: a clean
+      // adopt still replaces it with the family link.
+      const localUrl = getLocalLink() || '';
+      const pending = doc.link.pendingUrl;
+      const bypassEdit = pending === null && doc.link.version > 0
+        && localUrl !== doc.link.syncedUrl && localUrl !== familyUrl
+        ? localUrl : null;
+      const preserve = pending !== null && pending !== familyUrl
+        ? pending : bypassEdit;
+      doc.link = {
+        version: row.version,
+        syncedUrl: familyUrl,
+        pendingUrl: preserve,
+        conflict: null,
+      };
+      if (preserve === null && localUrl !== familyUrl) {
+        setLocalLink(familyUrl);
       }
     }
 
     function setLinkConflict(localUrl, row) {
+      const newest = newestLocalLinkEdit(localUrl);
+      if (row && newest === (row.source_url || '')) {
+        // The newest edit converged with the family link while the
+        // stale write was recovering: nothing left to choose.
+        recordFamilyLink(row.version, row.source_url || '', newest);
+        return;
+      }
       doc.link.pendingUrl = null;
       doc.link.conflict = {
-        localUrl,
+        localUrl: newest,
         familyUrl: row ? (row.source_url || '') : '',
         familyVersion: row ? row.version : 0,
         updatedBy: row && RECORDED_BY.includes(row.updated_by) ? row.updated_by : null,
@@ -348,6 +435,7 @@
     }
 
     async function fetchFamilyLink(client, userId) {
+      assertEnabled();
       const { data, error } = await client
         .from(SETTINGS_TABLE).select('*').eq('user_id', userId);
       if (error) throw error;
@@ -363,11 +451,12 @@
           doc.link.pendingUrl = null;
           return;
         }
+        assertEnabled();
         const { error } = await client.from(SETTINGS_TABLE).insert({
           user_id: userId, source_url: url, version: 1, updated_by: role(),
         });
         if (!error) {
-          doc.link = { version: 1, syncedUrl: url, pendingUrl: null, conflict: null };
+          recordFamilyLink(1, url, url);
           return;
         }
         if (String(error.code || '') !== '23505') throw error;
@@ -377,9 +466,10 @@
         return;
       }
       if ((remote.source_url || '') === url) {
-        adoptFamilyLink(remote);
+        recordFamilyLink(remote.version, remote.source_url || '', url);
         return;
       }
+      assertEnabled();
       const { data, error } = await client.rpc(SETTINGS_RPC, {
         p_expected_version: remote.version,
         p_source_url: url,
@@ -390,9 +480,7 @@
       // A composite-typed RPC can surface a stale write as a row of
       // nulls rather than null itself; only a versioned row is an ack.
       if (row?.version) {
-        doc.link = {
-          version: row.version, syncedUrl: url, pendingUrl: null, conflict: null,
-        };
+        recordFamilyLink(row.version, url, url);
         return;
       }
       // Stale: another phone changed the link first.
@@ -403,6 +491,7 @@
 
     async function reconcileLink(client, userId) {
       const remote = await fetchFamilyLink(client, userId);
+      assertEnabled();
       const localUrl = getLocalLink() || '';
 
       if (doc.link.conflict) {
@@ -453,6 +542,7 @@
     async function fetchReviews(client, userId) {
       const rows = [];
       for (let from = 0; ; from += PAGE_SIZE) {
+        assertEnabled();
         const { data, error } = await client
           .from(REVIEWS_TABLE).select('*').eq('user_id', userId)
           .order('monday_date', { ascending: true })
@@ -465,6 +555,7 @@
     }
 
     async function fetchReview(client, userId, monday) {
+      assertEnabled();
       const { data, error } = await client
         .from(REVIEWS_TABLE).select('*').eq('user_id', userId)
         .eq('monday_date', monday);
@@ -479,6 +570,9 @@
       let merged = record;
       let version = knownVersion || 0;
       for (let attempt = 0; attempt < MAX_PUSH_ATTEMPTS; attempt += 1) {
+        // Recheck before every write, including stale-write retries:
+        // disabling sync stops the next queued upload from starting.
+        assertEnabled();
         if (version === 0) {
           const { error } = await client.from(REVIEWS_TABLE)
             .insert(reviewRecordToRow(merged, userId));
@@ -515,6 +609,9 @@
 
     async function reconcileReviews(client, userId) {
       const rows = await fetchReviews(client, userId);
+      // Disabled while pulling: apply nothing, upload nothing; the
+      // queue and local records stand for the next enabled run.
+      assertEnabled();
       const local = { ...(getLocalReviews() || {}) };
       const remoteByMonday = new Map();
       rows.forEach((row) => {
@@ -544,6 +641,7 @@
         if (!dirtyMondays.length) return;
         let progressed = false;
         for (const monday of dirtyMondays) {
+          assertEnabled();
           const currentLocal = normalizeRecord(
             (getLocalReviews() || {})[monday], monday,
           );
@@ -609,23 +707,31 @@
       }
 
       const errors = [];
+      const disabledResult = () => {
+        lastResult = 'disabled';
+        save();
+        return { status: 'disabled', ...getStatus() };
+      };
       try {
         await reconcileLink(client, userId);
       } catch (error) {
+        if (isDisabledError(error)) return disabledResult();
         errors.push(error);
       }
       // Off mid-run: whatever already landed stands, nothing more
       // is read or pushed until sync is turned back on.
       refreshFromStorage();
-      if (!doc.enabled) {
-        lastResult = 'disabled';
-        return { status: 'disabled', ...getStatus() };
-      }
+      if (!doc.enabled) return disabledResult();
       try {
         await reconcileReviews(client, userId);
       } catch (error) {
+        if (isDisabledError(error)) return disabledResult();
         errors.push(error);
       }
+      // Disabled during the last in-flight write: that write landed,
+      // but the run was interrupted and must not report success.
+      refreshFromStorage();
+      if (!doc.enabled) return disabledResult();
       if (errors.length) {
         doc.lastError = String(errors[0]?.message || 'Family sync could not finish.');
         lastResult = 'error';
@@ -667,6 +773,19 @@
       refreshFromStorage();
       const conflict = doc.link.conflict;
       if (!conflict) return { status: 'no-conflict', ...getStatus() };
+      // A newer edit landed after this conflict was shown (it would
+      // have updated conflict.localUrl through noteLinkChanged, so
+      // this is an edit that bypassed it): refresh this phone's side
+      // of the choice and let the parent choose again, rather than
+      // resolving against — and discarding — stale local data.
+      const newest = doc.link.pendingUrl !== null
+        ? doc.link.pendingUrl : (getLocalLink() || '');
+      if (newest !== conflict.localUrl) {
+        doc.link.conflict = { ...conflict, localUrl: newest };
+        doc.link.pendingUrl = null;
+        save();
+        return { status: 'conflict', ...getStatus() };
+      }
       if (choice === 'family') {
         doc.link = {
           version: conflict.familyVersion,

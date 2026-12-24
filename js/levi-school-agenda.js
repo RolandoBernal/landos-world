@@ -2460,8 +2460,13 @@
         queueFamilySync({ announce: true });
       }
       if (action === 'resolve-link-family' && familySync) {
-        familySync.resolveLinkConflict('family').then(() => {
-          setNotice('Using the family link on this phone.');
+        familySync.resolveLinkConflict('family').then((result) => {
+          if (result?.status === 'conflict') {
+            setNotice('This phone’s link changed again. '
+              + 'Choose which link to keep under Family sync.', 'error');
+          } else {
+            setNotice('Using the family link on this phone.');
+          }
           render();
         }).catch(() => {});
       }

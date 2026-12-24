@@ -23,6 +23,9 @@ const USER = 'family-user';
 const MONDAY = '2026-12-21';
 const LINK_A = 'https://school.example.sharepoint.com/:w:/g/personal/example/agenda-a?e=synthetic';
 const LINK_B = 'https://school.example.sharepoint.com/:w:/g/personal/example/agenda-b?e=synthetic';
+const LINK_C = 'https://school.example.sharepoint.com/:w:/g/personal/example/agenda-c?e=synthetic';
+const LINK_D = 'https://school.example.sharepoint.com/:w:/g/personal/example/agenda-d?e=synthetic';
+const LINK_E = 'https://school.example.sharepoint.com/:w:/g/personal/example/agenda-e?e=synthetic';
 
 // Fake Supabase: shared in-memory tables, version-checking RPCs,
 // duplicate inserts raise 23505 like Postgres. Hooks can fail calls to
@@ -244,6 +247,168 @@ test('turning sync off mid-flight stops the run before any push', async () => {
   assert.equal(result.status, 'disabled');
   assert.deepEqual(db, { lsa_family_settings: [], lsa_reviews: [] },
     'nothing is read or pushed after sync is turned off');
+});
+
+test('disabling sync after the first queued review stops the next upload', async () => {
+  const db = makeDb();
+  let device;
+  let disabledOnce = false;
+  const hooks = {
+    onInsert: (table) => {
+      // The first review write is in flight when sync is turned off.
+      if (table === 'lsa_reviews' && !disabledOnce) {
+        disabledOnce = true;
+        device.sync.setEnabled(false);
+      }
+    },
+  };
+  device = makeDevice(db, {
+    role: 'levi',
+    link: LINK_A,
+    reviews: {
+      '2026-12-14': done('2026-12-13T19:03:00.000Z', { monday: '2026-12-14' }),
+      [MONDAY]: done('2026-12-20T19:03:00.000Z'),
+    },
+    enabled: true,
+    hooks,
+  });
+  const result = await device.sync.syncNow();
+  assert.equal(result.status, 'disabled',
+    'an interrupted run reports disabled, never success');
+  assert.equal(result.lastSyncedAt, null,
+    'lastSyncedAt does not move on an interrupted run');
+  assert.deepEqual(db.lsa_reviews.map((row) => row.monday_date), ['2026-12-14'],
+    'the in-flight write landed; the next queued review was not uploaded');
+  assert.equal(device.sync.getStatus().pendingCount, 1,
+    'the un-uploaded review stays queued');
+
+  // Turning sync back on uploads exactly what was left queued.
+  device.sync.setEnabled(true);
+  const recovered = await device.sync.syncNow();
+  assert.equal(recovered.status, 'ok');
+  assert.equal(db.lsa_reviews.length, 2);
+  assert.equal(device.sync.getStatus().pendingCount, 0);
+});
+
+test('disabling sync during the only review write does not report success', async () => {
+  const db = makeDb();
+  let device;
+  const hooks = {
+    onInsert: (table) => {
+      if (table === 'lsa_reviews') device.sync.setEnabled(false);
+    },
+  };
+  device = makeDevice(db, {
+    role: 'levi',
+    link: LINK_A,
+    reviews: { [MONDAY]: done('2026-12-20T19:03:00.000Z') },
+    enabled: true,
+    hooks,
+  });
+  const result = await device.sync.syncNow();
+  assert.equal(db.lsa_reviews.length, 1, 'the in-flight write landed');
+  assert.equal(result.status, 'disabled');
+  assert.equal(result.lastSyncedAt, null);
+  assert.equal(result.lastError, null, 'disabled is not an error');
+});
+
+test('stale link write preserves a newer edit made while it was in flight', async () => {
+  const db = makeDb();
+  const parent = makeDevice(db, { role: 'parent', link: LINK_A, enabled: true });
+  await parent.sync.syncNow(); // family link A, version 1
+
+  let device;
+  const hooks = {
+    onRpc: (name) => {
+      if (name !== 'update_lsa_family_settings_with_version') return;
+      // While this phone's link-D upload is in flight, another phone
+      // moves the family link to C (version 2) — making the upload
+      // stale — and this phone's link is edited again, to E.
+      db.lsa_family_settings[0].source_url = LINK_C;
+      db.lsa_family_settings[0].version = 2;
+      device.link = LINK_E;
+      device.sync.noteLinkChanged(LINK_E);
+    },
+  };
+  device = makeDevice(db, { role: 'parent', enabled: true, hooks });
+  await device.sync.syncNow(); // adopts A, version 1
+
+  // This phone edits to D and syncs; the RPC goes stale mid-flight.
+  device.link = LINK_D;
+  device.sync.noteLinkChanged(LINK_D);
+  const result = await device.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  assert.equal(device.link, LINK_E, 'the newer edit is not overwritten');
+  assert.equal(result.linkConflict.localUrl, LINK_E,
+    'the conflict offers the newest edit, not the stale upload');
+  assert.equal(result.linkConflict.familyUrl, LINK_C);
+
+  const resolved = await device.sync.resolveLinkConflict('mine');
+  assert.equal(resolved.status, 'ok');
+  assert.equal(db.lsa_family_settings[0].source_url, LINK_E,
+    'resolving pushes the newest edit');
+  assert.equal(device.link, LINK_E);
+});
+
+test('stale recovery converging on the pushed link still preserves a newer edit', async () => {
+  const db = makeDb();
+  const parent = makeDevice(db, { role: 'parent', link: LINK_A, enabled: true });
+  await parent.sync.syncNow(); // family link A, version 1
+
+  let device;
+  const hooks = {
+    onRpc: (name) => {
+      if (name !== 'update_lsa_family_settings_with_version') return;
+      // Another phone set the family link to D (the same link this
+      // phone is uploading) while the upload was in flight, and this
+      // phone's link was edited again, to E.
+      db.lsa_family_settings[0].source_url = LINK_D;
+      db.lsa_family_settings[0].version = 2;
+      device.link = LINK_E;
+      device.sync.noteLinkChanged(LINK_E);
+    },
+  };
+  device = makeDevice(db, { role: 'parent', enabled: true, hooks });
+  await device.sync.syncNow(); // adopts A, version 1
+
+  device.link = LINK_D;
+  device.sync.noteLinkChanged(LINK_D);
+  const result = await device.sync.syncNow();
+  assert.equal(result.status, 'ok');
+  assert.equal(device.link, LINK_E,
+    'adopting the converged family link does not overwrite the newer edit');
+  assert.equal(result.linkConflict, null);
+  assert.equal(result.pendingCount, 1, 'the newer edit stays queued');
+
+  const pushed = await device.sync.syncNow();
+  assert.equal(pushed.status, 'ok');
+  assert.equal(db.lsa_family_settings[0].source_url, LINK_E);
+  assert.equal(device.sync.getStatus().pendingCount, 0);
+});
+
+test('conflict resolution does not discard a newer edit', async () => {
+  const db = makeDb();
+  const parent = makeDevice(db, { role: 'parent', link: LINK_A, enabled: true });
+  await parent.sync.syncNow();
+
+  const device = makeDevice(db, { role: 'parent', link: LINK_B, enabled: true });
+  const conflicted = await device.sync.syncNow(); // B typed vs family A
+  assert.equal(conflicted.linkConflict.localUrl, LINK_B);
+
+  // A newer edit arrives after the conflict was shown, bypassing
+  // noteLinkChanged (e.g. saved from another tab).
+  device.link = LINK_E;
+  const refused = await device.sync.resolveLinkConflict('family');
+  assert.equal(refused.status, 'conflict',
+    'resolution against stale local data is refused');
+  assert.equal(device.link, LINK_E, 'the newer edit survives');
+  assert.equal(refused.linkConflict.localUrl, LINK_E,
+    'the choice now shows the newest edit');
+
+  // Choosing again, knowingly, applies the family link.
+  const resolved = await device.sync.resolveLinkConflict('family');
+  assert.equal(resolved.status, 'ok');
+  assert.equal(device.link, LINK_A);
 });
 
 test('turning sync on seeds the family link and pushes queued reviews', async () => {
