@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 
 // Synthetic data only — never the real agenda link or teachers.
 const SETTINGS_KEY = 'lando-world:levi-school-agenda:settings:v1';
+const GUIDANCE_KEY = 'lando-world:levi-school-agenda:guidance-seen:v1';
 const CACHE_KEY = 'lando-world:levi-school-agenda:cache:v1';
 const SOURCE_URL = 'https://school.example.sharepoint.com/:w:/g/personal/example/agenda?e=synthetic';
 
@@ -72,6 +73,44 @@ async function seedConfigured(page, cachedWeek = week) {
 }
 
 test.describe("Levi's School Agenda (LSA) Phase 3", () => {
+  // Most tests exercise the agenda itself, not the once-per-device
+  // guidance sheet; its own test below starts with a clean device.
+  test.beforeEach(async ({ page }, testInfo) => {
+    if (!testInfo.title.includes('first-open guidance')) {
+      await page.addInitScript((key) => {
+        window.localStorage.setItem(key, '1');
+      }, GUIDANCE_KEY);
+    }
+  });
+
+  test('first-open guidance: shown once, Got it persists, Settings reopens it', async ({ page }) => {
+    await mockWeather(page);
+    await page.goto('/#/levi-school-agenda');
+    const root = page.locator('#levi-school-agenda-root');
+    const dialog = root.getByRole('dialog', { name: /Levi’s week, without the giant document/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('LSA turns the teachers’ weekly agenda into Levi’s classes, day by day.');
+    await expect(dialog).toContainText('Monday to Friday, Levi’s classes only.');
+    await expect(dialog).toContainText('Just today’s classes.');
+    await expect(dialog).toContainText('Past weeks, when you need them.');
+    await expect(dialog).toContainText('A parent adds the agenda link and picks Levi’s classes. Once.');
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await expect(root.locator('.lsa_shell')).toHaveAttribute('inert', '');
+
+    await dialog.getByRole('button', { name: 'Got it' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await page.evaluate((key) => window.localStorage.getItem(key), GUIDANCE_KEY)).toBe('1');
+
+    await page.reload();
+    await expect(root.getByRole('dialog')).toHaveCount(0);
+    await root.getByRole('button', { name: 'Settings', exact: true }).click();
+    await root.getByRole('button', { name: 'How LSA works' }).click();
+    await expect(root.getByRole('dialog', { name: /without the giant document/ })).toBeVisible();
+    await root.getByRole('button', { name: 'Got it' }).click();
+    await expect(root.getByRole('dialog')).toHaveCount(0);
+    await expect(root.getByRole('button', { name: 'How LSA works' })).toBeFocused();
+  });
+
   test('not set up: shell explains setup and Settings saves the link locally', async ({ page }) => {
     await mockWeather(page);
     await page.goto('/#/levi-school-agenda');
@@ -95,10 +134,18 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await expect(root).toContainText('3 classes found · 3 chosen for Levi');
     await expect(root).toContainText('last agenda saved on this device');
     expect(requested.some((url) => url.includes('download=1'))).toBe(true);
-    await expect(root.getByRole('link', { name: 'Open the original' }))
+    await expect(root.getByRole('link', { name: 'Open school agenda' }))
       .toHaveAttribute('href', SOURCE_URL);
 
     await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.getByRole('heading', { name: 'Download, then import' })).toBeVisible();
+    const download = root.getByRole('link', { name: 'Download agenda file' });
+    await expect(download).toHaveAttribute('href', `${SOURCE_URL}&download=1`);
+    await expect(download).toHaveAttribute('target', '_blank');
+    await expect(root.getByRole('button', { name: /Import agenda file/ })).toContainText('2');
+    const schoolAgenda = root.getByRole('link', { name: 'Open school agenda' });
+    await expect(schoolAgenda).toHaveAttribute('href', SOURCE_URL);
+    await expect(schoolAgenda).toHaveClass(/lsa_btn--external/);
     await expect(root).toContainText('3 of 3 classes chosen for Levi');
     await expect(root.getByRole('heading', { name: 'Science' })).toBeVisible();
     await expect(root.locator('[data-lsa-teacher]').first()).toHaveValue('Ms. Example');
@@ -184,6 +231,10 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
 
     await expect(root).toContainText('couldn’t be downloaded into the app');
     await expect(root).toContainText('Classes from the previous link are not shown');
+    await expect(root).toContainText('Download, then import below');
+    await expect(root.getByRole('heading', { name: 'Download, then import' })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Download agenda file' }))
+      .toHaveAttribute('href', 'https://school.example.sharepoint.com/:w:/g/personal/example/other-agenda?e=synthetic&download=1');
     await expect(root).not.toContainText('Agenda loaded. Choose');
     await expect(root).toContainText('came from a different link');
     await expect(root.locator('.lsa_class')).toHaveCount(0);
@@ -193,8 +244,10 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await root.getByRole('button', { name: '← Back' }).click();
     await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
     await expect(root).toContainText('came from a different link');
-    await expect(root).toContainText('The link may still be correct');
-    await expect(root).toContainText('“Open the original” still works');
+    await expect(root.getByRole('link', { name: 'Download agenda file' })).toBeVisible();
+    await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
+    await expect(root.getByRole('button', { name: 'Refresh agenda' })).toHaveCount(0);
+    await expect(root.getByRole('link', { name: 'Open school agenda' })).toBeVisible();
     await expect(root).not.toContainText('Ask Mom or Dad');
     await expect(root).not.toContainText('classes found');
     await expect(root).not.toContainText('Grade Weekly Agenda');
@@ -543,7 +596,12 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     await page.reload();
     const root = page.locator('#levi-school-agenda-root');
     await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
+    await expect(root.getByRole('link', { name: 'Download agenda file' }))
+      .toHaveAttribute('href', `${SOURCE_URL}&download=1`);
     await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
+    await expect(root.getByRole('button', { name: 'Refresh agenda' })).toHaveCount(0);
+    await expect(root.getByRole('link', { name: 'Open school agenda' }))
+      .toHaveAttribute('href', SOURCE_URL);
 
     await root.locator('#lsa-import-file').setInputFiles({
       name: 'agenda.docx', mimeType: DOCX_MIME, buffer: syntheticDocx(),
@@ -563,7 +621,7 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
 
     // An invalid file and an older-week file both keep the saved agenda.
     await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
-    await expect(root.getByRole('heading', { name: 'Import agenda file' })).toBeVisible();
+    await expect(root.getByRole('heading', { name: 'Download, then import' })).toBeVisible();
     await expect(root).toContainText('Current agenda: imported on');
     await root.locator('#lsa-import-file').setInputFiles({
       name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a docx'),
@@ -597,6 +655,51 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     // And it survives a reload with still no link.
     await page.reload();
     await expect(root).toContainText('Showing the agenda imported on');
+  });
+
+  test('PWA save failure points at download-then-import below and forces download=1', async ({ page }) => {
+    await mockWeather(page);
+    await page.route('https://school.example.sharepoint.com/**', (route) => route.fulfill({
+      status: 500, body: 'synthetic failure',
+    }));
+    await page.goto('/#/levi-school-agenda');
+    const root = page.locator('#levi-school-agenda-root');
+    await root.getByRole('button', { name: 'Go to Settings' }).click();
+    // A pasted viewer link may explicitly say download=0. Step 1 must
+    // still download the file, while the stored link stays exactly as
+    // pasted so Open school agenda opens the viewer form.
+    const viewerUrl = `${SOURCE_URL}&download=0`;
+    await root.getByLabel('School agenda link').fill(viewerUrl);
+    await root.getByRole('button', { name: 'Save and load agenda' }).click();
+    await expect(root).toContainText('Download, then import below');
+    await expect(root.getByRole('heading', { name: 'Download, then import' })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Download agenda file' }))
+      .toHaveAttribute('href', `${SOURCE_URL}&download=1`);
+    await expect(root.getByRole('link', { name: 'Open school agenda' }))
+      .toHaveAttribute('href', viewerUrl);
+    const saved = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), SETTINGS_KEY);
+    expect(saved.sourceUrl).toBe(viewerUrl);
+  });
+
+  test('non-SharePoint PWA link keeps Refresh in the unavailable state', async ({ page }) => {
+    await mockWeather(page);
+    await page.route('https://example.com/**', (route) => route.fulfill({
+      status: 500, body: 'synthetic failure',
+    }));
+    await page.goto('/#/');
+    await page.evaluate((settingsKey) => {
+      window.localStorage.setItem(settingsKey, JSON.stringify({
+        version: 1, sourceUrl: 'https://example.com/agenda.docx', classes: {},
+      }));
+    }, SETTINGS_KEY);
+    await page.goto('/#/levi-school-agenda');
+    await page.reload();
+    const root = page.locator('#levi-school-agenda-root');
+    await expect(root).toContainText('The agenda couldn’t be downloaded into the app');
+    await expect(root.getByRole('button', { name: 'Refresh agenda' })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Download agenda file' })).toHaveCount(0);
+    await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Open school agenda' })).toBeVisible();
   });
 
   test('native app downloads through CapacitorHttp, not browser fetch', async ({ page }) => {
@@ -642,6 +745,12 @@ test.describe("Levi's School Agenda (LSA) Phase 3", () => {
     expect(calls[0].url).toContain('download=1');
     expect(calls[0].connectTimeout).toBe(20000);
     expect(calls[0].readTimeout).toBe(20000);
+
+    // NiOSa Settings is unchanged: import fallback only, no PWA steps.
+    await root.getByRole('button', { name: 'Settings', exact: true }).last().click();
+    await expect(root.getByRole('heading', { name: 'Import agenda file' })).toBeVisible();
+    await expect(root.getByRole('link', { name: 'Download agenda file' })).toHaveCount(0);
+    await expect(root.getByRole('button', { name: /Import agenda file/ })).toBeVisible();
   });
 
   test('native stale-source result is discarded when the link changes mid-load', async ({ page }) => {

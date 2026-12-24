@@ -377,17 +377,33 @@
 .wt_danger_btn { border: 0; border-radius: 0.5rem; background: #b3261e; color: #fff; padding: 0.5rem 1rem; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
 .wt_delete_btn { color: var(--wt-danger); }
 
-/* Progress */
-.wt_progress_head { display: flex; align-items: baseline; gap: 0.75rem; margin-top: 0.75rem; }
-.wt_progress_big { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 3rem; font-weight: 700; line-height: 1; margin: 0; font-variant-numeric: tabular-nums; }
-.wt_progress_big span { font-size: 1.5rem; }
-.wt_delta_good { color: var(--wt-good); font-weight: 600; }
-.wt_delta_bad { color: var(--wt-danger); font-weight: 600; }
-.wt_chart_box { margin-top: 0.75rem; border: 1px solid var(--wt-border); background: var(--wt-surface); border-radius: 0.75rem; padding: 0.5rem; }
-.wt_chart { display: block; width: 100%; height: auto; }
-.wt_chart_note { margin-top: 0.75rem; border: 1px solid var(--wt-border); background: var(--wt-surface); border-radius: 0.75rem; padding: 0.75rem; font-size: 0.875rem; color: var(--wt-dim); }
-.wt_bike_section { margin-top: 1rem; }
-.wt_bike_head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; }
+/* Progress: small section labels, History stat tiles, tappable
+   exercise chips (no dropdown), one big load, labelled bars. */
+.wt_progress_label { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--wt-dim); margin: 1.25rem 0 0.5rem; }
+.wt_progress_label:first-child { margin-top: 0.25rem; }
+/* Light-theme dim on the page background is 4.33:1 — darken to AA. */
+:root[data-theme="light"] .wt_progress_label { color: #5c6a60; }
+.wt_progress_card { margin-top: 0; padding: 0.875rem; }
+.wt_progress_card .wt_tiles { margin-top: 0; }
+.wt_chips { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.workout_tracker_app .wt_chip { min-height: 2.75rem; max-width: 100%; border: 1px solid var(--wt-border); border-radius: 999px; background: transparent; color: var(--wt-dim); padding: 0.375rem 0.75rem; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+.workout_tracker_app .wt_chip--active { background: var(--wt-good); border-color: var(--wt-good); color: var(--wt-primary-text); font-weight: 700; }
+.workout_tracker_app .wt_chip--toggle { border-style: dashed; color: var(--wt-text); font-weight: 600; }
+.wt_progress_big { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 2.75rem; font-weight: 700; line-height: 1; margin: 0.75rem 0 0; font-variant-numeric: tabular-nums; }
+.wt_progress_big span { font-size: 1.125rem; color: var(--wt-dim); font-weight: 600; }
+.wt_progress_big .wt_progress_delta { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 0.875rem; white-space: nowrap; }
+.wt_delta_good { color: var(--wt-good); font-weight: 700; }
+.wt_delta_bad { color: var(--wt-danger); font-weight: 700; }
+.wt_progress_sub { color: var(--wt-dim); font-size: 0.875rem; margin: 0.25rem 0 0; font-variant-numeric: tabular-nums; }
+.wt_progress_note { color: var(--wt-dim); font-size: 0.8125rem; line-height: 1.45; margin: 0.625rem 0 0; }
+.wt_bars { display: flex; align-items: flex-end; gap: 0.625rem; margin-top: 0.75rem; }
+.wt_bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.wt_bar_value { font-size: 0.75rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wt_bar_track { display: flex; align-items: flex-end; width: 100%; height: 4rem; margin-top: 0.25rem; border-bottom: 1px solid var(--wt-border); }
+.wt_bar_fill { display: block; width: 70%; margin: 0 auto; border-radius: 0.3125rem 0.3125rem 0 0; }
+.wt_bar_fill--strength { background: var(--wt-good); }
+.wt_bar_fill--bike { background: var(--wt-accent); }
+.wt_bar_date { color: var(--wt-dim); font-size: 0.6875rem; margin-top: 0.3125rem; white-space: nowrap; }
 
 /* Empty states */
 .wt_empty { padding: 2.5rem 0; text-align: center; }
