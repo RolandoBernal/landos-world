@@ -2112,20 +2112,23 @@
       }
       const normalized = setSharedSettingsCache({ ...settings, syncStatus: 'synced', syncError: '' });
       const localSettings = getLocalSharedSettings?.();
-      // The settings fingerprint deliberately excludes the insulin plan ID, so
-      // a device whose local plan was re-activated with unchanged values (new
-      // local ID, same meaning) would never apply the authoritative settings
-      // and would stay stuck on a Plan ID verification mismatch. When the
-      // meaning matches but the IDs differ, still apply locally so the device
-      // adopts the authoritative plan ID. This is a local heal only: nothing
-      // uploads and the revision does not move. A remote row without an
-      // explicit insulin plan must never replace the local plan identity.
-      const localPlanId = localSettings
-        ? normalizeSharedSettings(localSettings).insulinPlan.id
+      // The settings fingerprint deliberately excludes the insulin plan ID and
+      // the migrated-to-17 flag — the two fields insulin-plan verification
+      // compares that sync ignores — so a device whose local plan diverged on
+      // either (re-activated with unchanged values) would never apply the
+      // authoritative settings and would stay stuck on a verification
+      // mismatch. When the meaning matches but the ID or flag differs, still
+      // apply locally so the device adopts the authoritative plan identity.
+      // This is a local heal only: nothing uploads and the revision does not
+      // move. A remote row without an explicit insulin plan must never
+      // replace the local plan identity.
+      const localPlan = localSettings
+        ? normalizeSharedSettings(localSettings).insulinPlan
         : null;
-      const planIdDiverged = normalized.hasExplicitInsulinPlan !== false
-        && localPlanId !== normalized.insulinPlan.id;
-      if (!getLocalSharedSettings || !sharedSettingsAreSame(localSettings, normalized) || planIdDiverged) {
+      const planIdentityDiverged = normalized.hasExplicitInsulinPlan !== false
+        && (localPlan?.id !== normalized.insulinPlan.id
+          || localPlan?.bedtimeBaseUnitsMigratedTo17 !== normalized.insulinPlan.bedtimeBaseUnitsMigratedTo17);
+      if (!getLocalSharedSettings || !sharedSettingsAreSame(localSettings, normalized) || planIdentityDiverged) {
         onSharedSettingsChange?.(normalized);
       }
     }

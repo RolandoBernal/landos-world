@@ -10321,14 +10321,17 @@
       updatedAt: now,
     };
     // Re-activating the current plan with unchanged meaning is a sync no-op
-    // (the shared-settings fingerprint excludes the plan ID), so keep the
-    // existing identity instead of minting an ID that would diverge from the
-    // authoritative plan and trip insulin-plan verification. A genuinely
-    // changed plan still gets a fresh ID, exactly as before.
+    // (the shared-settings fingerprint excludes the plan ID and the
+    // migrated-to-17 flag, the two fields verification compares that sync
+    // ignores), so keep the existing identity and flag instead of diverging
+    // from the authoritative plan and tripping insulin-plan verification with
+    // no upload to heal it. A genuinely changed plan still gets a fresh ID
+    // and the migrated flag, exactly as before.
     if (typeof currentPlan.id === 'string' && currentPlan.id
       && insulinPlansHaveSameMeaning(plan, currentPlan)) {
       plan.id = currentPlan.id;
       plan.createdAt = currentPlan.createdAt || now;
+      plan.bedtimeBaseUnitsMigratedTo17 = currentPlan.bedtimeBaseUnitsMigratedTo17 === true;
     }
     return { plan };
   }

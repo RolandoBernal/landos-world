@@ -1447,6 +1447,47 @@ test('same-meaning plan with a divergent local ID adopts the authoritative ID on
   assert.equal(applied.length, 1);
 });
 
+test('same-meaning plan with a divergent migrated-to-17 flag adopts the authoritative flag on reconcile', async () => {
+  const supabase = createMockSupabase([], {
+    sharedSettingsRows: [remoteSharedSettingsRow({
+      settings: {
+        insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative', bedtimeBaseUnitsMigratedTo17: false }),
+      },
+    })],
+  });
+  const context = createSyncContext({
+    supabase,
+    config: { url: 'https://example.supabase.co', publishableKey: 'publishable-key-for-browser-tests-123' },
+  });
+  // Local plan matches on meaning and ID; only the flag verification compares
+  // (and sync ignores) diverged, e.g. an unchanged activation flipped it.
+  let localSettings = sharedSettings({
+    insulinPlan: sharedInsulinPlan({ id: 'plan-authoritative', bedtimeBaseUnitsMigratedTo17: true }),
+  });
+  const applied = [];
+  const repository = context.LeeLeeTrackerSync.createRepository({
+    ...createDocumentStore(),
+    getLocalSharedSettings: () => localSettings,
+    onSharedSettingsChange: (value) => {
+      applied.push(value);
+      localSettings = value;
+    },
+  });
+
+  await repository.initialize();
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].insulinPlan.id, 'plan-authoritative');
+  assert.equal(applied[0].insulinPlan.bedtimeBaseUnitsMigratedTo17, false);
+  assert.equal(repository.getConflicts().length, 0);
+  assert.equal(repository.getSyncStatus().sharedSettingsPendingCount, 0);
+  assert.equal(supabase.client.rpcCalls.length, 0);
+
+  // After adoption the flag matches, so later reconciles must not re-fire.
+  await repository.syncSharedSettings();
+  assert.equal(applied.length, 1);
+});
+
 test('identical meaning and plan ID does not re-apply shared settings', async () => {
   const supabase = createMockSupabase([], {
     sharedSettingsRows: [remoteSharedSettingsRow({

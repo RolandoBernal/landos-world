@@ -2481,6 +2481,30 @@ test('repeated unchanged plan activations keep the plan ID and a single open pla
   );
 });
 
+test('unchanged activation preserves the migrated-to-17 flag and stays verified', () => {
+  const runtime = createTrackerRuntime({}, { editorAccess: true });
+  // Legacy plan not yet migrated: the settings form would set the flag true,
+  // but sync ignores the flag, so flipping it on an unchanged activation
+  // would diverge from the authoritative plan with no upload to heal it and
+  // verification would stay MISMATCH on Migrated-to-17.
+  const plan = planActivationPlan({ bedtimeBaseUnitsMigratedTo17: false });
+  installPlans(runtime, [plan], plan.id);
+
+  const result = runtime.editorTestAccess.buildPlanFromSettingsForm(planSettingsForm(plan));
+  assert.equal(result.error, undefined);
+  assert.equal(result.plan.id, plan.id);
+  assert.equal(result.plan.bedtimeBaseUnitsMigratedTo17, false);
+  runtime.editorTestAccess.setPendingPlan(result.plan);
+  runtime.editorTestAccess.activatePendingPlan();
+
+  const active = runtime.LeeLeeTrackerStorage.getActiveInsulinPlan();
+  assert.equal(active.id, plan.id);
+  assert.equal(active.bedtimeBaseUnitsMigratedTo17, false);
+  const verification = evaluateVerification(runtime, active, plan);
+  assert.equal(verification.status, 'VERIFIED');
+  assert.deepEqual(Array.from(verification.mismatchedPaths), []);
+});
+
 test('activating a genuinely changed plan still mints a new ID and closes the old plan', () => {
   const runtime = createTrackerRuntime({}, { editorAccess: true });
   const plan = planActivationPlan();
