@@ -1747,6 +1747,11 @@
     required.forEach(([key, label]) => {
       if (!Object.hasOwn(source, key)) missing.push(label);
     });
+    // A present-but-empty/non-string ID is not an identity: treat it as
+    // missing so verification fails closed (NOT_VERIFIED) instead of
+    // comparing a substituted ID. The sync module likewise substitutes the
+    // default plan ID for a missing ID, which must never silently verify.
+    if (typeof source.id !== 'string' || !source.id) missing.push('Plan ID');
     if (!source.mealBaseUnitsByType || typeof source.mealBaseUnitsByType !== 'object') {
       missing.push('Meal base doses');
     } else {
@@ -1801,7 +1806,7 @@
     const nowTimestamp = new Date().toISOString();
     const normalized = {
       ...sourcePlan,
-      id: typeof sourcePlan.id === 'string' ? sourcePlan.id : createId(),
+      id: typeof sourcePlan.id === 'string' && sourcePlan.id ? sourcePlan.id : createId(),
       name: String(sourcePlan.name || DEFAULT_INSULIN_PLAN.name).trim().slice(0, 80),
       effectiveFrom,
       effectiveTo,
@@ -1872,6 +1877,41 @@
       return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
     }
     return JSON.stringify(value);
+  }
+
+  // Mirrors sharedInsulinPlanMeaning in js/lee-lees-tracker-sync.js: the field
+  // set the shared-settings sync fingerprint compares. It deliberately
+  // excludes the plan ID (and createdAt/updatedAt), so a plan whose meaning
+  // is unchanged is a sync no-op and must keep its existing ID — minting a
+  // new one would diverge from the authoritative ID with no upload to heal
+  // it, and insulin-plan verification (which does compare ID) would block
+  // suggested doses. Keep this field list in step with the sync module.
+  function getInsulinPlanMeaningSnapshot(plan) {
+    const snapshot = clonePlanSnapshot(normalizeInsulinPlan(plan));
+    if (!snapshot) return null;
+    return {
+      name: snapshot.name,
+      effectiveFrom: snapshot.effectiveFrom,
+      effectiveTo: snapshot.effectiveTo,
+      mealBaseUnitsByType: snapshot.mealBaseUnitsByType,
+      mealBaseUnits: snapshot.mealBaseUnits,
+      bedtimeBaseUnits: snapshot.bedtimeBaseUnits,
+      insulinCarbRatioGrams: snapshot.insulinCarbRatioGrams,
+      doseRoundingMode: snapshot.doseRoundingMode,
+      doseIncrementUnits: snapshot.doseIncrementUnits,
+      minimumAllowableDoseUnits: snapshot.minimumAllowableDoseUnits,
+      temporaryEatingAdjustment: snapshot.temporaryEatingAdjustment,
+      targetGlucoseMin: snapshot.targetGlucoseMin,
+      targetGlucoseMax: snapshot.targetGlucoseMax,
+      supportedMealTypes: snapshot.supportedMealTypes,
+      correctionRanges: snapshot.correctionRanges,
+      notes: sanitizeNotes(snapshot.notes),
+    };
+  }
+
+  function insulinPlansHaveSameMeaning(left, right) {
+    return stableJson(getInsulinPlanMeaningSnapshot(left))
+      === stableJson(getInsulinPlanMeaningSnapshot(right));
   }
 
   const INSULIN_PLAN_COMPARISON_FIELDS = [
@@ -10252,36 +10292,48 @@
     const effectiveFrom = form.elements.effectiveFrom.value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) return { error: 'Effective date is required.' };
     const now = new Date().toISOString();
-    return {
-      plan: {
-        id: createId(),
-        name: String(form.elements.planName.value || DEFAULT_INSULIN_PLAN.name).trim().slice(0, 80),
-        effectiveFrom,
-        effectiveTo: null,
-        mealBaseUnitsByType,
-        mealBaseUnits: mealBaseUnitsByType.Breakfast,
-        bedtimeBaseUnits,
-        bedtimeBaseUnitsMigratedTo17: true,
-        insulinCarbRatioGrams,
-        doseRoundingMode,
-        doseIncrementUnits: roundToPrecision(doseIncrementUnits),
-        minimumAllowableDoseUnits: roundToPrecision(minimumAllowableDoseUnits),
-        temporaryEatingAdjustment: {
-          enabled: adjustmentEnabled,
-          units: adjustmentUnits == null ? currentAdjustment.units : roundToPrecision(adjustmentUnits),
-          startsAt: adjustmentStartsAt || currentAdjustment.startsAt,
-          endsAt: adjustmentEndsAt || currentAdjustment.endsAt,
-          contexts: [...TEMPORARY_EATING_ADJUSTMENT_CONTEXTS],
-        },
-        targetGlucoseMin,
-        targetGlucoseMax,
-        supportedMealTypes: [...MEAL_TYPES],
-        correctionRanges: ranges,
-        notes: sanitizeNotes(form.elements.notes.value),
-        createdAt: now,
-        updatedAt: now,
+    const plan = {
+      id: createId(),
+      name: String(form.elements.planName.value || DEFAULT_INSULIN_PLAN.name).trim().slice(0, 80),
+      effectiveFrom,
+      effectiveTo: null,
+      mealBaseUnitsByType,
+      mealBaseUnits: mealBaseUnitsByType.Breakfast,
+      bedtimeBaseUnits,
+      bedtimeBaseUnitsMigratedTo17: true,
+      insulinCarbRatioGrams,
+      doseRoundingMode,
+      doseIncrementUnits: roundToPrecision(doseIncrementUnits),
+      minimumAllowableDoseUnits: roundToPrecision(minimumAllowableDoseUnits),
+      temporaryEatingAdjustment: {
+        enabled: adjustmentEnabled,
+        units: adjustmentUnits == null ? currentAdjustment.units : roundToPrecision(adjustmentUnits),
+        startsAt: adjustmentStartsAt || currentAdjustment.startsAt,
+        endsAt: adjustmentEndsAt || currentAdjustment.endsAt,
+        contexts: [...TEMPORARY_EATING_ADJUSTMENT_CONTEXTS],
       },
+      targetGlucoseMin,
+      targetGlucoseMax,
+      supportedMealTypes: [...MEAL_TYPES],
+      correctionRanges: ranges,
+      notes: sanitizeNotes(form.elements.notes.value),
+      createdAt: now,
+      updatedAt: now,
     };
+    // Re-activating the current plan with unchanged meaning is a sync no-op
+    // (the shared-settings fingerprint excludes the plan ID and the
+    // migrated-to-17 flag, the two fields verification compares that sync
+    // ignores), so keep the existing identity and flag instead of diverging
+    // from the authoritative plan and tripping insulin-plan verification with
+    // no upload to heal it. A genuinely changed plan still gets a fresh ID
+    // and the migrated flag, exactly as before.
+    if (typeof currentPlan.id === 'string' && currentPlan.id
+      && insulinPlansHaveSameMeaning(plan, currentPlan)) {
+      plan.id = currentPlan.id;
+      plan.createdAt = currentPlan.createdAt || now;
+      plan.bedtimeBaseUnitsMigratedTo17 = currentPlan.bedtimeBaseUnitsMigratedTo17 === true;
+    }
+    return { plan };
   }
 
   function rememberPlanDraftFromSettingsForm(form) {
@@ -10391,18 +10443,34 @@
     const pendingStart = createDateStartTimestamp(pendingPlan.effectiveFrom);
     setPersistenceStatus('saving');
     updateTrackerData((current) => {
-      const nextPlans = current.insulinPlans.map((plan) => {
+      // An unchanged re-activation reuses the current plan ID (see
+      // buildPlanFromSettingsForm): replace that plan in place rather than
+      // closing it at its own effectiveFrom and appending a same-ID
+      // duplicate, which the active-plan pointer lookup would resolve to
+      // the closed copy. Extra same-ID copies, if any ever accumulated, are
+      // dropped. A changed plan has a fresh ID and appends as before.
+      let replacedPendingPlan = false;
+      const nextPlans = [];
+      current.insulinPlans.forEach((plan) => {
+        if (plan.id === pendingPlan.id) {
+          if (!replacedPendingPlan) {
+            nextPlans.push(pendingPlan);
+            replacedPendingPlan = true;
+          }
+          return;
+        }
         const range = getPlanTimestampRange(plan);
         if (pendingStart != null && range.start <= pendingStart && range.end > pendingStart) {
-          return {
+          nextPlans.push({
             ...plan,
             effectiveTo: pendingPlan.effectiveFrom,
             updatedAt: new Date().toISOString(),
-          };
+          });
+          return;
         }
-        return plan;
+        nextPlans.push(plan);
       });
-      nextPlans.push(pendingPlan);
+      if (!replacedPendingPlan) nextPlans.push(pendingPlan);
       return {
         ...current,
         insulinPlans: nextPlans,
