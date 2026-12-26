@@ -272,6 +272,9 @@
     if (!['tubeless', 'tubes'].includes(bike.setup)) return `bike "${bike.name}" has an invalid setup`;
     if (!['disc', 'rim'].includes(bike.brake)) return `bike "${bike.name}" has an invalid brake type`;
     if (!isNumIn(bike.weightLb, 0, 60)) return `bike "${bike.name}" has an invalid weight`;
+    // Retired is optional: data saved before retire-a-bike has no flag
+    // and reads as active. When present it must be a plain boolean.
+    if (bike.retired !== undefined && typeof bike.retired !== 'boolean') return `bike "${bike.name}" has an invalid retired flag`;
     return null;
   }
 
@@ -305,15 +308,31 @@
     return null;
   }
 
+  const isRetired = (bike) => bike.retired === true;
+  const activeBikes = (d) => d.bikes.filter((b) => !isRetired(b));
+
   // Keep only the known fields, in stored order, so a round trip is stable.
+  // The retired flag is written only when true, so a garage with no retired
+  // bikes serializes exactly as it did before retire-a-bike. A preferred
+  // bike that has been retired (e.g. an imported file) heals to the first
+  // active bike, or null when every bike is retired — Home never lands on
+  // a retired bike.
   function normalizeData(value) {
     const loc = value.location;
+    const bikes = value.bikes.map((b) => ({
+      id: b.id, name: b.name, frontMm: b.frontMm, rearMm: b.rearMm,
+      setup: b.setup, brake: b.brake, weightLb: b.weightLb,
+      ...(isRetired(b) ? { retired: true } : {}),
+    }));
+    const preferred = bikes.find((b) => b.id === value.prefs.bikeId);
+    const bikeId = preferred && !isRetired(preferred)
+      ? preferred.id
+      : (value.prefs.bikeId === null || value.prefs.bikeId === undefined
+        ? null
+        : (bikes.find((b) => !isRetired(b))?.id ?? null));
     return {
       version: STORAGE_VERSION,
-      bikes: value.bikes.map((b) => ({
-        id: b.id, name: b.name, frontMm: b.frontMm, rearMm: b.rearMm,
-        setup: b.setup, brake: b.brake, weightLb: b.weightLb,
-      })),
+      bikes,
       riderWeightLb: value.riderWeightLb,
       location: {
         mode: loc.mode,
@@ -323,7 +342,7 @@
         lon: loc.lon ?? null,
       },
       prefs: {
-        bikeId: value.prefs.bikeId ?? null,
+        bikeId,
         surface: value.prefs.surface,
         rideType: value.prefs.rideType,
         durationMin: value.prefs.durationMin,
@@ -558,7 +577,8 @@
   const metric = () => data().prefs.unitSystem === 'metric';
   const selectedBike = () => {
     const d = data();
-    return d.bikes.find((b) => b.id === d.prefs.bikeId) || d.bikes[0] || null;
+    const active = activeBikes(d);
+    return active.find((b) => b.id === d.prefs.bikeId) || active[0] || null;
   };
 
   function escapeHtml(value) {
@@ -624,11 +644,14 @@
   // The resulting data is also run through the loader's own validation,
   // so this path can never produce a stored value that fails it.
   function applyPrefsPatch(fresh, patch) {
+    // A retired bike is not pickable either: a stale tab can still show a
+    // button for a bike another tab retired.
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'bikeId')
       && patch.bikeId !== null && patch.bikeId !== undefined
-      && !fresh.bikes.some((b) => b.id === patch.bikeId)) return null;
-    const bike = fresh.bikes.find((b) => b.id === fresh.prefs.bikeId) || fresh.bikes[0] || null;
-    const next = { ...fresh, prefs: { ...fresh.prefs, bikeId: fresh.prefs.bikeId ?? (bike ? bike.id : null), ...patch } };
+      && !activeBikes(fresh).some((b) => b.id === patch.bikeId)) return null;
+    const active = activeBikes(fresh);
+    const bike = active.find((b) => b.id === fresh.prefs.bikeId) || active[0] || null;
+    const next = { ...fresh, prefs: { ...fresh.prefs, bikeId: bike ? bike.id : null, ...patch } };
     if (validateDataValue(next) !== null) return null;
     return next;
   }
@@ -909,12 +932,43 @@
 
   function deleteBike(id) {
     // Same ordering as the saves: the editor state is cleared before the
-    // render that follows the successful write.
+    // render that follows the successful write. The preferred-bike
+    // fallback is the first ACTIVE bike left — never a retired one.
     commit((fresh) => {
       const bikes = fresh.bikes.filter((b) => b.id !== id);
-      const prefs = fresh.prefs.bikeId === id ? { ...fresh.prefs, bikeId: bikes[0] ? bikes[0].id : null } : fresh.prefs;
+      const fallback = bikes.find((b) => !isRetired(b));
+      const prefs = fresh.prefs.bikeId === id ? { ...fresh.prefs, bikeId: fallback ? fallback.id : null } : fresh.prefs;
       return { ...fresh, bikes, prefs };
     }, 'Bike removed', () => {
+      editingBikeId = null;
+      editDraft = null;
+      confirmDeleteId = null;
+    });
+  }
+
+  // Retire / un-retire: one flag on the bike record, specs untouched.
+  // Retiring the preferred bike moves Home to the first active bike left
+  // (or null when all are retired); un-retiring into an empty preference
+  // (every bike was retired) makes that bike the preferred one again.
+  // Reversible, so no confirm step — unlike Remove.
+  function setBikeRetired(id, retired) {
+    commit((fresh) => {
+      if (!fresh.bikes.some((b) => b.id === id)) return null; // deleted in another tab
+      const bikes = fresh.bikes.map((b) => {
+        if (b.id !== id) return b;
+        if (retired) return { ...b, retired: true };
+        const { retired: _wasRetired, ...rest } = b;
+        return rest;
+      });
+      let prefs = fresh.prefs;
+      if (retired && fresh.prefs.bikeId === id) {
+        const fallback = bikes.find((b) => !isRetired(b));
+        prefs = { ...fresh.prefs, bikeId: fallback ? fallback.id : null };
+      } else if (!retired && (fresh.prefs.bikeId === null || fresh.prefs.bikeId === undefined)) {
+        prefs = { ...fresh.prefs, bikeId: id };
+      }
+      return { ...fresh, bikes, prefs };
+    }, retired ? 'Bike retired' : 'Bike back in the garage', () => {
       editingBikeId = null;
       editDraft = null;
       confirmDeleteId = null;
@@ -1107,9 +1161,10 @@
     const d = data();
     const derived = currentDerived();
     if (!derived) {
+      const allRetired = d.bikes.length > 0;
       return `<section class="tpc_card tpc_empty">
-        <p class="tpc_empty_title">No bikes in the garage yet.</p>
-        <p class="tpc_dim">Add your first bike in the Garage and the calculator will have something to work with.</p>
+        <p class="tpc_empty_title">${allRetired ? 'All your bikes are retired.' : 'No bikes in the garage yet.'}</p>
+        <p class="tpc_dim">${allRetired ? 'Un-retire one in the Garage, or add a new bike, and the calculator will have something to work with.' : 'Add your first bike in the Garage and the calculator will have something to work with.'}</p>
         <button type="button" class="tpc_primary_btn" data-tpc-action="nav" data-view="garage">Go to the Garage</button>
       </section>
       ${renderWeatherCard()}`;
@@ -1134,7 +1189,7 @@
     <section aria-label="Choose a bike">
       <h2 class="tpc_section_title">Pick your bike</h2>
       <div class="tpc_grid">
-        ${d.bikes.map((b) => choiceButton({ selected: b.id === bike.id, action: 'pick-bike', attrs: `data-id="${b.id}"`, label: b.name, hint: `${b.frontMm}/${b.rearMm} mm · ${b.setup} · ${b.brake}` })).join('')}
+        ${activeBikes(d).map((b) => choiceButton({ selected: b.id === bike.id, action: 'pick-bike', attrs: `data-id="${b.id}"`, label: b.name, hint: `${b.frontMm}/${b.rearMm} mm · ${b.setup} · ${b.brake}` })).join('')}
       </div>
     </section>
 
@@ -1259,7 +1314,7 @@
     </div>`;
   }
 
-  function renderBikeForm(draft, { saveLabel, editingId = null }) {
+  function renderBikeForm(draft, { saveLabel, editingId = null, editingRetired = false }) {
     const m = metric();
     const numField = (label, field) => `<label class="tpc_field">
         <span class="tpc_field_label">${escapeHtml(label)}</span>
@@ -1282,6 +1337,7 @@
       ${bikeFormError ? `<p role="alert" class="tpc_error">${escapeHtml(bikeFormError)}</p>` : ''}
       <div class="tpc_form_actions">
         <button type="button" class="tpc_primary_btn" data-tpc-action="${editingId !== null ? 'save-edit-bike' : 'save-add-bike'}">${escapeHtml(saveLabel)}</button>
+        ${editingId !== null ? `<button type="button" class="tpc_outline_btn" data-tpc-action="${editingRetired ? 'unretire-bike' : 'retire-bike'}" data-id="${editingId}">${editingRetired ? 'Un-retire' : 'Retire'}</button>` : ''}
         ${editingId !== null ? `<button type="button" class="tpc_danger_btn" data-tpc-action="delete-bike" data-id="${editingId}">${confirmDeleteId === editingId ? 'Tap again to remove' : 'Remove'}</button>` : ''}
       </div>
       ${editingId !== null ? '<button type="button" class="tpc_cancel_btn" data-tpc-action="cancel-edit-bike">Cancel</button>' : ''}
@@ -1291,21 +1347,27 @@
   function renderGarage() {
     const d = data();
     const m = metric();
-    return `<section aria-label="Garage" class="tpc_stack">
-      <h2 class="tpc_section_title">Your bikes</h2>
-      ${d.bikes.map((bike) => `<div class="tpc_card">
-        ${editingBikeId === bike.id && editDraft ? renderBikeForm(editDraft, { saveLabel: 'Save bike', editingId: bike.id }) : `<div class="tpc_bike_row">
+    const active = activeBikes(d);
+    const retired = d.bikes.filter(isRetired);
+    const bikeCard = (bike) => `<div class="tpc_card${isRetired(bike) ? ' tpc_card--retired' : ''}">
+        ${editingBikeId === bike.id && editDraft ? renderBikeForm(editDraft, { saveLabel: 'Save bike', editingId: bike.id, editingRetired: isRetired(bike) }) : `<div class="tpc_bike_row">
           <div>
             <p class="tpc_bike_name">${escapeHtml(bike.name)}</p>
             <p class="tpc_bike_sub">${bike.frontMm}/${bike.rearMm} mm · ${escapeHtml(bike.setup)} · ${escapeHtml(bike.brake)} brakes · ${fmtWeight(bike.weightLb, m)}</p>
           </div>
           <button type="button" class="tpc_edit_btn" data-tpc-action="edit-bike" data-id="${bike.id}">Edit</button>
         </div>`}
-      </div>`).join('')}
+      </div>`;
+    return `<section aria-label="Garage" class="tpc_stack">
+      <h2 class="tpc_section_title">Your bikes</h2>
+      ${active.map(bikeCard).join('')}
+      ${active.length === 0 && retired.length > 0 ? '<p class="tpc_dim">No active bikes — un-retire one below, or add a new bike.</p>' : ''}
       ${showAdd && addDraft ? `<div class="tpc_card tpc_card--accent">
         ${renderBikeForm(addDraft, { saveLabel: 'Add bike' })}
         <button type="button" class="tpc_cancel_btn" data-tpc-action="cancel-add-bike">Cancel</button>
       </div>` : `<button type="button" class="tpc_add_btn" data-tpc-action="show-add-bike">+ Add a bike</button>`}
+      ${retired.length > 0 ? `<h2 class="tpc_section_title tpc_retired_title">Retired</h2>
+      ${retired.map(bikeCard).join('')}` : ''}
       <p class="tpc_fineprint">Pressures come from a Silca/SRAM-style model: system weight, tire width, and surface, front lower than rear, capped at safe limits for each setup. Cross-check the result against the max pressure printed on your tire and rim.</p>
     </section>`;
   }
@@ -1525,6 +1587,12 @@
       case 'save-edit-bike':
         saveEditBike();
         break;
+      case 'retire-bike':
+        setBikeRetired(Number(el.dataset.id), true);
+        break;
+      case 'unretire-bike':
+        setBikeRetired(Number(el.dataset.id), false);
+        break;
       case 'delete-bike': {
         const id = Number(el.dataset.id);
         if (confirmDeleteId === id) deleteBike(id);
@@ -1667,6 +1735,8 @@
     saveData,
     mutateData,
     applyPrefsPatch,
+    isRetired,
+    activeBikes,
     replaceData,
     replaceIsStale,
     storedRawNow,
