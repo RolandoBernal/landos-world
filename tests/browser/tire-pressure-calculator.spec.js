@@ -598,4 +598,55 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     await expect(root(page)).toContainText('No bikes in the garage yet.');
     await expect(page).toHaveTitle(/Tire Pressure Calculator/);
   });
+  test('Garage miles: starting baseline + tagged LWWT rides, retired total kept', async ({ page }) => {
+    await mockWeather(page);
+    await page.goto('/#/');
+    await page.evaluate(() => {
+      const bike = (id, name, extra = {}) => ({ id, name, frontMm: 42, rearMm: 42, setup: 'tubeless', brake: 'disc', weightLb: 15, ...extra });
+      window.localStorage.setItem('lando-world:tire-pressure-calculator:v1', JSON.stringify({
+        version: 1,
+        bikes: [
+          bike(2, 'Quick Silver', { startingMiles: 60 }),
+          bike(3, 'Madone', { retired: true, startingMiles: 5000 }),
+          bike(4, 'El Toro Rojo'),
+        ],
+        riderWeightLb: 215,
+        location: { mode: 'city', cityId: 'nashville', label: 'Nashville, Tennessee', lat: 36.16589, lon: -86.78444 },
+        prefs: { bikeId: 2, surface: 'greenway', rideType: 'endurance', durationMin: 120, unitSystem: 'imperial', wetAdjust: false },
+      }));
+      const ride = (id, template, place, bikeId, distanceKm) => ({
+        id, date: '2026-12-24', template, place, week: 1, phase: 'Foundation', notes: '', feeling: '',
+        durationMin: 60, bikeTag: null, bikeId, distanceKm, createdAt: '2026-12-24T00:00:00.000Z',
+        exercises: [{ name: 'Free ride', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: null, minutes: 60, watts: null, rpe: null, done: true }] }],
+      });
+      window.localStorage.setItem('lando-world:workout-tracker:v1', JSON.stringify({
+        version: 2,
+        sessions: [
+          ride(1, 'FreeRide', 'outdoors', 2, 77.505), // 48.2 mi
+          ride(2, 'Bike2', 'trainer', 2, 32.187), // indoor 20.0 mi — counts
+          ride(3, 'FreeRide', 'outdoors', 3, 16.0935), // retired bike: +10 mi
+        ],
+      }));
+    });
+    await page.goto('/#/tire-pressure-calculator');
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await expect(root(page)).toContainText('42/42 mm · tubeless · disc brakes · 15 lb · 128 mi');
+    await expect(root(page).locator('.tpc_card--retired')).toContainText('5,010 mi');
+    await expect(root(page)).toContainText('El Toro Rojo');
+    await expect(root(page)).toContainText('· 0 mi');
+
+    // Starting miles edits through the form; negative is refused.
+    await root(page).locator('[data-tpc-action="edit-bike"][data-id="4"]').click();
+    await root(page).getByLabel('Starting miles').fill('-5');
+    await root(page).locator('[data-tpc-action="save-edit-bike"]').click();
+    await expect(root(page)).toContainText('Starting miles needs to be 0 or more');
+    await root(page).getByLabel('Starting miles').fill('250');
+    await root(page).locator('[data-tpc-action="save-edit-bike"]').click();
+    await expect(root(page)).toContainText('· 250 mi');
+    const stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes.find((b) => b.id === 4).startingMiles).toBe(250);
+  });
+
 });

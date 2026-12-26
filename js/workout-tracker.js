@@ -13,6 +13,13 @@
   // misreading per-implement loads as totals.
   const STORAGE_KEY = 'lando-world:workout-tracker:v1';
   const STORAGE_VERSION = 2;
+  // The TPC Garage is the single bike list (Chief, 2026-12-26): LWWT
+  // reads it from TPC's own storage key on this device — same-origin
+  // localStorage, no sync, no second list to keep in step. A ride
+  // session stores the garage bike's id as `bikeId` (not `bikeTag`,
+  // which is the Bike 1 FTP/MAP progression tag); TPC sums the tagged
+  // sessions' distances into each bike's miles.
+  const TPC_STORAGE_KEY = 'lando-world:tire-pressure-calculator:v1';
   const TOTAL_LOAD_VERSION = 1;
 
   const TEMPLATES_LIST = ['A', 'B', 'C', 'Bike1', 'Bike2', 'FreeRide'];
@@ -148,6 +155,67 @@
   const isFreeRide = (id) => id === 'FreeRide';
   const isRideTemplate = (id) => isBikeTemplate(id) || id === 'FreeRide';
   const isStrengthTemplate = (id) => id === 'A' || id === 'B' || id === 'C';
+
+  // The garage bikes a ride can be tagged with: active only (retired
+  // bikes keep their miles in TPC but are never picked for a new ride).
+  // Read defensively — a missing/corrupt TPC store, or a bike row that
+  // does not look like a bike, simply means no picker choices and the
+  // ride saves untagged; LWWT never blocks on TPC's data. Only the
+  // fields the picker needs are kept.
+  function garageActiveBikes(storage) {
+    let raw = null;
+    try {
+      const store = storage || (typeof window !== 'undefined' ? window.localStorage : null);
+      raw = store ? store.getItem(TPC_STORAGE_KEY) : null;
+    } catch {
+      return [];
+    }
+    if (!raw) return [];
+    let value;
+    try { value = JSON.parse(raw); } catch { return []; }
+    if (!value || !Array.isArray(value.bikes)) return [];
+    return value.bikes
+      .filter((b) => b && Number.isInteger(b.id) && b.id >= 1
+        && typeof b.name === 'string' && b.name.trim().length > 0
+        && b.retired !== true)
+      .map((b) => ({ id: b.id, name: b.name }));
+  }
+
+  // Every garage bike by id (retired included), for naming the bike an
+  // edited ride is already tagged with. Same defensive read.
+  function garageBikeName(bikeId, storage) {
+    if (bikeId == null) return null;
+    let raw = null;
+    try {
+      const store = storage || (typeof window !== 'undefined' ? window.localStorage : null);
+      raw = store ? store.getItem(TPC_STORAGE_KEY) : null;
+    } catch {
+      return null;
+    }
+    if (!raw) return null;
+    let value;
+    try { value = JSON.parse(raw); } catch { return null; }
+    if (!value || !Array.isArray(value.bikes)) return null;
+    const bike = value.bikes.find((b) => b && b.id === bikeId && typeof b.name === 'string');
+    return bike ? bike.name : null;
+  }
+
+  // The bike a new ride starts tagged with: the one on the most recent
+  // tagged ride, so the usual case is zero taps. Derived from the
+  // sessions themselves — no separate last-used preference to drift.
+  // If that bike has since been retired or removed it is not in the
+  // active list, so the scan continues to the most recent tag that
+  // still is; no active tagged ride at all means untagged (null),
+  // never a guess at the first bike in the garage.
+  function defaultBikeId(sessions, activeBikes) {
+    const activeIds = new Set((activeBikes || []).map((b) => b.id));
+    if (activeIds.size === 0) return null;
+    const newestFirst = [...(sessions || [])]
+      .filter((s) => isRideTemplate(s.template) && s.bikeId != null)
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id));
+    const hit = newestFirst.find((s) => activeIds.has(s.bikeId));
+    return hit ? hit.bikeId : null;
+  }
 
   // Cool-down stretch block (Chief, 2026-12-23): the same six
   // stretches appended to every Day A/B/C logger — not a separate
@@ -1554,6 +1622,9 @@
       feeling: s.feeling ?? '',
       durationMin: s.durationMin ?? null,
       bikeTag: s.template === 'Bike1' ? (s.bikeTag ?? null) : null,
+      // Garage bike tag: ride sessions only, omitted entirely when
+      // untagged so pre-picker sessions round-trip exactly as before.
+      ...(isRideTemplate(s.template) && s.bikeId != null ? { bikeId: s.bikeId } : {}),
       ...rideMetricsToStore(s.template, s),
       createdAt: typeof s.createdAt === 'string' ? s.createdAt : '',
       exercises: [...s.exercises]
@@ -1613,6 +1684,12 @@
     const tag = s.bikeTag ?? null;
     if (tag !== null && !BIKE_TAGS.includes(tag)) return `session ${s.id} has an invalid bike tag`;
     if (tag !== null && s.template !== 'Bike1') return `session ${s.id} carries a bike tag on a non-Bike 1 session`;
+    // Garage bike id: absent/null on every pre-picker export. Any
+    // positive integer is accepted — the bike may have been removed
+    // from the garage since; the tag is history, not a live reference
+    // LWWT can check (TPC simply has no card to add those miles to).
+    if (s.bikeId != null && !(Number.isInteger(s.bikeId) && s.bikeId >= 1)) return `session ${s.id} has an invalid bike id`;
+    if (s.bikeId != null && !isRideTemplate(s.template)) return `session ${s.id} carries a bike id on a non-ride session`;
     // Cool-down record: absent/null on every pre-cool-down export.
     // When present it is strength-only, 1–12 explicit stretch rows —
     // seconds are seconds, never reps in disguise.
@@ -1747,6 +1824,7 @@
       feeling: s.feeling,
       durationMin: s.durationMin ?? null,
       bikeTag: s.bikeTag ?? null,
+      bikeId: s.bikeId ?? null,
       createdAt: s.createdAt,
       doneSets: sets.filter((x) => x.done).length,
       totalSets: sets.length,
@@ -2093,6 +2171,7 @@
         place: existing.place,
         week: existing.week,
         bikeTag: existingTag,
+        bikeId: bike ? (existing.bikeId ?? null) : null,
         notes: existing.notes,
         feeling: existing.feeling ?? '',
         originalFeeling: existing.feeling ?? '',
@@ -2145,7 +2224,7 @@
       });
       return {
         sessionId: null, scheduledTag: parseBike1Tag(tag) || 'FTP1', date: todayISO(), template,
-        place: 'trainer', week, bikeTag: tag, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, cooldown: [], cooldownWasStored: false, exercises,
+        place: 'trainer', week, bikeTag: tag, bikeId: null, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null, cooldown: [], cooldownWasStored: false, exercises,
       };
     }
     const tpl = templateById(template);
@@ -2174,7 +2253,7 @@
     }
     return {
       sessionId: null, scheduledTag: 'FTP1', date: todayISO(), template, place, week,
-      bikeTag: null, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null,
+      bikeTag: null, bikeId: null, notes: '', feeling: '', originalFeeling: null, durationMin: '', ride: null,
       cooldown: cooldownDraft(null), cooldownWasStored: false, exercises,
     };
   }
@@ -2192,6 +2271,7 @@
       feeling: feelingForSave(d),
       durationMin: parse(d.durationMin),
       bikeTag: d.template === 'Bike1' ? d.bikeTag : null,
+      ...(isRideTemplate(d.template) && d.bikeId != null ? { bikeId: d.bikeId } : {}),
       ...rideMetricsToStore(d.template, d.ride),
       createdAt,
       exercises: d.exercises.map((e, ei) => ({
@@ -2548,6 +2628,9 @@
         ? tid === 'Bike1' ? bike1Blocks(d.nextBike1Tag).map((b) => b.name) : bikeBlocksFor(tid, week).map((b) => b.name)
         : templateById(tid).exercises.map((e) => exerciseNameFor(e, placeSel));
     draft = buildDraft(tid, placeSel, week, lastMapFor(names), null, d.nextBike1Tag);
+    // A new ride starts tagged with the last-used garage bike (zero
+    // taps in the usual case); strength drafts never carry a bike.
+    if (isRideTemplate(tid)) draft.bikeId = defaultBikeId(sessions(), garageActiveBikes());
     draftError = '';
     resetFitState();
     clearRestTimer();
@@ -2743,6 +2826,33 @@
 
   /* ---------------- Logger ---------------- */
 
+  // Which-bike picker for ride loggers (Bike 1, Bike 2, Free Ride —
+  // never strength). Tappable full-width pills, one per active garage
+  // bike, plus "No bike" so a tag can always be cleared. The draft
+  // arrives pre-tagged with the last-used bike, so this is usually
+  // just a confirmation. Editing a ride tagged with a since-retired
+  // or removed bike keeps that tag (its miles stay where they were)
+  // and says so; picking an active bike moves the miles, "No bike"
+  // clears them. No active bikes at all: a plain note, ride still
+  // saves untagged.
+  function renderBikePicker(d) {
+    const active = garageActiveBikes();
+    const taggedActive = d.bikeId != null && active.some((b) => b.id === d.bikeId);
+    const staleName = d.bikeId != null && !taggedActive ? garageBikeName(d.bikeId) : null;
+    const pill = (id, label, selected) => `
+        <button type="button" class="wt_bike_btn${selected ? ' wt_bike_btn--active' : ''}" data-wt-action="pick-bike" data-id="${id === null ? '' : id}" aria-pressed="${selected}">${selected ? '✓ ' : ''}${esc(label)}</button>`;
+    if (active.length === 0 && d.bikeId == null) {
+      return `<div class="wt_variant"><span class="wt_label">Which bike?</span>
+        <p class="wt_dim_text">No bikes in the Tire Pressure Garage yet — this ride saves without one. Add a bike there and its miles will add up in the Garage.</p></div>`;
+    }
+    return `<div class="wt_variant"><span class="wt_label">Which bike?</span>
+      ${d.bikeId != null && !taggedActive ? `<p class="wt_dim_text">Tagged: ${staleName ? `${esc(staleName)} (retired)` : 'a bike no longer in the Garage'} — saving keeps those miles there. Pick a bike below to move them.</p>` : ''}
+      <div class="wt_bike_group" role="group" aria-label="Which bike">
+        ${active.map((b) => pill(b.id, b.name, d.bikeId === b.id)).join('')}
+        ${pill(null, 'No bike', d.bikeId == null)}
+      </div></div>`;
+  }
+
   function renderLogger() {
     const d = draft;
     const bike = isRideTemplate(d.template);
@@ -2816,6 +2926,7 @@
         : bike
           ? '<div class="wt_variant"><span class="wt_label">Where</span><p class="wt_trainer_fixed">🚴 Trainer</p></div>'
           : `<div class="wt_variant"><span class="wt_label">Where</span>${placeButtons([['gym', '🏋️ Gym'], ['home', '🏠 Home']], 'logger-place')}</div>`}
+      ${bike ? renderBikePicker(d) : ''}
       ${!bike ? `<details class="wt_details"><summary>Warm-up (8–10 min)</summary><p>${esc(WARMUP)}</p></details>` : ''}
       <div class="wt_exercises">
       ${d.exercises.map((ex, ei) => {
@@ -3609,6 +3720,12 @@
         render();
         break;
       }
+      case 'pick-bike': {
+        if (!draft || !isRideTemplate(draft.template)) break;
+        draft.bikeId = el.dataset.id === '' ? null : Number(el.dataset.id);
+        render();
+        break;
+      }
       case 'bike1-variant': {
         const tag = el.dataset.tag;
         if (draft.template !== 'Bike1' || draft.sessionId != null || draft.bikeTag === tag) break;
@@ -3927,6 +4044,11 @@
 
   window.LandoLWWT = {
     STORAGE_KEY,
+    TPC_STORAGE_KEY,
+    garageActiveBikes,
+    garageBikeName,
+    defaultBikeId,
+    draftToSession,
     TEMPLATES,
     DEMOS,
     ILLUSTRATIONS,

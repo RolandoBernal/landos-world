@@ -1188,3 +1188,96 @@ test('old exports import unchanged; new cool-down exports round-trip', () => {
   assert.equal(loaded.status, 'ok');
   assert.ok(!('cooldown' in loaded.data.sessions[0]));
 });
+
+/* ---------------- bike picker (garage bikeId) ---------------- */
+
+const TPC_KEY = 'lando-world:tire-pressure-calculator:v1';
+const GARAGE = {
+  version: 1,
+  bikes: [
+    { id: 1, name: 'Top Ganna', frontMm: 25, rearMm: 25, setup: 'tubes', brake: 'rim', weightLb: 17.5 },
+    { id: 2, name: 'Quick Silver', frontMm: 42, rearMm: 42, setup: 'tubeless', brake: 'disc', weightLb: 15 },
+    { id: 3, name: 'Madone', frontMm: 30, rearMm: 30, setup: 'tubeless', brake: 'disc', weightLb: 17, retired: true },
+  ],
+};
+
+function rideSession(overrides = {}) {
+  return makeSession({
+    template: 'FreeRide',
+    place: 'outdoors',
+    exercises: [{ name: 'Free ride', order: 0, sets: [{ setNumber: 1, done: true, loadLb: null, reps: null, minutes: 60, watts: null, rpe: null }] }],
+    ...overrides,
+  });
+}
+
+test('bike picker: garage read shows active bikes only and survives bad TPC data', () => {
+  const app = loadModule();
+  const storage = createStorage({ [TPC_KEY]: JSON.stringify(GARAGE) });
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(app.garageActiveBikes(storage))),
+    [{ id: 1, name: 'Top Ganna' }, { id: 2, name: 'Quick Silver' }],
+  );
+  assert.equal(app.garageBikeName(3, storage), 'Madone'); // retired still nameable for edits
+  assert.equal(app.garageBikeName(99, storage), null);
+  // Missing / corrupt / wrong-shape TPC data: no choices, never a throw.
+  for (const raw of [undefined, 'not json', '{"bikes":"nope"}', '[]', '{"bikes":[{"id":"x","name":"Bad"},{"id":4,"name":"  "}]}']) {
+    const s = createStorage(raw === undefined ? {} : { [TPC_KEY]: raw });
+    assert.equal(app.garageActiveBikes(s).length, 0, String(raw));
+  }
+});
+
+test('bike picker: default is the most recent tagged active bike, else untagged', () => {
+  const app = loadModule();
+  const active = [{ id: 1, name: 'Top Ganna' }, { id: 2, name: 'Quick Silver' }];
+  const sessions = [
+    rideSession({ id: 1, date: '2026-12-20', bikeId: 1 }),
+    rideSession({ id: 2, date: '2026-12-24', bikeId: 2 }),
+    rideSession({ id: 3, date: '2026-12-25' }), // untagged newest does not reset it
+  ];
+  assert.equal(app.defaultBikeId(sessions, active), 2);
+  // Last-used retired/removed: fall back to the most recent tag still active.
+  assert.equal(app.defaultBikeId(
+    [rideSession({ id: 1, date: '2026-12-20', bikeId: 1 }), rideSession({ id: 2, date: '2026-12-24', bikeId: 3 })],
+    active,
+  ), 1);
+  // No tagged ride / no active bikes: untagged, never a guess.
+  assert.equal(app.defaultBikeId([rideSession({ id: 1 })], active), null);
+  assert.equal(app.defaultBikeId(sessions, []), null);
+  assert.equal(app.defaultBikeId([], active), null);
+});
+
+test('bike picker: bikeId validates on rides only and round-trips export/import', () => {
+  const app = loadModule();
+  assert.equal(app.validateSession(rideSession({ bikeId: 2 })), null);
+  assert.equal(app.validateSession(rideSession()), null); // pre-picker export
+  assert.match(app.validateSession(rideSession({ bikeId: 0 })), /invalid bike id/);
+  assert.match(app.validateSession(rideSession({ bikeId: 1.5 })), /invalid bike id/);
+  assert.match(app.validateSession(rideSession({ bikeId: '2' })), /invalid bike id/);
+  assert.match(app.validateSession(makeSession({ bikeId: 2 })), /non-ride/);
+
+  const tagged = rideSession({ id: 7, bikeId: 2, distanceKm: 77.505 });
+  const untagged = rideSession({ id: 8, date: '2026-11-21' });
+  const exported = app.buildExport({ version: 2, sessions: [tagged, untagged] }, '2026-12-26T00:00:00.000Z');
+  const reimported = app.prepareImport({ version: 2, sessions: [] }, JSON.parse(JSON.stringify(exported)), { replace: true });
+  assert.equal(reimported.ok, true, reimported.error);
+  const byId = new Map(reimported.data.sessions.map((s) => [s.id, s]));
+  assert.equal(byId.get(7).bikeId, 2);
+  assert.ok(!('bikeId' in byId.get(8)), 'untagged stays field-free');
+});
+
+test('bike picker: drafts carry the tag through edit/re-tag/clear; strength never does', () => {
+  const app = loadModule();
+  const existing = rideSession({ id: 5, bikeId: 3, distanceKm: 50 });
+  const draft = app.buildDraft('FreeRide', 'outdoors', 1, new Map(), existing);
+  assert.equal(draft.bikeId, 3); // retired tag preserved on edit
+  assert.equal(app.draftToSession(draft, 5, '').bikeId, 3);
+  draft.bikeId = 2; // re-tag moves the miles
+  assert.equal(app.draftToSession(draft, 5, '').bikeId, 2);
+  draft.bikeId = null; // explicit clear
+  assert.ok(!('bikeId' in app.draftToSession(draft, 5, '')));
+
+  const strength = app.buildDraft('A', 'home', 1, new Map(), makeSession());
+  assert.equal(strength.bikeId, null);
+  strength.bikeId = 2; // even if handed one, it never stores
+  assert.ok(!('bikeId' in app.draftToSession(strength, 1, '')));
+});

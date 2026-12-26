@@ -747,3 +747,73 @@ test('retire: applyPrefsPatch rejects picking a retired bike and heals a stale p
   assert.equal(bySurface.prefs.bikeId, TAB_BIKE.id);
   assert.equal(tab.validateDataValue(bySurface), null);
 });
+
+/* ---------------- bike miles ---------------- */
+
+const LWWT_KEY = 'lando-world:workout-tracker:v1';
+
+test('miles: baseline + tagged ride distance, km converted, indoor counts, no-distance adds zero', () => {
+  const sessions = [
+    { id: 1, template: 'FreeRide', place: 'outdoors', bikeId: 2, distanceKm: 77.505 }, // 48.16 mi
+    { id: 2, template: 'Bike2', place: 'trainer', bikeId: 2, distanceKm: 32.187 }, // indoor: 20.0 mi, counts (Chief, 2026-12-26)
+    { id: 3, template: 'Bike1', place: 'trainer', bikeId: 2, distanceKm: null }, // no distance: zero
+    { id: 4, template: 'FreeRide', place: 'outdoors', bikeId: 1, distanceKm: 16.0935 }, // other bike: 10 mi
+    { id: 5, template: 'FreeRide', place: 'outdoors', distanceKm: 100 }, // untagged: nobody's
+    { id: 6, template: 'A', place: 'home', bikeId: 2, distanceKm: 100 }, // strength never counts
+    { id: 7, template: 'FreeRide', place: 'outdoors', bikeId: 99, distanceKm: 100 }, // removed bike: orphan, no card
+  ];
+  const rideMiles = app.rideMilesByBikeId(sessions);
+  assert.ok(Math.abs(rideMiles.get(2) - 68.16) < 0.05, String(rideMiles.get(2)));
+  assert.ok(Math.abs(rideMiles.get(1) - 10) < 0.01);
+  const quickSilver = { id: 2, startingMiles: 60 };
+  assert.equal(app.fmtBikeMiles(app.bikeTotalMiles(quickSilver, rideMiles)), '128 mi');
+  // No baseline, no rides: plainly zero, same format as every card.
+  assert.equal(app.fmtBikeMiles(app.bikeTotalMiles({ id: 5 }, rideMiles)), '0 mi');
+  // Thousands separators, whole miles.
+  assert.equal(app.fmtBikeMiles(12345.6), '12,346 mi');
+  // Re-tag/delete/re-import are just a different sessions list — the
+  // computed total follows with nothing to double-count.
+  const retagged = sessions.map((s) => (s.id === 1 ? { ...s, bikeId: 1 } : s));
+  assert.ok(Math.abs(app.rideMilesByBikeId(retagged).get(2) - 20) < 0.01);
+  assert.equal(app.rideMilesByBikeId([]).size, 0);
+  assert.equal(app.rideMilesByBikeId(null).size, 0);
+});
+
+test('miles: LWWT sessions read defensively from their own key', () => {
+  const good = createStorage({ [LWWT_KEY]: JSON.stringify({ version: 2, sessions: [{ id: 1 }] }) });
+  assert.equal(app.loadWorkoutSessions(good).length, 1);
+  for (const raw of [undefined, 'not json', '{"sessions":"nope"}', '[]']) {
+    const s = createStorage(raw === undefined ? {} : { [LWWT_KEY]: raw });
+    assert.equal(app.loadWorkoutSessions(s).length, 0, String(raw));
+  }
+});
+
+test('miles: startingMiles validates and export/import carries it with retired', () => {
+  const bad = JSON.parse(JSON.stringify(fixture));
+  bad.bikes[0].startingMiles = -5;
+  assert.equal(app.validateImportValue(bad).ok, false);
+  bad.bikes[0].startingMiles = '5000';
+  assert.equal(app.validateImportValue(bad).ok, false);
+
+  const withMiles = JSON.parse(JSON.stringify(fixture));
+  withMiles.bikes[3].retired = true; // Madone keeps her total
+  withMiles.bikes[3].startingMiles = 5000;
+  withMiles.bikes[1].startingMiles = 0; // zero baseline stores as absent
+  const check = app.validateImportValue(withMiles);
+  assert.equal(check.ok, true, check.error);
+  assert.equal(check.data.bikes[3].startingMiles, 5000);
+  assert.ok(!('startingMiles' in check.data.bikes[1]));
+  assert.ok(!('startingMiles' in check.data.bikes[0]), 'no baseline invented for old data');
+
+  const exported = app.buildExport(check.data, fixture.exportedAt);
+  assert.equal(exported.bikes[3].startingMiles, 5000);
+  assert.equal(exported.bikes[3].retired, true);
+  const reimported = app.prepareImport(app.emptyData(), JSON.parse(JSON.stringify(exported)), { replace: false });
+  assert.equal(reimported.ok, true, reimported.error);
+  assert.equal(reimported.data.bikes[3].startingMiles, 5000);
+  assert.equal(reimported.data.bikes[3].retired, true);
+  // Stored form round-trips too.
+  const storage = createStorage();
+  assert.equal(app.saveData(check.data, storage), true);
+  assert.equal(app.loadState(storage).data.bikes[3].startingMiles, 5000);
+});
