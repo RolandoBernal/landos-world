@@ -257,6 +257,10 @@
 
   const emptyData = () => ({
     version: STORAGE_VERSION,
+    // High-water mark for bike ids: ids are identities LWWT rides tag
+    // by, so an id is never reused — deleting a bike must not let the
+    // next bike added inherit its ride history/miles.
+    nextBikeId: 1,
     bikes: [],
     riderWeightLb: DEFAULT_RIDER_WEIGHT_LB,
     location: { ...DEFAULT_LOCATION },
@@ -288,6 +292,9 @@
   function validateDataValue(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return 'the value is not a Tire Pressure Calculator data object';
     if (value.version !== STORAGE_VERSION) return 'the version is not 1';
+    // Optional for data saved before non-reused ids; when present it
+    // is the next id to hand out and must be a positive integer.
+    if (value.nextBikeId !== undefined && !(Number.isInteger(value.nextBikeId) && value.nextBikeId >= 1)) return 'the next bike id is invalid';
     if (!Array.isArray(value.bikes)) return 'the bikes list is missing';
     const ids = new Set();
     for (const bike of value.bikes) {
@@ -383,6 +390,28 @@
     return value && Array.isArray(value.sessions) ? value.sessions : [];
   }
 
+  // The next bike id to hand out for a data value: its stored
+  // high-water mark, raised past every bike currently in the garage.
+  // Data saved before the mark existed derives it as max(id) + 1 —
+  // the best that can be known for ids deleted before then.
+  function nextBikeIdFor(value) {
+    const stored = Number.isInteger(value?.nextBikeId) && value.nextBikeId >= 1 ? value.nextBikeId : 1;
+    const pastGarage = (Array.isArray(value?.bikes) ? value.bikes : [])
+      .reduce((max, b) => (Number.isInteger(b?.id) ? Math.max(max, b.id + 1) : max), 1);
+    return Math.max(stored, pastGarage);
+  }
+
+  // Allocate a fresh bike id against the current garage AND the ride
+  // history on this device: an id any LWWT session already tags is
+  // never handed out again, even if it arrived via an import whose
+  // garage counter never knew about those rides. Deleted bikes'
+  // miles therefore stay orphaned, never inherited.
+  function allocateBikeId(data, sessions) {
+    const pastRides = (Array.isArray(sessions) ? sessions : [])
+      .reduce((max, s) => (Number.isInteger(s?.bikeId) && s.bikeId >= 1 ? Math.max(max, s.bikeId + 1) : max), 1);
+    return Math.max(nextBikeIdFor(data), pastRides);
+  }
+
   // Keep only the known fields, in stored order, so a round trip is stable.
   // The retired flag is written only when true, so a garage with no retired
   // bikes serializes exactly as it did before retire-a-bike. A preferred
@@ -407,6 +436,9 @@
         : (bikes.find((b) => !isRetired(b))?.id ?? null));
     return {
       version: STORAGE_VERSION,
+      // Always written: the mark must survive deleting the highest-id
+      // bike (or every bike), or that id could be handed out again.
+      nextBikeId: nextBikeIdFor(value),
       bikes,
       riderWeightLb: value.riderWeightLb,
       location: {
@@ -531,6 +563,7 @@
       version: STORAGE_VERSION,
       exportedAt,
       bikeCount: normalized.bikes.length,
+      nextBikeId: normalized.nextBikeId,
       bikes: normalized.bikes,
       riderWeightLb: normalized.riderWeightLb,
       location: normalized.location,
@@ -557,7 +590,11 @@
     if (current.bikes.length > 0 && !replace) {
       return { ok: false, needsReplace: true, error: 'This calculator already has bikes in the garage. Confirm replace to import over them.' };
     }
-    return { ok: true, data: check.data };
+    // Never rewind the id high-water mark: restoring an older export
+    // over this garage must not resurrect ids handed out since (their
+    // rides may still be tagged in LWWT).
+    const data = { ...check.data, nextBikeId: Math.max(check.data.nextBikeId, nextBikeIdFor(current)) };
+    return { ok: true, data };
   }
 
   /* ---------------- weather (reuse of js/weather-service.js) ---------------- */
@@ -997,8 +1034,11 @@
     // and the add form is cleared in onCommitted — before commit renders —
     // so the form never stays visible with its draft already reset.
     commit((fresh) => {
-      const nextId = fresh.bikes.reduce((max, b) => Math.max(max, b.id), 0) + 1;
-      return { ...fresh, bikes: [...fresh.bikes, { id: nextId, ...fields }] };
+      // Non-reused identity: past the garage high-water mark and past
+      // every id LWWT rides already tag, so a deleted bike's miles
+      // can never be inherited by the next bike added.
+      const nextId = allocateBikeId(fresh, loadWorkoutSessions());
+      return { ...fresh, nextBikeId: nextId + 1, bikes: [...fresh.bikes, { id: nextId, ...fields }] };
     }, 'Bike added', () => {
       showAdd = false;
       addDraft = blankDraft();
@@ -1170,8 +1210,10 @@
   }
 
   function doReset() {
-    // Replace-style write, stale-guarded like the imports above.
-    const result = replaceData(emptyData());
+    // Replace-style write, stale-guarded like the imports above. The
+    // id high-water mark survives the reset — LWWT rides may still
+    // tag those ids, and a post-reset bike must not inherit them.
+    const result = replaceData({ ...emptyData(), nextBikeId: nextBikeIdFor(data()) });
     if (result.stale) {
       store = { status: result.status, data: result.data };
       settingsError = 'Your calculator data changed in another tab since this page loaded, so the reset was stopped to avoid overwriting it. Your data has been refreshed.';
@@ -1843,6 +1885,8 @@
     bikeTotalMiles,
     fmtBikeMiles,
     loadWorkoutSessions,
+    nextBikeIdFor,
+    allocateBikeId,
     replaceData,
     replaceIsStale,
     storedRawNow,

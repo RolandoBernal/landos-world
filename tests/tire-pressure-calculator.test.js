@@ -244,15 +244,17 @@ test('§3.4 fixture: the live garage import validates and round-trips field-for-
   assert.equal(check.data.prefs.surface, 'greenway');
   assert.equal(check.data.prefs.durationMin, 180);
   assert.equal(check.data.prefs.wetAdjust, true);
-  // Export of the imported data reproduces the fixture payload exactly
-  // (compared with sorted keys so file formatting cannot mask a field diff).
+  // Export of the imported data reproduces the fixture payload exactly,
+  // plus the derived nextBikeId high-water mark (fixture ids run 1..5,
+  // so the next id handed out is 6 — ids are never reused).
+  // (Compared with sorted keys so file formatting cannot mask a field diff.)
   const canonical = (v) => (Array.isArray(v)
     ? `[${v.map(canonical).join(',')}]`
     : v && typeof v === 'object'
       ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
       : JSON.stringify(v));
   const exported = app.buildExport(check.data, fixture.exportedAt);
-  assert.equal(canonical(exported), canonical(fixture));
+  assert.equal(canonical(exported), canonical({ ...fixture, nextBikeId: 6 }));
 });
 
 test('§3.4 fixture: Mandalorian anchor pressures at the fixture rider weight', () => {
@@ -816,4 +818,48 @@ test('miles: startingMiles validates and export/import carries it with retired',
   const storage = createStorage();
   assert.equal(app.saveData(check.data, storage), true);
   assert.equal(app.loadState(storage).data.bikes[3].startingMiles, 5000);
+});
+
+test('bike ids are never reused: high-water mark survives delete, export/import, reset shape', () => {
+  // Old data with no mark derives max(id) + 1 (fixture ids run 1..5).
+  assert.equal(app.nextBikeIdFor(fixture), 6);
+  assert.equal(app.nextBikeIdFor(app.emptyData()), 1);
+  // A stored mark past the garage wins — that is the deleted-bike case:
+  // bike 5 removed, mark still says the next id is 6, never 5 again.
+  const afterDelete = { ...JSON.parse(JSON.stringify(fixture)), nextBikeId: 6 };
+  afterDelete.bikes = afterDelete.bikes.filter((b) => b.id !== 5);
+  afterDelete.bikeCount = afterDelete.bikes.length;
+  const check = app.validateImportValue(afterDelete);
+  assert.equal(check.ok, true, check.error);
+  assert.equal(check.data.nextBikeId, 6);
+  // Stored form keeps the mark even with the highest bike gone.
+  const storage = createStorage();
+  assert.equal(app.saveData(check.data, storage), true);
+  assert.equal(app.loadState(storage).data.nextBikeId, 6);
+  // Export carries it; re-import keeps it.
+  const exported = app.buildExport(check.data, fixture.exportedAt);
+  assert.equal(exported.nextBikeId, 6);
+  const reimported = app.prepareImport(app.emptyData(), JSON.parse(JSON.stringify(exported)), { replace: false });
+  assert.equal(reimported.data.nextBikeId, 6);
+  // Importing an older export never rewinds this garage's mark.
+  const current = { ...app.emptyData(), nextBikeId: 9 };
+  const restored = app.prepareImport(current, JSON.parse(JSON.stringify(fixture)), { replace: true });
+  assert.equal(restored.ok, true, restored.error);
+  assert.equal(restored.data.nextBikeId, 9);
+  // A mark below the garage is raised past it; a malformed mark rejects.
+  assert.equal(app.nextBikeIdFor({ ...fixture, nextBikeId: 2 }), 6);
+  for (const bad of [0, -1, 2.5, '6', null]) {
+    assert.equal(app.validateImportValue({ ...JSON.parse(JSON.stringify(fixture)), nextBikeId: bad }).ok, false, String(bad));
+  }
+  // Allocation also skips ids LWWT rides already tag (orphaned history
+  // from a deleted bike or an import the counter never knew about):
+  // Chief's repro — bike 1 deleted with a 100 km ride, new bike must
+  // not get id 1 and display that ride's 62 mi.
+  const sessions = [{ id: 1, template: 'FreeRide', bikeId: 1, distanceKm: 100 }];
+  const freshId = app.allocateBikeId(app.emptyData(), sessions);
+  assert.equal(freshId, 2);
+  assert.equal(app.fmtBikeMiles(app.bikeTotalMiles({ id: freshId }, app.rideMilesByBikeId(sessions))), '0 mi');
+  assert.equal(app.allocateBikeId({ ...app.emptyData(), nextBikeId: 7 }, sessions), 7);
+  assert.equal(app.allocateBikeId(app.emptyData(), []), 1);
+  assert.equal(app.allocateBikeId(app.emptyData(), null), 1);
 });

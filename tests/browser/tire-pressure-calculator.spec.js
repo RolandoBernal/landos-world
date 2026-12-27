@@ -649,4 +649,52 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(stored.bikes.find((b) => b.id === 4).startingMiles).toBe(250);
   });
 
+  test('deleted bike ids are never reused: a new bike does not inherit ride miles', async ({ page }) => {
+    await mockWeather(page);
+    await page.goto('/#/');
+    await page.evaluate(() => {
+      window.localStorage.setItem('lando-world:tire-pressure-calculator:v1', JSON.stringify({
+        version: 1,
+        bikes: [{ id: 1, name: 'Old Bike', frontMm: 42, rearMm: 42, setup: 'tubeless', brake: 'disc', weightLb: 15 }],
+        riderWeightLb: 215,
+        location: { mode: 'city', cityId: 'nashville', label: 'Nashville, Tennessee', lat: 36.16589, lon: -86.78444 },
+        prefs: { bikeId: 1, surface: 'greenway', rideType: 'endurance', durationMin: 120, unitSystem: 'imperial', wetAdjust: false },
+      }));
+      window.localStorage.setItem('lando-world:workout-tracker:v1', JSON.stringify({
+        version: 2,
+        sessions: [{
+          id: 1, date: '2026-12-24', template: 'FreeRide', place: 'outdoors', week: 1, phase: 'Foundation',
+          notes: '', feeling: '', durationMin: 180, bikeTag: null, bikeId: 1, distanceKm: 100,
+          createdAt: '2026-12-24T00:00:00.000Z',
+          exercises: [{ name: 'Free ride', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: null, minutes: 180, watts: null, rpe: null, done: true }] }],
+        }],
+      }));
+    });
+    await page.goto('/#/tire-pressure-calculator');
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await expect(root(page)).toContainText('Old Bike');
+    await expect(root(page)).toContainText('· 62 mi');
+
+    // Delete bike #1 (two taps), then add a new bike.
+    await root(page).locator('[data-tpc-action="edit-bike"][data-id="1"]').click();
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await expect(root(page)).not.toContainText('Old Bike');
+    await root(page).locator('[data-tpc-action="show-add-bike"]').click();
+    const addForm = root(page).locator('.tpc_card--accent');
+    await addForm.locator('[data-tpc-draft="name"]').fill('New Bike');
+    await root(page).locator('[data-tpc-action="save-add-bike"]').click();
+
+    // The new bike starts at zero — the deleted bike's 62 mi stay orphaned.
+    await expect(root(page)).toContainText('New Bike');
+    await expect(root(page)).toContainText('· 0 mi');
+    await expect(root(page)).not.toContainText('62 mi');
+    const stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes).toHaveLength(1);
+    expect(stored.bikes[0].id).not.toBe(1);
+    expect(stored.nextBikeId).toBe(stored.bikes[0].id + 1);
+  });
+
 });
