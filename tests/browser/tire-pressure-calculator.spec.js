@@ -163,6 +163,79 @@ test.describe('Tire Pressure Calculator (TPC)', () => {
     expect(stored.bikes).toHaveLength(5);
   });
 
+  test('Garage retire / un-retire: retired bikes leave the Home picker and sit in a Retired section', async ({ page }) => {
+    await mockWeather(page);
+    await openSeeded(page);
+    // Fixture prefs select bike 1. Retire that selected bike from its
+    // Garage edit form (Retire sits next to Remove).
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('[data-tpc-action="edit-bike"][data-id="1"]').click();
+    await expect(root(page).locator('[data-tpc-action="retire-bike"]')).toHaveCount(1);
+    await root(page).locator('[data-tpc-action="retire-bike"]').click();
+    // It moves under a Retired heading, greyed, specs intact.
+    await expect(root(page).locator('.tpc_retired_title')).toHaveText('Retired');
+    const retiredCard = root(page).locator('.tpc_card--retired');
+    await expect(retiredCard).toHaveCount(1);
+    await expect(retiredCard).toContainText('25/25 mm');
+    let stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes.find((b) => b.id === 1).retired).toBe(true);
+    // Home landed on the first active bike; the retired bike is not pickable.
+    expect(stored.prefs.bikeId).toBe(2);
+    await root(page).getByRole('button', { name: 'Home' }).click();
+    await expect(root(page).locator('[data-tpc-action="pick-bike"]')).toHaveCount(4);
+    await expect(root(page).locator('[data-tpc-action="pick-bike"][data-id="1"]')).toHaveCount(0);
+    await expect(root(page).locator('[data-tpc-action="pick-bike"][data-id="2"]')).toHaveAttribute('aria-pressed', 'true');
+
+    // Un-retire from the retired bike's edit form restores the picker.
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('.tpc_card--retired [data-tpc-action="edit-bike"]').click();
+    await root(page).locator('[data-tpc-action="unretire-bike"]').click();
+    await expect(root(page).locator('.tpc_card--retired')).toHaveCount(0);
+    await expect(root(page).locator('.tpc_retired_title')).toHaveCount(0);
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect('retired' in stored.bikes.find((b) => b.id === 1)).toBe(false);
+    await root(page).getByRole('button', { name: 'Home' }).click();
+    await expect(root(page).locator('[data-tpc-action="pick-bike"]')).toHaveCount(5);
+
+    // Remove still works on a retired bike (two taps, as ever).
+    await root(page).getByRole('button', { name: 'Garage' }).click();
+    await root(page).locator('[data-tpc-action="edit-bike"][data-id="1"]').click();
+    await root(page).locator('[data-tpc-action="retire-bike"]').click();
+    await root(page).locator('.tpc_card--retired [data-tpc-action="edit-bike"]').click();
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await expect(root(page).locator('[data-tpc-action="delete-bike"]')).toContainText('Tap again to remove');
+    await root(page).locator('[data-tpc-action="delete-bike"]').click();
+    await expect(root(page).locator('.tpc_card--retired')).toHaveCount(0);
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.bikes).toHaveLength(4);
+    expect(stored.prefs.bikeId).toBe(2);
+  });
+
+  test('all bikes retired: Home shows a clean empty state and un-retiring one brings it back', async ({ page }) => {
+    await mockWeather(page);
+    const allRetired = {
+      ...storedFixture,
+      bikes: storedFixture.bikes.map((b) => ({ ...b, retired: true })),
+    };
+    await page.goto('/#/');
+    await page.evaluate(({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)), { key: STORAGE_KEY, value: allRetired });
+    await page.goto('/#/tire-pressure-calculator');
+    await page.reload();
+    await expect(view(page)).toBeVisible();
+    await expect(root(page)).toContainText('All your bikes are retired.');
+    await expect(root(page).locator('[data-tpc-action="pick-bike"]')).toHaveCount(0);
+    await root(page).getByRole('button', { name: 'Garage', exact: true }).click();
+    await expect(root(page)).toContainText('No active bikes');
+    await expect(root(page).locator('.tpc_card--retired')).toHaveCount(5);
+    await root(page).locator('[data-tpc-action="edit-bike"][data-id="3"]').click();
+    await root(page).locator('[data-tpc-action="unretire-bike"]').click();
+    await root(page).getByRole('button', { name: 'Home' }).click();
+    await expect(root(page).locator('[data-tpc-action="pick-bike"]')).toHaveCount(1);
+    await expect(root(page).locator('[data-tpc-action="pick-bike"][data-id="3"]')).toHaveAttribute('aria-pressed', 'true');
+    const stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.prefs.bikeId).toBe(3);
+  });
+
   test('Garage bike cards are separated, and the fineprint clears the floating pill', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await mockWeather(page);

@@ -675,3 +675,75 @@ test('polish: launcher card tokens for TPC are ink/amber, never purple', () => {
   assert.match(svg, /fill="#171A14"/);
   assert.match(svg, /#F2A007/);
 });
+
+/* ---------------- retire-a-bike ---------------- */
+
+test('retire: old data without the flag reads as active and round-trips unchanged', () => {
+  const check = app.validateImportValue(fixture);
+  assert.equal(check.ok, true, check.error);
+  assert.equal(app.activeBikes(check.data).length, 5);
+  assert.ok(check.data.bikes.every((b) => !('retired' in b)), 'no retired key is invented for active bikes');
+  // The §3.4 fixture export stays field-for-field (asserted above too).
+  const exported = app.buildExport(check.data, fixture.exportedAt);
+  assert.ok(exported.bikes.every((b) => !('retired' in b)));
+});
+
+test('retire: the flag validates, and export/import carries it', () => {
+  const bad = JSON.parse(JSON.stringify(fixture));
+  bad.bikes[0].retired = 'yes';
+  assert.equal(app.validateImportValue(bad).ok, false);
+
+  const withRetired = JSON.parse(JSON.stringify(fixture));
+  withRetired.bikes[3].retired = true; // the Madone slot
+  const check = app.validateImportValue(withRetired);
+  assert.equal(check.ok, true, check.error);
+  assert.equal(check.data.bikes[3].retired, true);
+  assert.equal(app.activeBikes(check.data).length, 4);
+
+  const exported = app.buildExport(check.data, fixture.exportedAt);
+  assert.equal(exported.bikes[3].retired, true);
+  assert.equal(exported.bikeCount, 5);
+  const reimported = app.prepareImport(app.emptyData(), exported, { replace: false });
+  assert.equal(reimported.ok, true, reimported.error);
+  assert.equal(reimported.data.bikes[3].retired, true);
+  // Stored form round-trips too.
+  const storage = createStorage();
+  assert.equal(app.saveData(check.data, storage), true);
+  const loaded = app.loadState(storage);
+  assert.equal(loaded.status, 'ok');
+  assert.equal(loaded.data.bikes[3].retired, true);
+});
+
+test('retire: a preferred bike that is retired heals to the first active bike, or null when all are retired', () => {
+  const preferredRetired = JSON.parse(JSON.stringify(fixture));
+  preferredRetired.bikes[0].retired = true; // fixture prefs.bikeId is 1
+  const healed = app.validateImportValue(preferredRetired);
+  assert.equal(healed.ok, true, healed.error);
+  assert.equal(healed.data.prefs.bikeId, 2);
+
+  const allRetired = JSON.parse(JSON.stringify(fixture));
+  for (const bike of allRetired.bikes) bike.retired = true;
+  const none = app.validateImportValue(allRetired);
+  assert.equal(none.ok, true, none.error);
+  assert.equal(none.data.prefs.bikeId, null);
+  assert.equal(app.activeBikes(none.data).length, 0);
+
+  // A null preference stays null — healing never invents a selection.
+  const noPreference = JSON.parse(JSON.stringify(fixture));
+  noPreference.prefs.bikeId = null;
+  assert.equal(app.validateImportValue(noPreference).data.prefs.bikeId, null);
+});
+
+test('retire: applyPrefsPatch rejects picking a retired bike and heals a stale preference', () => {
+  const tab = loadModule(createStorage());
+  const retiredBike = { ...TAB_BIKE, id: 2, name: 'Retired Bike', retired: true };
+  const fresh = {
+    ...tab.emptyData(),
+    bikes: [TAB_BIKE, retiredBike],
+    prefs: { ...tab.emptyData().prefs, bikeId: retiredBike.id },
+  };
+  assert.equal(tab.applyPrefsPatch(fresh, { bikeId: retiredBike.id }), null);
+  const bySurface = tab.applyPrefsPatch(fresh, { surface: 'gravel' });
+  assert.equal(bySurface.prefs.bikeId, TAB_BIKE.id);
+  assert.equal(tab.validateDataValue(bySurface), null);
+});

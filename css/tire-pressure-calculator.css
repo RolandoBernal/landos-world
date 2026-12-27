@@ -299,6 +299,11 @@
 }
 
 /* Garage */
+/* Retired bikes: same card, greyed a touch — specs stay readable, the
+   Edit button (Un-retire / Remove live in the form) stays full strength. */
+.tpc_stack > .tpc_retired_title { margin-top: 20px; }
+.tpc_card--retired .tpc_bike_name,
+.tpc_card--retired .tpc_bike_sub { opacity: 0.55; }
 .tpc_bike_row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .tpc_bike_name { font-size: 15px; font-weight: 700; color: var(--tpc-text); }
 .tpc_bike_sub { margin-top: 2px; font-size: 12px; color: var(--tpc-dim); font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; }
@@ -336,7 +341,9 @@
   text-transform: capitalize; color: var(--tpc-dim); cursor: pointer;
 }
 .tpc_toggle_btn--selected { border-color: var(--tpc-accent); background: var(--tpc-surface-2); color: var(--tpc-text); }
-.tpc_form_actions { display: flex; gap: 8px; padding-top: 4px; }
+/* Save / Retire / Remove share the row; on a narrow phone the two-tap
+   "Tap again to remove" wraps under instead of squeezing the others. */
+.tpc_form_actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
 .tpc_rider_row { display: flex; align-items: flex-end; gap: 8px; }
 .tpc_rider_row .tpc_primary_btn { flex: 0 0 auto; }
 
