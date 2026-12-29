@@ -3565,7 +3565,7 @@ test('low glucose episode conflict summary reads in plain words', () => {
   assert.match(unknown, /Episode format version 2/);
 });
 
-test('episode conflict row highlights real differences, not key order, and keeps raw JSON collapsed', () => {
+test('episode conflict row highlights real differences, not key order, and copies JSON instead of showing it', () => {
   const reports = createTrackerReports();
   const base = {
     type: 'Low Glucose',
@@ -3615,11 +3615,26 @@ test('episode conflict row highlights real differences, not key order, and keeps
   });
   assert.match(card, /Closed — recovery confirmed/);
   assert.match(card, /Still open/);
-  assert.match(card, /<details class="lee_lee_diabetes_conflict_raw">\s*<summary>View raw episode data \(JSON\)<\/summary>/);
-  assert.doesNotMatch(card, /<details class="lee_lee_diabetes_conflict_raw" open/);
-  assert.match(card, /&quot;kind&quot;: &quot;recovery-confirmed&quot;/);
+  // No raw JSON on the card at all; a copy button carries it instead.
+  assert.match(card, /<button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="copy-episode-json" data-id="synthetic-record">Copy episode JSON<\/button>/);
+  assert.match(card, /data-episode-copy-status/);
+  assert.doesNotMatch(card, /recovery-confirmed&quot;|&quot;kind&quot;|<pre>|<details/);
   assert.match(card, /&lt;b&gt;synthetic&lt;\/b&gt;/);
   assert.doesNotMatch(card, /<b>synthetic<\/b>/);
+
+  const copyText = reports.buildLowGlucoseEpisodeCopyText({
+    recordId: 'synthetic-record',
+    sharedRecord: { ...base, lowGlucoseEpisode: sharedEpisode },
+    localRecord: { ...base, lowGlucoseEpisode: { ...sharedEpisode, closure: null } },
+  });
+  assert.match(copyText, /^Low Glucose episode conflict\nRecord: Low Glucose · /);
+  assert.match(copyText, /\nShared:\n\{[\s\S]*"kind": "recovery-confirmed"[\s\S]*\nThis device:\n\{[\s\S]*"closure": null/);
+  assert.doesNotMatch(copyText, /mealCarbs|bloodSugar": 62|enteredBy/);
+  // The copy path is the shared clipboard helper with its WebKit fallback,
+  // and failure is reported in place, never claimed as copied.
+  assert.match(trackerSource, /async function copyTextToClipboard\(text\) \{[\s\S]*navigator\.clipboard\?\.writeText[\s\S]*document\.execCommand\('copy'\)/);
+  assert.match(trackerSource, /await copyTextToClipboard\(buildLowGlucoseEpisodeCopyText\(conflict\)\);\s*if \(status\) status\.textContent = 'Episode JSON copied\.';/);
+  assert.match(trackerSource, /status\.textContent = 'Episode JSON could not be copied on this device\.';/);
 });
 
 test('conflict status text links straight to Records Needing Review', () => {

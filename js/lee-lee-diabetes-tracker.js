@@ -3143,9 +3143,10 @@
   }
 
   // Plain-language summary of one side's Low Glucose episode for the conflict
-  // card. The raw JSON stays available collapsed on the card; this is what a
-  // person reads to decide which side to keep. Unknown shapes degrade to
-  // words, never a crash and never a hidden difference.
+  // card: what a person reads to decide which side to keep. The raw JSON is
+  // not displayed; the card's copy button puts it on the clipboard instead.
+  // Unknown shapes degrade to words, never a crash and never a hidden
+  // difference.
   function formatLowGlucoseEpisodeSummary(episode) {
     if (!episode || typeof episode !== 'object' || Array.isArray(episode)) return 'No episode data';
     const lines = [];
@@ -3224,6 +3225,33 @@
       !== JSON.stringify(canonicalEpisodeValue(localEpisode ?? null));
   }
 
+  // What the Copy episode JSON button puts on the clipboard: both sides'
+  // raw episode JSON, labeled, with just enough header to stand alone when
+  // pasted elsewhere. No other record fields.
+  function buildLowGlucoseEpisodeCopyText(conflict) {
+    const local = conflict?.localRecord || {};
+    const shared = conflict?.sharedRecord || {};
+    const recordType = local.type || shared.type || 'Low Glucose';
+    const recordAt = parseTimestamp(local.recordTimestamp) ?? parseTimestamp(shared.recordTimestamp);
+    const pretty = (episode) => {
+      try {
+        return JSON.stringify(episode ?? null, null, 2);
+      } catch (error) {
+        return String(episode);
+      }
+    };
+    return [
+      'Low Glucose episode conflict',
+      `Record: ${recordType}${recordAt == null ? '' : ` · ${formatRecordDateTime(recordAt)}`}`,
+      '',
+      'Shared:',
+      pretty(shared.lowGlucoseEpisode),
+      '',
+      'This device:',
+      pretty(local.lowGlucoseEpisode),
+    ].join('\n');
+  }
+
   function getConflictRows(conflict) {
     const local = conflict.localRecord || {};
     const shared = conflict.sharedRecord || {};
@@ -3245,11 +3273,7 @@
       ? [['Low Glucose episode',
         formatLowGlucoseEpisodeSummary(shared.lowGlucoseEpisode),
         formatLowGlucoseEpisodeSummary(local.lowGlucoseEpisode),
-        {
-          differs: lowGlucoseEpisodesDiffer(shared.lowGlucoseEpisode, local.lowGlucoseEpisode),
-          rawShared: shared.lowGlucoseEpisode ?? null,
-          rawLocal: local.lowGlucoseEpisode ?? null,
-        }]]
+        { differs: lowGlucoseEpisodesDiffer(shared.lowGlucoseEpisode, local.lowGlucoseEpisode) }]]
       : [];
     return [
       ['Time', formatRecordDateTime(shared.recordTimestamp), formatRecordDateTime(local.recordTimestamp)],
@@ -3288,26 +3312,16 @@
             <dl class="lee_lee_diabetes_conflict_grid">
               ${rows.map(([label, sharedValue, localValue, detail]) => {
                 const differs = detail ? detail.differs : String(sharedValue || '') !== String(localValue || '');
-                const rawJson = (value) => {
-                  try {
-                    return escapeHtml(JSON.stringify(value ?? null, null, 2));
-                  } catch (error) {
-                    return escapeHtml(String(value));
-                  }
-                };
                 return `
                   <div class="${differs ? 'is-different' : ''}">
                     <dt>${escapeHtml(label)}</dt>
                     <dd><strong>Shared</strong><span>${renderFormattedValue(formatConflictValue(sharedValue))}</span></dd>
                     <dd><strong>This device</strong><span>${renderFormattedValue(formatConflictValue(localValue))}</span></dd>
                     ${detail ? `
-                    <details class="lee_lee_diabetes_conflict_raw">
-                      <summary>View raw episode data (JSON)</summary>
-                      <p><strong>Shared</strong></p>
-                      <pre>${rawJson(detail.rawShared)}</pre>
-                      <p><strong>This device</strong></p>
-                      <pre>${rawJson(detail.rawLocal)}</pre>
-                    </details>` : ''}
+                    <div class="lee_lee_diabetes_conflict_copy">
+                      <button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="copy-episode-json" data-id="${escapeHtml(conflict.recordId)}">Copy episode JSON</button>
+                      <span role="status" aria-live="polite" data-episode-copy-status></span>
+                    </div>` : ''}
                   </div>
                 `;
               }).join('')}
@@ -9318,23 +9332,30 @@
     };
   }
 
+  // The one clipboard path: async Clipboard API where available, with the
+  // textarea fallback NiOSa WebKit needs. Throws when the copy did not
+  // happen so callers can say so honestly.
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand('copy');
+    textarea.remove();
+    if (!copied) throw new Error('Clipboard copy was not available.');
+  }
+
   async function copyDiagnosticPayload(payload, successMessage, failureMessage, messageTarget = 'settings') {
     const text = JSON.stringify(payload, null, 2);
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const copied = document.execCommand('copy');
-        textarea.remove();
-        if (!copied) throw new Error('Clipboard copy was not available.');
-      }
+      await copyTextToClipboard(text);
       if (messageTarget === 'insulin') insulinPlanDiagnosticsMessage = successMessage;
       else settingsDiagnosticsMessage = successMessage;
     } catch (error) {
@@ -9351,6 +9372,20 @@
       'Diagnostics could not be copied on this device.',
       'insulin',
     );
+  }
+
+  async function copyEpisodeJson(button) {
+    const status = button?.parentElement?.querySelector('[data-episode-copy-status]');
+    const conflict = syncRepository?.getConflicts?.()
+      .find((item) => item.recordId === button?.dataset.id);
+    try {
+      if (!conflict) throw new Error('Conflict no longer available.');
+      await copyTextToClipboard(buildLowGlucoseEpisodeCopyText(conflict));
+      if (status) status.textContent = 'Episode JSON copied.';
+    } catch (error) {
+      if (status) status.textContent = 'Episode JSON could not be copied on this device.';
+    }
+    // No re-render: feedback lands in place, scroll and selection stay put.
   }
 
   async function copySettingsSectionInfo(section) {
@@ -11915,6 +11950,9 @@
       if (action === 'sync-now') {
         runManualSyncNow();
       }
+      if (action === 'copy-episode-json') {
+        copyEpisodeJson(target);
+      }
       if (action === 'copy-insulin-plan-diagnostics') {
         copyInsulinPlanDiagnostics();
       }
@@ -12523,6 +12561,7 @@
     summarizeSyncResult,
     formatLowGlucoseEpisodeSummary,
     lowGlucoseEpisodesDiffer,
+    buildLowGlucoseEpisodeCopyText,
     getConflictRows,
     renderConflictCard,
     getMigrationSessionSummary,

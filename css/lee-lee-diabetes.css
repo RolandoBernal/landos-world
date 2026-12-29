@@ -687,55 +687,23 @@
   white-space: pre-line;
 }
 
-.lee_lee_diabetes_conflict_raw {
+.lee_lee_diabetes_conflict_copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
   margin-top: 0.35rem;
 }
 
-.lee_lee_diabetes_conflict_raw summary {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
+.lee_lee_diabetes_conflict_copy [data-episode-copy-status] {
   color: var(--lee-lee-green);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-  cursor: pointer;
-}
-
-.lee_lee_diabetes_conflict_raw summary:focus-visible {
-  outline: 2px solid var(--lee-lee-green);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-.lee_lee_diabetes_conflict_raw p {
-  margin: 0.55rem 0 0.25rem;
-  color: var(--lee-lee-muted);
-}
-
-.lee_lee_diabetes_conflict_raw pre {
-  margin: 0;
-  padding: 0.65rem;
-  overflow: auto;
-  max-height: 16rem;
-  border: 1px solid var(--lee-lee-border);
-  border-radius: 8px;
-  background: rgb(0 0 0 / 22%);
-  color: var(--lee-lee-text);
-  font-family: var(--llt-numeric-font);
-  font-size: 0.78rem;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-:root[data-theme="light"] .lee_lee_diabetes_conflict_raw pre {
-  background: rgb(0 0 0 / 5%);
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 
 /* --lee-lee-green is only 3.98:1 on the light panel-strong these sit on;
    the deep accent clears 4.5:1 there and on white. */
-:root[data-theme="light"] .lee_lee_diabetes_conflict_raw summary,
+:root[data-theme="light"] .lee_lee_diabetes_conflict_copy [data-episode-copy-status],
 :root[data-theme="light"] .lee_lee_diabetes_conflict_review_link {
   color: var(--lee-lee-accent-deep);
 }

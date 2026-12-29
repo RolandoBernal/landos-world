@@ -3,8 +3,8 @@ import { test, expect } from '@playwright/test';
 // Synthetic conflict mirroring the real shape that prompted this fix: every
 // field identical except the episode outcome (Shared closed with recovery
 // confirmed, This Device still open). All values invented.
-async function openTrackerWithConflict(page, theme) {
-  await page.addInitScript((theme) => {
+async function openTrackerWithConflict(page, theme, clipboardMode = 'success') {
+  await page.addInitScript(({ theme, clipboardMode }) => {
     window.LEE_LEE_TRACKER_SUPABASE_CONFIG = {
       url: 'https://example.supabase.co',
       publishableKey: 'publishable-key-for-browser-smoke-tests',
@@ -74,7 +74,15 @@ async function openTrackerWithConflict(page, theme) {
       sharedRecord,
       operation: { id: 'synthetic-operation', type: 'upsert', payload: localRecord },
     }]));
-  }, theme);
+    window.__episodeCopies = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text) => {
+        if (clipboardMode === 'rejected') throw new Error('clipboard denied');
+        window.__episodeCopies.push(text);
+      },
+    } });
+    if (clipboardMode === 'rejected') document.execCommand = () => false;
+  }, { theme, clipboardMode });
   await page.goto('/#/lee-lees-tracker');
   await expect(page.getByRole('heading', { name: /Lee-Lee.s Tracker/ })).toBeVisible();
 }
@@ -112,14 +120,37 @@ for (const theme of ['dark', 'light']) {
     await expect(episodeRow).toContainText('80 mg/dL');
     await expect(episodeRow).toContainText('0 g carbs');
 
-    const raw = episodeRow.locator('details.lee_lee_diabetes_conflict_raw');
-    await expect(raw).toHaveCount(1);
-    expect(await raw.evaluate(node => node.open)).toBe(false);
-    await expect(raw.locator('pre').first()).toBeHidden();
-    await raw.locator('summary').click();
-    expect(await raw.evaluate(node => node.open)).toBe(true);
-    await expect(raw.locator('pre').first()).toBeVisible();
-    await expect(raw.locator('pre').first()).toContainText('"kind": "recovery-confirmed"');
-    await expect(raw.locator('pre').nth(1)).toContainText('"closure": null');
+    // No raw JSON rendered on the card; the copy button carries it instead.
+    await expect(episodeRow.locator('details, pre')).toHaveCount(0);
+    await expect(episodeRow).not.toContainText('"kind"');
+    await expect(episodeRow).not.toContainText('"closure"');
+    const copyButton = episodeRow.getByRole('button', { name: 'Copy episode JSON', exact: true });
+    await expect(copyButton).toBeVisible();
+    await copyButton.click();
+    await expect(episodeRow.locator('[data-episode-copy-status]')).toHaveText('Episode JSON copied.');
+    const copies = await page.evaluate(() => window.__episodeCopies);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatch(/^Low Glucose episode conflict\nRecord: Low Glucose · /);
+    expect(copies[0]).toContain('Shared:');
+    expect(copies[0]).toContain('"kind": "recovery-confirmed"');
+    expect(copies[0]).toContain('This device:');
+    expect(copies[0]).toContain('"closure": null');
+    expect(copies[0]).not.toContain('mealCarbs');
   });
 }
+
+test('copy episode JSON reports failure honestly when the clipboard refuses', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await openTrackerWithConflict(page, 'dark', 'rejected');
+  await page.locator('#lee_lee_settings_toggle').click();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await page.locator('[data-settings-key="sync-status"] .lee_lee_diabetes_conflict_review_link').first().click();
+  await expect(page.getByRole('heading', { name: 'Records Needing Review' })).toBeVisible();
+  const episodeRow = page.locator('.lee_lee_diabetes_conflict_grid > div')
+    .filter({ has: page.locator('dt', { hasText: 'Low Glucose episode' }) });
+  await episodeRow.getByRole('button', { name: 'Copy episode JSON', exact: true }).click();
+  await expect(episodeRow.locator('[data-episode-copy-status]'))
+    .toHaveText('Episode JSON could not be copied on this device.');
+  expect(await page.evaluate(() => window.__episodeCopies)).toEqual([]);
+});
