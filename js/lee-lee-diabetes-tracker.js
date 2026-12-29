@@ -1995,7 +1995,10 @@
       base.reasons.push('A shared-settings write is still pending.');
       return base;
     }
-    if (sharedSettingsStatus.conflictCount || syncState.conflictCount) {
+    // Only shared-settings conflicts gate verification. syncState.conflictCount
+    // totals every conflict, including local record conflicts, which must not
+    // block the suggested dose or be mislabeled as a shared-settings conflict.
+    if (sharedSettingsStatus.conflictCount || syncState.sharedSettingsStatus?.conflictCount) {
       base.reasons.push('A shared-settings conflict needs review.');
       return base;
     }
@@ -8973,6 +8976,24 @@
     return '○ NOT VERIFIED';
   }
 
+  // Sanitized conflict identification for diagnostics exports: which entity
+  // conflicted, never record payload values (no glucose, carbs, or notes).
+  function buildConflictDiagnosticsList(conflicts) {
+    const source = Array.isArray(conflicts)
+      ? conflicts
+      : (syncRepository?.getSyncDiagnostics?.()?.conflicts || []);
+    return source.map((conflict) => ({
+      entityType: conflict.entityType || 'record',
+      recordId: conflict.recordId || '',
+      recordType: conflict.recordType || '',
+      recordTimestamp: conflict.recordTimestamp || '',
+      operationType: conflict.operationType || '',
+      createdAt: conflict.createdAt || '',
+      localVersion: conflict.localVersion ?? null,
+      sharedVersion: conflict.sharedVersion ?? null,
+    }));
+  }
+
   function buildInsulinPlanDiagnosticsPackage() {
     const verification = getInsulinPlanVerification({ refresh: false });
     return {
@@ -8998,6 +9019,7 @@
       sharedSettingsStatus: verification.sharedSettingsStatus,
       pendingSharedSettings: syncStatus.sharedSettingsPendingCount || 0,
       conflicts: syncStatus.conflictCount || 0,
+      conflictDetails: buildConflictDiagnosticsList(),
       realtimeStatus: syncStatus.realtimeStatus || 'idle',
       lastErrorCategory: syncStatus.lastErrorCategory || verification.sharedSettingsStatus?.lastFetchErrorCategory || '',
       lastErrorCode: syncStatus.lastErrorCode || verification.sharedSettingsStatus?.lastFetchErrorCode || '',
@@ -9059,6 +9081,7 @@
       },
       retrying: Number(status.retryingCount || 0),
       conflicts: Number(status.conflictCount || 0),
+      conflictDetails: buildConflictDiagnosticsList(),
       realtime: status.realtimeStatus || 'idle',
       online: Boolean(navigator.onLine),
       lastSuccessfulSyncAt: status.lastSuccessfulSyncAt || '',
@@ -9101,6 +9124,7 @@
       } : null,
       error: sanitizeDiagnosticError(diagnostics),
       conflictCount: Array.isArray(diagnostics.conflicts) ? diagnostics.conflicts.length : 0,
+      conflictDetails: buildConflictDiagnosticsList(diagnostics.conflicts),
       sharedSettings: getSharedSettingsStatus(),
       pendingSharedSettings: buildPendingSharedSettingsDiagnosticsPackage(),
     };
