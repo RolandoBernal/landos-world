@@ -3513,6 +3513,130 @@ test('manual sync result messages do not report false success', () => {
   }).message, 'Cannot sync while offline.');
 });
 
+test('low glucose episode conflict summary reads in plain words', () => {
+  const reports = createTrackerReports();
+  const recheck = {
+    id: 'synthetic-round-1',
+    recordTimestamp: '2026-12-28T22:07:00.000Z',
+    bloodSugar: 80,
+    carbs: 0,
+    carbComponents: [{ nameSnapshot: 'Synthetic juice' }],
+  };
+  const closed = reports.formatLowGlucoseEpisodeSummary({
+    version: 1,
+    thresholdSnapshot: { lowMgDl: 70 },
+    rechecks: [recheck],
+    closure: { kind: 'recovery-confirmed', recheckId: 'synthetic-round-1', confirmedAt: '2026-12-28T22:08:00.000Z' },
+    pendingRecheck: null,
+  });
+  assert.match(closed, /^Closed — recovery confirmed · /);
+  assert.match(closed, /\n1 recheck\n/);
+  assert.match(closed, /Recheck · .* · 80 mg\/dL · 0 g carbs · Synthetic juice/);
+  assert.match(closed, /\nNo pending recheck\nLow threshold 70 mg\/dL$/);
+  assert.doesNotMatch(closed, /[{}"]/);
+
+  const open = reports.formatLowGlucoseEpisodeSummary({
+    version: 1,
+    thresholdSnapshot: { lowMgDl: 70 },
+    rechecks: [recheck],
+    closure: null,
+    pendingRecheck: { id: 'synthetic-schedule', sourceRoundId: 'synthetic-round-1', dueAt: '2026-12-28T22:22:00.000Z' },
+  });
+  assert.match(open, /^Still open\n/);
+  assert.match(open, /\nPending recheck due /);
+
+  assert.match(reports.formatLowGlucoseEpisodeSummary({
+    version: 1,
+    rechecks: [],
+    closure: { kind: 'ended-without-confirmed-recovery', confirmedAt: '2026-12-28T22:08:00.000Z' },
+    pendingRecheck: null,
+  }), /^Ended without confirmed recovery · .*\nNo rechecks\nNo pending recheck$/);
+
+  assert.equal(reports.formatLowGlucoseEpisodeSummary(null), 'No episode data');
+  assert.equal(reports.formatLowGlucoseEpisodeSummary(undefined), 'No episode data');
+
+  const unknown = reports.formatLowGlucoseEpisodeSummary({
+    version: 2,
+    rechecks: [],
+    closure: { kind: 'future-kind' },
+    pendingRecheck: null,
+  });
+  assert.match(unknown, /^Closed — future-kind\n/);
+  assert.match(unknown, /Episode format version 2/);
+});
+
+test('episode conflict row highlights real differences, not key order, and keeps raw JSON collapsed', () => {
+  const reports = createTrackerReports();
+  const base = {
+    type: 'Low Glucose',
+    recordTimestamp: '2026-12-28T21:52:00.000Z',
+    bloodSugar: 62,
+    mealCarbs: 15,
+    enteredBy: 'Synthetic',
+  };
+  const sharedEpisode = {
+    version: 1,
+    thresholdSnapshot: { lowMgDl: 70 },
+    rechecks: [{ id: 'synthetic-round-1', recordTimestamp: '2026-12-28T22:07:00.000Z', bloodSugar: 80, carbs: 0, notes: '<b>synthetic</b>' }],
+    closure: { kind: 'recovery-confirmed', recheckId: 'synthetic-round-1', confirmedAt: '2026-12-28T22:08:00.000Z' },
+    pendingRecheck: null,
+  };
+  const episodeRow = (shared, local) => reports.getConflictRows({
+    recordId: 'synthetic-record',
+    sharedRecord: { ...base, lowGlucoseEpisode: shared },
+    localRecord: { ...base, lowGlucoseEpisode: local },
+  }).find(([label]) => label === 'Low Glucose episode');
+
+  // Same values, different key order on both the episode and the recheck.
+  const reordered = {
+    pendingRecheck: null,
+    closure: { confirmedAt: '2026-12-28T22:08:00.000Z', recheckId: 'synthetic-round-1', kind: 'recovery-confirmed' },
+    rechecks: [{ notes: '<b>synthetic</b>', carbs: 0, bloodSugar: 80, recordTimestamp: '2026-12-28T22:07:00.000Z', id: 'synthetic-round-1' }],
+    thresholdSnapshot: { lowMgDl: 70 },
+    version: 1,
+  };
+  assert.equal(reports.lowGlucoseEpisodesDiffer(sharedEpisode, reordered), false);
+  assert.equal(episodeRow(sharedEpisode, reordered)[3].differs, false);
+
+  // Summaries read the same but a recheck id genuinely differs: still flagged.
+  const renamedRound = structuredClone(sharedEpisode);
+  renamedRound.rechecks[0].id = 'synthetic-round-2';
+  renamedRound.closure.recheckId = 'synthetic-round-2';
+  assert.equal(
+    reports.formatLowGlucoseEpisodeSummary(sharedEpisode),
+    reports.formatLowGlucoseEpisodeSummary(renamedRound),
+  );
+  assert.equal(episodeRow(sharedEpisode, renamedRound)[3].differs, true);
+
+  const card = reports.renderConflictCard({
+    recordId: 'synthetic-record',
+    sharedRecord: { ...base, lowGlucoseEpisode: sharedEpisode },
+    localRecord: { ...base, lowGlucoseEpisode: { ...sharedEpisode, closure: null } },
+  });
+  assert.match(card, /Closed — recovery confirmed/);
+  assert.match(card, /Still open/);
+  assert.match(card, /<details class="lee_lee_diabetes_conflict_raw">\s*<summary>View raw episode data \(JSON\)<\/summary>/);
+  assert.doesNotMatch(card, /<details class="lee_lee_diabetes_conflict_raw" open/);
+  assert.match(card, /&quot;kind&quot;: &quot;recovery-confirmed&quot;/);
+  assert.match(card, /&lt;b&gt;synthetic&lt;\/b&gt;/);
+  assert.doesNotMatch(card, /<b>synthetic<\/b>/);
+});
+
+test('conflict status text links straight to Records Needing Review', () => {
+  assert.match(trackerSource, /function renderConflictReviewLink\(label\) \{\s*return `<button type="button" class="lee_lee_diabetes_conflict_review_link" data-action="review-conflicts">/);
+  // Top status line, Sync Status friendly message, Overall status, and the
+  // post-Sync-Now message all use the link; other statuses stay plain text.
+  assert.match(trackerSource, /friendlyStatus\.state === 'conflict' \? renderConflictReviewLink\(statusMessage\)/);
+  assert.match(trackerSource, /friendlySyncStatus\.state === 'conflict' \? renderConflictReviewLink\(friendlySyncStatus\.message\)/);
+  assert.match(trackerSource, /overallStatusText === 'Conflict needs review'\s*\? renderConflictReviewLink\(overallStatusText\)/);
+  assert.match(trackerSource, /manualSyncState\.state === 'conflict' \? renderConflictReviewLink\(manualSyncState\.message\.replace/);
+  assert.match(trackerSource, /if \(action === 'review-conflicts'\) \{\s*saveSettingsUiState\(\);\s*renderConflicts\(\);\s*window\.scrollTo\?\.\(0, 0\);/);
+  const linkRule = getCssRuleBody('\n.lee_lee_diabetes_conflict_review_link {');
+  assert.match(linkRule, /min-height: 44px/);
+  assert.match(linkRule, /text-decoration: underline/);
+  assert.match(linkRule, /color: var\(--lee-lee-green\)/);
+});
+
 test('settings sync status is consolidated into one global sync action', () => {
   const syncButtonMatches = trackerSource.match(/data-action="sync-now"/g) || [];
   assert.equal(syncButtonMatches.length, 1);
