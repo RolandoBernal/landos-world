@@ -3522,13 +3522,15 @@ test('low glucose episode conflict summary reads in plain words', () => {
     carbs: 0,
     carbComponents: [{ nameSnapshot: 'Synthetic juice' }],
   };
-  const closed = reports.formatLowGlucoseEpisodeSummary({
+  const record = { recordTimestamp: '2026-12-28T21:52:00.000Z', bloodSugar: 62, mealCarbs: 15 };
+  const closedEpisode = {
     version: 1,
     thresholdSnapshot: { lowMgDl: 70 },
     rechecks: [recheck],
     closure: { kind: 'recovery-confirmed', recheckId: 'synthetic-round-1', confirmedAt: '2026-12-28T22:08:00.000Z' },
     pendingRecheck: null,
-  });
+  };
+  const closed = reports.formatLowGlucoseEpisodeSummary(closedEpisode, record);
   assert.match(closed, /^Closed — recovery confirmed · /);
   assert.match(closed, /\n1 recheck\n/);
   assert.match(closed, /Recheck · .* · 80 mg\/dL · 0 g carbs · Synthetic juice/);
@@ -3561,8 +3563,23 @@ test('low glucose episode conflict summary reads in plain words', () => {
     closure: { kind: 'future-kind' },
     pendingRecheck: null,
   });
-  assert.match(unknown, /^Closed — future-kind\n/);
+  assert.match(unknown, /^Closure not recognized — future-kind\n/);
   assert.match(unknown, /Episode format version 2/);
+
+  // A recovery-confirmed closure whose referenced recheck does not validate
+  // is an invalid closure in the episode logic (still Open): the card must
+  // ask for reconfirmation, never label it Closed.
+  const invalidClosures = [
+    { ...closedEpisode, closure: { ...closedEpisode.closure, recheckId: 'missing-round' } },
+    { ...closedEpisode, rechecks: [{ ...recheck, bloodSugar: 65 }] },
+    { ...closedEpisode, rechecks: [{ ...recheck, recordTimestamp: '2026-12-28T21:40:00.000Z' }] },
+    { ...closedEpisode, thresholdSnapshot: null },
+  ];
+  for (const episode of invalidClosures) {
+    const summary = reports.formatLowGlucoseEpisodeSummary(episode, record);
+    assert.match(summary, /^Still open — recovery needs reconfirmation\n/);
+    assert.doesNotMatch(summary, /Closed — recovery confirmed/);
+  }
 });
 
 test('episode conflict row highlights real differences, not key order, and copies JSON instead of showing it', () => {
@@ -3603,8 +3620,8 @@ test('episode conflict row highlights real differences, not key order, and copie
   renamedRound.rechecks[0].id = 'synthetic-round-2';
   renamedRound.closure.recheckId = 'synthetic-round-2';
   assert.equal(
-    reports.formatLowGlucoseEpisodeSummary(sharedEpisode),
-    reports.formatLowGlucoseEpisodeSummary(renamedRound),
+    reports.formatLowGlucoseEpisodeSummary(sharedEpisode, base),
+    reports.formatLowGlucoseEpisodeSummary(renamedRound, base),
   );
   assert.equal(episodeRow(sharedEpisode, renamedRound)[3].differs, true);
 

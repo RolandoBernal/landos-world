@@ -3147,21 +3147,28 @@
   // not displayed; the card's copy button puts it on the clipboard instead.
   // Unknown shapes degrade to words, never a crash and never a hidden
   // difference.
-  function formatLowGlucoseEpisodeSummary(episode) {
+  function formatLowGlucoseEpisodeSummary(episode, record = {}) {
     if (!episode || typeof episode !== 'object' || Array.isArray(episode)) return 'No episode data';
     const lines = [];
     const rechecks = Array.isArray(episode.rechecks) ? episode.rechecks : [];
     const closure = episode.closure && typeof episode.closure === 'object' ? episode.closure : null;
     if (!closure) {
       lines.push('Still open');
+    } else if (closure.kind === 'recovery-confirmed'
+      && deriveLowGlucoseEpisode({ ...record, lowGlucoseEpisode: episode })?.status !== 'Recovery Confirmed') {
+      // The stored closure claims recovery but the referenced recheck does
+      // not validate (missing, below threshold, before the record, or an
+      // unsupported episode shape): the episode logic treats it as open
+      // with an invalid closure, so the card must not say Closed.
+      lines.push('Still open — recovery needs reconfirmation');
     } else {
       const outcome = closure.kind === 'recovery-confirmed'
         ? 'Closed — recovery confirmed'
         : closure.kind === 'ended-without-confirmed-recovery'
           ? 'Ended without confirmed recovery'
           : closure.kind
-            ? `Closed — ${closure.kind}`
-            : 'Closed — outcome not recorded';
+            ? `Closure not recognized — ${closure.kind}`
+            : 'Closure outcome not recorded';
       const reference = rechecks.find((round) => round && round.id === closure.recheckId);
       const closedAt = parseTimestamp(closure.confirmedAt) ?? parseTimestamp(reference?.recordTimestamp);
       lines.push(closedAt == null ? outcome : `${outcome} · ${formatRecordDateTime(closedAt)}`);
@@ -3271,8 +3278,8 @@
     }
     const episodeRow = isLowGlucoseRecord(local) || isLowGlucoseRecord(shared)
       ? [['Low Glucose episode',
-        formatLowGlucoseEpisodeSummary(shared.lowGlucoseEpisode),
-        formatLowGlucoseEpisodeSummary(local.lowGlucoseEpisode),
+        formatLowGlucoseEpisodeSummary(shared.lowGlucoseEpisode, shared),
+        formatLowGlucoseEpisodeSummary(local.lowGlucoseEpisode, local),
         { differs: lowGlucoseEpisodesDiffer(shared.lowGlucoseEpisode, local.lowGlucoseEpisode) }]]
       : [];
     return [
