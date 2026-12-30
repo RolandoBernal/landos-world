@@ -1530,4 +1530,54 @@ test.describe('Workout Tracker (LWWT)', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
   });
 
+  test('bike picker: last-used default, retired hidden, re-tag and clear on edit', async ({ page }) => {
+    await page.goto('/#/');
+    await page.evaluate(() => {
+      const bike = (id, name, extra = {}) => ({ id, name, frontMm: 42, rearMm: 42, setup: 'tubeless', brake: 'disc', weightLb: 15, ...extra });
+      window.localStorage.setItem('lando-world:tire-pressure-calculator:v1', JSON.stringify({
+        version: 1,
+        bikes: [bike(1, 'Top Ganna'), bike(2, 'Quick Silver'), bike(3, 'Madone', { retired: true })],
+        riderWeightLb: 215,
+        location: { mode: 'city', cityId: 'nashville', label: 'Nashville, Tennessee', lat: 36.16589, lon: -86.78444 },
+        prefs: { bikeId: 2, surface: 'greenway', rideType: 'endurance', durationMin: 120, unitSystem: 'imperial', wetAdjust: false },
+      }));
+      window.localStorage.setItem('lando-world:workout-tracker:v1', JSON.stringify({
+        version: 2,
+        sessions: [{
+          id: 1, date: '2026-12-24', template: 'FreeRide', place: 'outdoors', week: 1, phase: 'Foundation',
+          notes: '', feeling: '', durationMin: 60, bikeTag: null, bikeId: 2, distanceKm: 32.187,
+          createdAt: '2026-12-24T00:00:00.000Z',
+          exercises: [{ name: 'Free ride', order: 0, sets: [{ setNumber: 1, loadLb: null, reps: null, minutes: 60, watts: null, rpe: null, done: true }] }],
+        }],
+      }));
+    });
+    await page.goto('/#/workout-tracker');
+    await expect(view(page)).toBeVisible();
+    await page.reload();
+    await root(page).getByRole('button', { name: 'Start Free Ride', exact: true }).click();
+
+    // Active bikes only; last-used (Quick Silver) pre-picked.
+    const picker = root(page).locator('.wt_bike_group');
+    await expect(picker.getByRole('button', { name: /Top Ganna/ })).toBeVisible();
+    await expect(picker.getByRole('button', { name: /Madone/ })).toHaveCount(0);
+    await expect(picker.locator('[data-id="2"]')).toHaveAttribute('aria-pressed', 'true');
+
+    // Pick the other bike and save: the stored session carries it.
+    await picker.locator('[data-id="1"]').click();
+    await root(page).getByRole('button', { name: 'Finish & save session' }).click();
+    await expect(root(page).getByRole('button', { name: /Free Ride session/ }).first()).toBeVisible();
+    let stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect(stored.sessions[0].bikeId).toBe(1);
+
+    // Edit re-tags, then clears to untagged.
+    await root(page).getByRole('button', { name: /Free Ride session/ }).first().click();
+    await root(page).getByRole('button', { name: 'Edit session' }).click();
+    await expect(root(page).locator('.wt_bike_group [data-id="1"]')).toHaveAttribute('aria-pressed', 'true');
+    await root(page).locator('.wt_bike_group [data-id=""]').click();
+    await root(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(root(page).getByRole('button', { name: 'Edit session' })).toBeVisible();
+    stored = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key)), STORAGE_KEY);
+    expect('bikeId' in stored.sessions[0]).toBe(false);
+  });
+
 });

@@ -5,6 +5,10 @@
   // storage is localStorage (spec §3.5) with Settings Import / Export / Reset.
   const STORAGE_KEY = 'lando-world:tire-pressure-calculator:v1';
   const STORAGE_VERSION = 1;
+  // LWWT ride sessions live under their own key on this device. The
+  // Garage reads them (never writes) to total each bike's miles:
+  // starting miles + the distances of sessions tagged with the bike.
+  const LWWT_STORAGE_KEY = 'lando-world:workout-tracker:v1';
 
   const SURFACES = [
     { id: 'smooth', label: 'Smooth road', hint: 'Fresh asphalt' },
@@ -253,6 +257,10 @@
 
   const emptyData = () => ({
     version: STORAGE_VERSION,
+    // High-water mark for bike ids: ids are identities LWWT rides tag
+    // by, so an id is never reused — deleting a bike must not let the
+    // next bike added inherit its ride history/miles.
+    nextBikeId: 1,
     bikes: [],
     riderWeightLb: DEFAULT_RIDER_WEIGHT_LB,
     location: { ...DEFAULT_LOCATION },
@@ -275,12 +283,18 @@
     // Retired is optional: data saved before retire-a-bike has no flag
     // and reads as active. When present it must be a plain boolean.
     if (bike.retired !== undefined && typeof bike.retired !== 'boolean') return `bike "${bike.name}" has an invalid retired flag`;
+    // Starting miles is optional too: absent reads as 0. When present
+    // it is the baseline the rider typed once — never negative.
+    if (bike.startingMiles !== undefined && !isNumIn(bike.startingMiles, 0, 1000000)) return `bike "${bike.name}" has invalid starting miles`;
     return null;
   }
 
   function validateDataValue(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return 'the value is not a Tire Pressure Calculator data object';
     if (value.version !== STORAGE_VERSION) return 'the version is not 1';
+    // Optional for data saved before non-reused ids; when present it
+    // is the next id to hand out and must be a positive integer.
+    if (value.nextBikeId !== undefined && !(Number.isInteger(value.nextBikeId) && value.nextBikeId >= 1)) return 'the next bike id is invalid';
     if (!Array.isArray(value.bikes)) return 'the bikes list is missing';
     const ids = new Set();
     for (const bike of value.bikes) {
@@ -311,6 +325,93 @@
   const isRetired = (bike) => bike.retired === true;
   const activeBikes = (d) => d.bikes.filter((b) => !isRetired(b));
 
+  /* ---------------- bike miles (computed, never counted) ---------------- */
+
+  // A bike's miles are always derived, never stored as a running
+  // total: the starting-miles baseline typed once in the Garage plus
+  // the recorded distance of every LWWT ride session tagged with
+  // this bike. Editing, deleting, re-tagging or re-importing a ride
+  // therefore recalculates correctly with nothing to double-count.
+  // LWWT stores distance in kilometers (from the Wahoo FIT file);
+  // 0.621371 is the same conversion LWWT itself displays.
+  const KM_TO_MILES = 0.621371;
+  // Indoor miles count too (Chief, 2026-12-26): any recorded
+  // distance adds to the bike, trainer or outdoors; a ride with no
+  // recorded distance adds zero. Place is never consulted here.
+  const RIDE_TEMPLATES = ['Bike1', 'Bike2', 'FreeRide'];
+
+  function sessionCountsForMiles(session) {
+    if (!session || !RIDE_TEMPLATES.includes(session.template)) return false;
+    if (!Number.isInteger(session.bikeId) || session.bikeId < 1) return false;
+    if (typeof session.distanceKm !== 'number' || !Number.isFinite(session.distanceKm) || session.distanceKm <= 0) return false;
+    return true;
+  }
+
+  // Tagged ride miles per bike id, from a sessions list. Sessions
+  // tagged with a bike no longer in the garage land in the map under
+  // that id and simply have no card to show on — clean orphaning.
+  function rideMilesByBikeId(sessions) {
+    const byId = new Map();
+    for (const session of Array.isArray(sessions) ? sessions : []) {
+      if (!sessionCountsForMiles(session)) continue;
+      byId.set(session.bikeId, (byId.get(session.bikeId) || 0) + session.distanceKm * KM_TO_MILES);
+    }
+    return byId;
+  }
+
+  function bikeTotalMiles(bike, rideMiles) {
+    const baseline = typeof bike.startingMiles === 'number' && Number.isFinite(bike.startingMiles) && bike.startingMiles > 0
+      ? bike.startingMiles : 0;
+    return baseline + (rideMiles?.get(bike.id) || 0);
+  }
+
+  // Whole miles with thousands separators — no false precision from
+  // summing one-decimal kilometer readings. Always shown, including
+  // "0 mi": every card reads the same way, and a new bike plainly
+  // starts at zero rather than the number being missing.
+  function fmtBikeMiles(totalMiles) {
+    return `${Math.round(totalMiles).toLocaleString('en-US')} mi`;
+  }
+
+  // LWWT sessions, read defensively: no LWWT data, a corrupt value,
+  // or a shape that is not a sessions list all mean zero ride miles —
+  // the Garage still renders from its baseline alone.
+  function loadWorkoutSessions(storage = getStorage()) {
+    if (!storage) return [];
+    let raw;
+    try {
+      raw = storage.getItem(LWWT_STORAGE_KEY);
+    } catch {
+      return [];
+    }
+    if (!raw) return [];
+    let value;
+    try { value = JSON.parse(raw); } catch { return []; }
+    return value && Array.isArray(value.sessions) ? value.sessions : [];
+  }
+
+  // The next bike id to hand out for a data value: its stored
+  // high-water mark, raised past every bike currently in the garage.
+  // Data saved before the mark existed derives it as max(id) + 1 —
+  // the best that can be known for ids deleted before then.
+  function nextBikeIdFor(value) {
+    const stored = Number.isInteger(value?.nextBikeId) && value.nextBikeId >= 1 ? value.nextBikeId : 1;
+    const pastGarage = (Array.isArray(value?.bikes) ? value.bikes : [])
+      .reduce((max, b) => (Number.isInteger(b?.id) ? Math.max(max, b.id + 1) : max), 1);
+    return Math.max(stored, pastGarage);
+  }
+
+  // Allocate a fresh bike id against the current garage AND the ride
+  // history on this device: an id any LWWT session already tags is
+  // never handed out again, even if it arrived via an import whose
+  // garage counter never knew about those rides. Deleted bikes'
+  // miles therefore stay orphaned, never inherited.
+  function allocateBikeId(data, sessions) {
+    const pastRides = (Array.isArray(sessions) ? sessions : [])
+      .reduce((max, s) => (Number.isInteger(s?.bikeId) && s.bikeId >= 1 ? Math.max(max, s.bikeId + 1) : max), 1);
+    return Math.max(nextBikeIdFor(data), pastRides);
+  }
+
   // Keep only the known fields, in stored order, so a round trip is stable.
   // The retired flag is written only when true, so a garage with no retired
   // bikes serializes exactly as it did before retire-a-bike. A preferred
@@ -323,6 +424,9 @@
       id: b.id, name: b.name, frontMm: b.frontMm, rearMm: b.rearMm,
       setup: b.setup, brake: b.brake, weightLb: b.weightLb,
       ...(isRetired(b) ? { retired: true } : {}),
+      // Written only when it says something, like retired: a garage
+      // that never set a baseline serializes exactly as before.
+      ...(typeof b.startingMiles === 'number' && b.startingMiles > 0 ? { startingMiles: b.startingMiles } : {}),
     }));
     const preferred = bikes.find((b) => b.id === value.prefs.bikeId);
     const bikeId = preferred && !isRetired(preferred)
@@ -332,6 +436,9 @@
         : (bikes.find((b) => !isRetired(b))?.id ?? null));
     return {
       version: STORAGE_VERSION,
+      // Always written: the mark must survive deleting the highest-id
+      // bike (or every bike), or that id could be handed out again.
+      nextBikeId: nextBikeIdFor(value),
       bikes,
       riderWeightLb: value.riderWeightLb,
       location: {
@@ -456,6 +563,7 @@
       version: STORAGE_VERSION,
       exportedAt,
       bikeCount: normalized.bikes.length,
+      nextBikeId: normalized.nextBikeId,
       bikes: normalized.bikes,
       riderWeightLb: normalized.riderWeightLb,
       location: normalized.location,
@@ -482,7 +590,11 @@
     if (current.bikes.length > 0 && !replace) {
       return { ok: false, needsReplace: true, error: 'This calculator already has bikes in the garage. Confirm replace to import over them.' };
     }
-    return { ok: true, data: check.data };
+    // Never rewind the id high-water mark: restoring an older export
+    // over this garage must not resurrect ids handed out since (their
+    // rides may still be tagged in LWWT).
+    const data = { ...check.data, nextBikeId: Math.max(check.data.nextBikeId, nextBikeIdFor(current)) };
+    return { ok: true, data };
   }
 
   /* ---------------- weather (reuse of js/weather-service.js) ---------------- */
@@ -849,7 +961,7 @@
   /* ---------------- garage drafts ---------------- */
 
   function blankDraft() {
-    return { name: '', frontMm: '28', rearMm: '28', setup: 'tubeless', brake: 'disc', weight: weightInputValue(18, metric()) };
+    return { name: '', frontMm: '28', rearMm: '28', setup: 'tubeless', brake: 'disc', weight: weightInputValue(18, metric()), startingMiles: '' };
   }
 
   function draftFromBike(bike) {
@@ -860,6 +972,7 @@
       setup: bike.setup,
       brake: bike.brake,
       weight: weightInputValue(bike.weightLb, metric()),
+      startingMiles: bike.startingMiles > 0 ? String(bike.startingMiles) : '',
     };
   }
 
@@ -881,6 +994,16 @@
     if (!Number.isFinite(weightLb) || weightLb <= 0 || weightLb > 60) {
       return metric() ? 'Bike weight needs to be between 0 and 27.2 kg.' : 'Bike weight needs to be between 0 and 60 lb.';
     }
+    // Starting miles: blank means no baseline (0). Anything typed
+    // must be a plain non-negative number within the import range,
+    // so a saved garage always re-imports from its own export.
+    const starting = String(draft.startingMiles ?? '').trim();
+    if (starting !== '') {
+      const miles = Number(starting);
+      if (!Number.isFinite(miles) || miles < 0 || miles > 1000000) {
+        return 'Starting miles needs to be 0 or more — or leave it blank.';
+      }
+    }
     return null;
   }
 
@@ -892,6 +1015,13 @@
       setup: draft.setup,
       brake: draft.brake,
       weightLb: Math.round(weightInputToLb(draft.weight, metric()) * 10) / 10,
+      // Explicit even when blank/0, so clearing the field on edit
+      // removes the baseline instead of the old value surviving the
+      // spread; normalizeData drops it from the stored record.
+      startingMiles: (() => {
+        const miles = Number(String(draft.startingMiles ?? '').trim());
+        return Number.isFinite(miles) && miles > 0 ? Math.round(miles * 10) / 10 : undefined;
+      })(),
     };
   }
 
@@ -904,8 +1034,11 @@
     // and the add form is cleared in onCommitted — before commit renders —
     // so the form never stays visible with its draft already reset.
     commit((fresh) => {
-      const nextId = fresh.bikes.reduce((max, b) => Math.max(max, b.id), 0) + 1;
-      return { ...fresh, bikes: [...fresh.bikes, { id: nextId, ...fields }] };
+      // Non-reused identity: past the garage high-water mark and past
+      // every id LWWT rides already tag, so a deleted bike's miles
+      // can never be inherited by the next bike added.
+      const nextId = allocateBikeId(fresh, loadWorkoutSessions());
+      return { ...fresh, nextBikeId: nextId + 1, bikes: [...fresh.bikes, { id: nextId, ...fields }] };
     }, 'Bike added', () => {
       showAdd = false;
       addDraft = blankDraft();
@@ -1077,8 +1210,10 @@
   }
 
   function doReset() {
-    // Replace-style write, stale-guarded like the imports above.
-    const result = replaceData(emptyData());
+    // Replace-style write, stale-guarded like the imports above. The
+    // id high-water mark survives the reset — LWWT rides may still
+    // tag those ids, and a post-reset bike must not inherit them.
+    const result = replaceData({ ...emptyData(), nextBikeId: nextBikeIdFor(data()) });
     if (result.stale) {
       store = { status: result.status, data: result.data };
       settingsError = 'Your calculator data changed in another tab since this page loaded, so the reset was stopped to avoid overwriting it. Your data has been refreshed.';
@@ -1334,6 +1469,11 @@
         ${toggleGroup('Setup', ['tubeless', 'tubes'], draft.setup, 'setup')}
         ${toggleGroup('Brakes', ['disc', 'rim'], draft.brake, 'brake')}
       </div>
+      <label class="tpc_field">
+        <span class="tpc_field_label">Starting miles (mi, optional)</span>
+        <input class="tpc_input tpc_num" type="text" inputmode="decimal" placeholder="0" value="${escapeHtml(draft.startingMiles ?? '')}" data-tpc-draft="startingMiles" aria-label="Starting miles">
+      </label>
+      <p class="tpc_fineprint">Miles already on this bike before Workout Tracker. Rides you tag with this bike there add on top.</p>
       ${bikeFormError ? `<p role="alert" class="tpc_error">${escapeHtml(bikeFormError)}</p>` : ''}
       <div class="tpc_form_actions">
         <button type="button" class="tpc_primary_btn" data-tpc-action="${editingId !== null ? 'save-edit-bike' : 'save-add-bike'}">${escapeHtml(saveLabel)}</button>
@@ -1349,11 +1489,14 @@
     const m = metric();
     const active = activeBikes(d);
     const retired = d.bikes.filter(isRetired);
+    // Miles are computed fresh from LWWT's sessions on every render —
+    // active and retired cards alike, so a retired bike keeps her total.
+    const rideMiles = rideMilesByBikeId(loadWorkoutSessions());
     const bikeCard = (bike) => `<div class="tpc_card${isRetired(bike) ? ' tpc_card--retired' : ''}">
         ${editingBikeId === bike.id && editDraft ? renderBikeForm(editDraft, { saveLabel: 'Save bike', editingId: bike.id, editingRetired: isRetired(bike) }) : `<div class="tpc_bike_row">
           <div>
             <p class="tpc_bike_name">${escapeHtml(bike.name)}</p>
-            <p class="tpc_bike_sub">${bike.frontMm}/${bike.rearMm} mm · ${escapeHtml(bike.setup)} · ${escapeHtml(bike.brake)} brakes · ${fmtWeight(bike.weightLb, m)}</p>
+            <p class="tpc_bike_sub">${bike.frontMm}/${bike.rearMm} mm · ${escapeHtml(bike.setup)} · ${escapeHtml(bike.brake)} brakes · ${fmtWeight(bike.weightLb, m)} · ${fmtBikeMiles(bikeTotalMiles(bike, rideMiles))}</p>
           </div>
           <button type="button" class="tpc_edit_btn" data-tpc-action="edit-bike" data-id="${bike.id}">Edit</button>
         </div>`}
@@ -1368,7 +1511,7 @@
       </div>` : `<button type="button" class="tpc_add_btn" data-tpc-action="show-add-bike">+ Add a bike</button>`}
       ${retired.length > 0 ? `<h2 class="tpc_section_title tpc_retired_title">Retired</h2>
       ${retired.map(bikeCard).join('')}` : ''}
-      <p class="tpc_fineprint">Pressures come from a Silca/SRAM-style model: system weight, tire width, and surface, front lower than rear, capped at safe limits for each setup. Cross-check the result against the max pressure printed on your tire and rim.</p>
+      <p class="tpc_fineprint">Miles are each bike's starting miles plus the Workout Tracker rides tagged with it. Pressures come from a Silca/SRAM-style model: system weight, tire width, and surface, front lower than rear, capped at safe limits for each setup. Cross-check the result against the max pressure printed on your tire and rim.</p>
     </section>`;
   }
 
@@ -1737,6 +1880,13 @@
     applyPrefsPatch,
     isRetired,
     activeBikes,
+    sessionCountsForMiles,
+    rideMilesByBikeId,
+    bikeTotalMiles,
+    fmtBikeMiles,
+    loadWorkoutSessions,
+    nextBikeIdFor,
+    allocateBikeId,
     replaceData,
     replaceIsStale,
     storedRawNow,

@@ -128,6 +128,13 @@
 .wt_place_btn--dark { background: var(--wt-surface); color: var(--wt-dim); border: 2px solid var(--wt-border); }
 .wt_place_btn--active-dark { background: var(--wt-accent); color: var(--wt-accent-ink); border-color: var(--wt-accent); }
 
+/* Which-bike picker (ride loggers): the standard pill, stacked
+   full-width one per row so long garage names never squeeze or
+   change the pill's shape; labels centered, wrapping if needed. */
+.wt_bike_group { display: grid; grid-template-columns: 1fr; gap: 0.5rem; margin-top: 0.25rem; }
+.workout_tracker_app .wt_bike_btn { min-height: 2.75rem; border: 1px solid var(--wt-border); background: var(--wt-surface); color: var(--wt-text); border-radius: 999px; padding: 0.5rem 1rem; font-size: 0.9375rem; font-weight: 500; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+.workout_tracker_app .wt_bike_btn--active { border-color: var(--wt-accent); background: var(--wt-accent); color: var(--wt-accent-ink); font-weight: 600; }
+
 /* Week stepper */
 .wt_week_row { display: flex; align-items: center; justify-content: space-between; margin-top: 1rem; }
 .wt_week_stepper { display: flex; align-items: center; gap: 0.5rem; }
