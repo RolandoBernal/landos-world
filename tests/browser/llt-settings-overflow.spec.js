@@ -83,7 +83,7 @@ for (const width of [320, 390]) for (const theme of ['light', 'dark']) {
       return r.left < -1 || r.right > innerWidth + 1 || node.scrollWidth > node.clientWidth + 1;
     }).map(node => ({ tag: node.tagName, cls: node.className, text: node.textContent.slice(0, 100), width: node.clientWidth, scroll: node.scrollWidth, right: node.getBoundingClientRect().right })));
     expect(await overflow('.lee_lee_diabetes_settings_section, .lee_lee_diabetes_settings_section *')).toEqual([]);
-    await page.locator('[data-action="review-conflicts"]').click();
+    await page.getByRole('button', { name: 'Review Conflicts', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Records Needing Review' })).toBeVisible();
     await expect(page.locator('.lee_lee_diabetes_conflict_grid')).toContainText('machine-readable-value');
     expect(await overflow('[aria-label="Sync conflicts"], [aria-label="Sync conflicts"] *')).toEqual([]);
@@ -97,7 +97,7 @@ for (const width of [320, 390]) for (const theme of ['light', 'dark']) {
     await expect(page.getByRole('button', { name: 'Use This Device (1)', exact: true })).toBeEnabled();
     expect(await page.evaluate(() => localStorage.getItem('lando-world:lee-lees-tracker:sync-conflicts:v1'))).toBe(conflictBefore);
     await page.screenshot({ path: testInfo.outputPath('conflict-review.png') });
-    await page.locator('.lee_lee_diabetes_conflict_grid dt').filter({ hasText: 'Episode / rechecks' }).scrollIntoViewIfNeeded();
+    await page.locator('.lee_lee_diabetes_conflict_grid dt').filter({ hasText: 'Low Glucose episode' }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath('episode-values.png') });
   });
 }

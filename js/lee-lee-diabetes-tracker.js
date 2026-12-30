@@ -3007,6 +3007,13 @@
     return friendlyStatus;
   }
 
+  // The conflict status text is itself the way to the conflicts: one tap
+  // opens Records Needing Review instead of leaving the reader to hunt for
+  // the Review Conflicts button far below the Sync Status grid.
+  function renderConflictReviewLink(label) {
+    return `<button type="button" class="lee_lee_diabetes_conflict_review_link" data-action="review-conflicts">${escapeHtml(label)} <span aria-hidden="true">›</span></button>`;
+  }
+
   function renderPersistenceStatus({ surface = '' } = {}) {
     const isSyncEnabled = syncRepository && syncStatus.configured && syncStatus.signedIn;
     const friendlyStatus = getTopSyncStatusForSurface(syncStatus, surface);
@@ -3018,7 +3025,7 @@
       : '';
     return `
       <p class="lee_lee_diabetes_save_status lee_lee_diabetes_save_status--${escapeHtml(statusClass)}" aria-live="polite">
-        ${escapeHtml(statusMessage)}
+        ${isSyncEnabled && friendlyStatus.state === 'conflict' ? renderConflictReviewLink(statusMessage) : escapeHtml(statusMessage)}
         ${retry}
       </p>
     `;
@@ -3135,6 +3142,123 @@
     return value == null || value === '' ? 'None' : String(value);
   }
 
+  // Plain-language summary of one side's Low Glucose episode for the conflict
+  // card: what a person reads to decide which side to keep. The raw JSON is
+  // not displayed; the card's copy button puts it on the clipboard instead.
+  // Unknown shapes degrade to words, never a crash and never a hidden
+  // difference.
+  function formatLowGlucoseEpisodeSummary(episode, record = {}) {
+    if (!episode || typeof episode !== 'object' || Array.isArray(episode)) return 'No episode data';
+    const lines = [];
+    const rechecks = Array.isArray(episode.rechecks) ? episode.rechecks : [];
+    const closure = episode.closure && typeof episode.closure === 'object' ? episode.closure : null;
+    if (!closure) {
+      lines.push('Still open');
+    } else if (closure.kind === 'recovery-confirmed'
+      && deriveLowGlucoseEpisode({ ...record, lowGlucoseEpisode: episode })?.status !== 'Recovery Confirmed') {
+      // The stored closure claims recovery but the referenced recheck does
+      // not validate (missing, below threshold, before the record, or an
+      // unsupported episode shape): the episode logic treats it as open
+      // with an invalid closure, so the card must not say Closed.
+      lines.push('Still open — recovery needs reconfirmation');
+    } else {
+      const outcome = closure.kind === 'recovery-confirmed'
+        ? 'Closed — recovery confirmed'
+        : closure.kind === 'ended-without-confirmed-recovery'
+          ? 'Ended without confirmed recovery'
+          : closure.kind
+            ? `Closure not recognized — ${closure.kind}`
+            : 'Closure outcome not recorded';
+      const reference = rechecks.find((round) => round && round.id === closure.recheckId);
+      const closedAt = parseTimestamp(closure.confirmedAt) ?? parseTimestamp(reference?.recordTimestamp);
+      lines.push(closedAt == null ? outcome : `${outcome} · ${formatRecordDateTime(closedAt)}`);
+    }
+    lines.push(rechecks.length === 0 ? 'No rechecks' : `${rechecks.length} ${rechecks.length === 1 ? 'recheck' : 'rechecks'}`);
+    const orderedRechecks = rechecks.slice().sort((a, b) => (
+      (parseTimestamp(a?.recordTimestamp) ?? Number.MAX_SAFE_INTEGER)
+      - (parseTimestamp(b?.recordTimestamp) ?? Number.MAX_SAFE_INTEGER)
+    ));
+    for (const round of orderedRechecks) {
+      if (!round || typeof round !== 'object') {
+        lines.push('Recheck · details unavailable');
+        continue;
+      }
+      const parts = ['Recheck'];
+      const recheckAt = parseTimestamp(round.recordTimestamp);
+      if (recheckAt != null) parts.push(formatRecordDateTime(recheckAt));
+      if (round.bloodSugar != null && round.bloodSugar !== '') parts.push(formatBloodSugar(round.bloodSugar));
+      if (round.carbs != null && round.carbs !== '') parts.push(formatCarbs(round.carbs));
+      const foods = [
+        ...(Array.isArray(round.carbComponents) ? round.carbComponents : [])
+          .map((component) => component?.nameSnapshot || component?.name || component?.label),
+        ...(Array.isArray(round.foods) ? round.foods : [])
+          .map((food) => food?.nameSnapshot || food?.name || food?.label),
+      ].filter(Boolean);
+      if (foods.length) parts.push(foods.join(', '));
+      if (round.notes) parts.push(`Notes: ${round.notes}`);
+      lines.push(parts.join(' · '));
+    }
+    const pending = episode.pendingRecheck && typeof episode.pendingRecheck === 'object'
+      ? episode.pendingRecheck
+      : null;
+    if (pending) {
+      const dueAt = parseTimestamp(pending.dueAt);
+      lines.push(dueAt == null ? 'Pending recheck' : `Pending recheck due ${formatRecordDateTime(dueAt)}`);
+    } else {
+      lines.push('No pending recheck');
+    }
+    const threshold = episode.thresholdSnapshot?.lowMgDl;
+    if (threshold != null && threshold !== '') lines.push(`Low threshold ${formatBloodSugar(threshold)}`);
+    if (episode.version != null && episode.version !== 1) lines.push(`Episode format version ${episode.version}`);
+    return lines.join('\n');
+  }
+
+  // Key order alone is not a difference (the two sides of a real conflict
+  // serialized the same recheck with different key order), but any real
+  // value difference must still highlight the row even when the plain-words
+  // summaries happen to read the same.
+  function canonicalEpisodeValue(value) {
+    if (Array.isArray(value)) return value.map(canonicalEpisodeValue);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.keys(value).sort()
+        .filter((key) => value[key] !== undefined)
+        .map((key) => [key, canonicalEpisodeValue(value[key])]));
+    }
+    return value ?? null;
+  }
+
+  function lowGlucoseEpisodesDiffer(sharedEpisode, localEpisode) {
+    return JSON.stringify(canonicalEpisodeValue(sharedEpisode ?? null))
+      !== JSON.stringify(canonicalEpisodeValue(localEpisode ?? null));
+  }
+
+  // What the Copy episode JSON button puts on the clipboard: both sides'
+  // raw episode JSON, labeled, with just enough header to stand alone when
+  // pasted elsewhere. No other record fields.
+  function buildLowGlucoseEpisodeCopyText(conflict) {
+    const local = conflict?.localRecord || {};
+    const shared = conflict?.sharedRecord || {};
+    const recordType = local.type || shared.type || 'Low Glucose';
+    const recordAt = parseTimestamp(local.recordTimestamp) ?? parseTimestamp(shared.recordTimestamp);
+    const pretty = (episode) => {
+      try {
+        return JSON.stringify(episode ?? null, null, 2);
+      } catch (error) {
+        return String(episode);
+      }
+    };
+    return [
+      'Low Glucose episode conflict',
+      `Record: ${recordType}${recordAt == null ? '' : ` · ${formatRecordDateTime(recordAt)}`}`,
+      '',
+      'Shared:',
+      pretty(shared.lowGlucoseEpisode),
+      '',
+      'This device:',
+      pretty(local.lowGlucoseEpisode),
+    ].join('\n');
+  }
+
   function getConflictRows(conflict) {
     const local = conflict.localRecord || {};
     const shared = conflict.sharedRecord || {};
@@ -3152,6 +3276,12 @@
         ['Temporary eating adjustment', sharedPlan.temporaryEatingAdjustment?.enabled ? `+${sharedPlan.temporaryEatingAdjustment.units} units` : 'Off', localPlan.temporaryEatingAdjustment?.enabled ? `+${localPlan.temporaryEatingAdjustment.units} units` : 'Off'],
       ];
     }
+    const episodeRow = isLowGlucoseRecord(local) || isLowGlucoseRecord(shared)
+      ? [['Low Glucose episode',
+        formatLowGlucoseEpisodeSummary(shared.lowGlucoseEpisode, shared),
+        formatLowGlucoseEpisodeSummary(local.lowGlucoseEpisode, local),
+        { differs: lowGlucoseEpisodesDiffer(shared.lowGlucoseEpisode, local.lowGlucoseEpisode) }]]
+      : [];
     return [
       ['Time', formatRecordDateTime(shared.recordTimestamp), formatRecordDateTime(local.recordTimestamp)],
       ['Event', getEventTypeLabel(shared.eventType), getEventTypeLabel(local.eventType)],
@@ -3161,7 +3291,7 @@
       ['Activity', [shared.activityDescription, formatActivityDuration(shared.activityDurationMinutes), shared.activityIntensity].filter(Boolean).join(' · '), [local.activityDescription, formatActivityDuration(local.activityDurationMinutes), local.activityIntensity].filter(Boolean).join(' · ')],
       ['Blood Sugar', formatConflictValue(shared.bloodSugar, formatBloodSugar), formatConflictValue(local.bloodSugar, formatBloodSugar)],
       ['Insulin', formatConflictValue(getRecordActualInsulin(shared), formatInsulin), formatConflictValue(getRecordActualInsulin(local), formatInsulin)],
-      ...(isLowGlucoseRecord(local) || isLowGlucoseRecord(shared) ? [['Episode / rechecks / outcome / pending reminder', JSON.stringify(shared.lowGlucoseEpisode || null), JSON.stringify(local.lowGlucoseEpisode || null)]] : []),
+      ...episodeRow,
       ['Notes', shared.notes || '', local.notes || ''],
       ['Deleted', shared.deletedAt ? 'Deleted' : 'Active', local.deletedAt ? 'Deleted' : 'Active'],
     ];
@@ -3187,13 +3317,18 @@
             <p><strong>Shared:</strong> edited by ${escapeHtml(shared.lastEditedBy || shared.enteredBy || 'Unknown')}</p>
             <p><strong>This device:</strong> edited by ${escapeHtml(local.lastEditedBy || local.enteredBy || 'Unknown')}</p>
             <dl class="lee_lee_diabetes_conflict_grid">
-              ${rows.map(([label, sharedValue, localValue]) => {
-                const differs = String(sharedValue || '') !== String(localValue || '');
+              ${rows.map(([label, sharedValue, localValue, detail]) => {
+                const differs = detail ? detail.differs : String(sharedValue || '') !== String(localValue || '');
                 return `
                   <div class="${differs ? 'is-different' : ''}">
                     <dt>${escapeHtml(label)}</dt>
                     <dd><strong>Shared</strong><span>${renderFormattedValue(formatConflictValue(sharedValue))}</span></dd>
                     <dd><strong>This device</strong><span>${renderFormattedValue(formatConflictValue(localValue))}</span></dd>
+                    ${detail ? `
+                    <div class="lee_lee_diabetes_conflict_copy">
+                      <button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="copy-episode-json" data-id="${escapeHtml(conflict.recordId)}">Copy episode JSON</button>
+                      <span role="status" aria-live="polite" data-episode-copy-status></span>
+                    </div>` : ''}
                   </div>
                 `;
               }).join('')}
@@ -8942,13 +9077,16 @@
     return timestamp ? formatRelativeSyncTime(timestamp) : 'Not yet';
   }
 
+  // Items are [label, value] plain text, escaped here. A third element of
+  // true means value is already-safe markup built by this file (the conflict
+  // review link) — never pass record or user text that way.
   function renderStatusGrid(items) {
     return `
       <dl class="lee_lee_diabetes_status_grid">
-        ${items.map(([label, value]) => `
+        ${items.map(([label, value, isHtml]) => `
           <div>
             <dt>${escapeHtml(label)}</dt>
-            <dd>${renderFormattedValue(value)}</dd>
+            <dd>${isHtml ? value : renderFormattedValue(value)}</dd>
           </div>
         `).join('')}
       </dl>
@@ -9201,23 +9339,30 @@
     };
   }
 
+  // The one clipboard path: async Clipboard API where available, with the
+  // textarea fallback NiOSa WebKit needs. Throws when the copy did not
+  // happen so callers can say so honestly.
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand('copy');
+    textarea.remove();
+    if (!copied) throw new Error('Clipboard copy was not available.');
+  }
+
   async function copyDiagnosticPayload(payload, successMessage, failureMessage, messageTarget = 'settings') {
     const text = JSON.stringify(payload, null, 2);
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const copied = document.execCommand('copy');
-        textarea.remove();
-        if (!copied) throw new Error('Clipboard copy was not available.');
-      }
+      await copyTextToClipboard(text);
       if (messageTarget === 'insulin') insulinPlanDiagnosticsMessage = successMessage;
       else settingsDiagnosticsMessage = successMessage;
     } catch (error) {
@@ -9234,6 +9379,20 @@
       'Diagnostics could not be copied on this device.',
       'insulin',
     );
+  }
+
+  async function copyEpisodeJson(button) {
+    const status = button?.parentElement?.querySelector('[data-episode-copy-status]');
+    const conflict = syncRepository?.getConflicts?.()
+      .find((item) => item.recordId === button?.dataset.id);
+    try {
+      if (!conflict) throw new Error('Conflict no longer available.');
+      await copyTextToClipboard(buildLowGlucoseEpisodeCopyText(conflict));
+      if (status) status.textContent = 'Episode JSON copied.';
+    } catch (error) {
+      if (status) status.textContent = 'Episode JSON could not be copied on this device.';
+    }
+    // No re-render: feedback lands in place, scroll and selection stay put.
   }
 
   async function copySettingsSectionInfo(section) {
@@ -9438,8 +9597,13 @@
     const friendlySyncStatus = getFriendlySyncStatus(syncStatus);
     const syncIsRunning = manualSyncState.state === 'syncing' || syncStatus.state === 'syncing';
     const syncButtonLabel = syncIsRunning ? 'Syncing...' : 'Sync Now';
+    const overallStatusText = formatSyncStatusText(syncStatus);
     const rows = [
-      ['Overall status', formatSyncStatusText(syncStatus)],
+      ['Overall status',
+        overallStatusText === 'Conflict needs review'
+          ? renderConflictReviewLink(overallStatusText)
+          : overallStatusText,
+        overallStatusText === 'Conflict needs review'],
       ['Pending total', String(syncStatus.pendingCount || 0)],
       ['Records pending', String(syncStatus.recordPendingCount || 0)],
       ['Settings pending', String(syncStatus.sharedSettingsPendingCount || 0)],
@@ -9458,7 +9622,7 @@
         <div class="lee_lee_diabetes_settings_accordion_body">
         ${renderSettingsDiagnosticAction('syncStatus')}
         <p class="lee_lee_diabetes_save_status lee_lee_diabetes_save_status--${escapeHtml(friendlySyncStatus.state)}" aria-live="polite">
-          ${escapeHtml(friendlySyncStatus.message)}
+          ${friendlySyncStatus.state === 'conflict' ? renderConflictReviewLink(friendlySyncStatus.message) : escapeHtml(friendlySyncStatus.message)}
         </p>
         ${renderStatusGrid(rows)}
         <label class="lee_lee_diabetes_field">
@@ -9467,7 +9631,7 @@
             ${renderDeviceIdentityOptions(syncStatus.deviceIdentity)}
           </select>
         </label>
-        ${manualSyncState.message ? `<p class="lee_lee_diabetes_save_status lee_lee_diabetes_save_status--${escapeHtml(manualSyncState.state)}" aria-live="polite">${escapeHtml(manualSyncState.message)}</p>` : ''}
+        ${manualSyncState.message ? `<p class="lee_lee_diabetes_save_status lee_lee_diabetes_save_status--${escapeHtml(manualSyncState.state)}" aria-live="polite">${manualSyncState.state === 'conflict' ? renderConflictReviewLink(manualSyncState.message.replace(/\.$/, '')) : escapeHtml(manualSyncState.message)}</p>` : ''}
         <div class="lee_lee_diabetes_backup_actions">
           <button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--ghost" data-action="save-device-identity" hidden>Save Device</button>
           <button type="button" class="lee_lee_diabetes_button lee_lee_diabetes_button--primary lee_lee_diabetes_sync_button ${syncIsRunning ? 'is-syncing' : ''}" data-action="sync-now" ${syncIsRunning ? 'disabled aria-busy="true"' : ''}>
@@ -11793,6 +11957,9 @@
       if (action === 'sync-now') {
         runManualSyncNow();
       }
+      if (action === 'copy-episode-json') {
+        copyEpisodeJson(target);
+      }
       if (action === 'copy-insulin-plan-diagnostics') {
         copyInsulinPlanDiagnostics();
       }
@@ -11859,7 +12026,9 @@
         }
       }
       if (action === 'review-conflicts') {
+        saveSettingsUiState();
         renderConflicts();
+        window.scrollTo?.(0, 0);
       }
       if (action === 'select-all-conflicts') {
         conflictSelection = new Set(syncRepository?.getConflicts?.().map((conflict) => conflict.recordId) || []);
@@ -12397,6 +12566,11 @@
     getFriendlySyncStatus,
     getTopSyncStatusForSurface,
     summarizeSyncResult,
+    formatLowGlucoseEpisodeSummary,
+    lowGlucoseEpisodesDiffer,
+    buildLowGlucoseEpisodeCopyText,
+    getConflictRows,
+    renderConflictCard,
     getMigrationSessionSummary,
     reportRegistry: REPORT_REGISTRY.map(({ id, title, description, printLayout }) => ({ id, title, description, printLayout })),
   };

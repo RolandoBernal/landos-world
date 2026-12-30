@@ -684,6 +684,28 @@
 
 .lee_lee_diabetes_conflict_grid dd span {
   color: var(--lee-lee-text);
+  white-space: pre-line;
+}
+
+.lee_lee_diabetes_conflict_copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+
+.lee_lee_diabetes_conflict_copy [data-episode-copy-status] {
+  color: var(--lee-lee-green);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+/* --lee-lee-green is only 3.98:1 on the light panel-strong these sit on;
+   the deep accent clears 4.5:1 there and on white. */
+:root[data-theme="light"] .lee_lee_diabetes_conflict_copy [data-episode-copy-status],
+:root[data-theme="light"] .lee_lee_diabetes_conflict_review_link {
+  color: var(--lee-lee-accent-deep);
 }
 
 .lee_lee_diabetes_record_actions {
@@ -1180,6 +1202,30 @@
   font-weight: 600;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* "Conflict needs review" as a tappable link straight to the conflicts. */
+.lee_lee_diabetes_conflict_review_link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 44px;
+  padding: 0.55rem 0.15rem;
+  border: 0;
+  background: transparent;
+  color: var(--lee-lee-green);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.lee_lee_diabetes_conflict_review_link:focus-visible {
+  outline: 2px solid var(--lee-lee-green);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .lee_lee_diabetes_dose_card {
