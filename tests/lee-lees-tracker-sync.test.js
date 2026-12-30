@@ -959,6 +959,18 @@ test('same-record stale update creates a conflict instead of overwriting', async
   context.navigator.onLine = true;
   await repository.processQueue();
   assert.equal(repository.getConflicts().length, 1);
+  const conflictDiagnostics = repository.getSyncDiagnostics().conflicts;
+  assert.equal(conflictDiagnostics.length, 1);
+  assert.equal(conflictDiagnostics[0].entityType, 'record');
+  assert.equal(conflictDiagnostics[0].recordId, 'record-1');
+  assert.equal(conflictDiagnostics[0].recordType, 'Breakfast');
+  assert.equal(conflictDiagnostics[0].recordTimestamp, '2026-08-01T12:42:00.000Z');
+  assert.equal(typeof conflictDiagnostics[0].createdAt, 'string');
+  assert.equal(conflictDiagnostics[0].createdAt.length > 0, true);
+  assert.equal('bloodSugar' in conflictDiagnostics[0], false);
+  assert.equal('notes' in conflictDiagnostics[0], false);
+  assert.equal('localRecord' in conflictDiagnostics[0], false);
+  assert.equal('sharedRecord' in conflictDiagnostics[0], false);
   assert.equal(supabase.client.rows[0].blood_sugar, 205);
   assert.equal(supabase.client.rpcCalls[0].name, 'update_lee_lee_record_with_version');
   assert.equal(supabase.client.rpcCalls[0].args.p_expected_version, 1);

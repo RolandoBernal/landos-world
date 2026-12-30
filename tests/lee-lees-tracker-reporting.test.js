@@ -2340,6 +2340,19 @@ test('insulin-plan verification stays not verified without a fresh complete comp
   assert.equal(verification.evaluateInsulinPlanVerification({ ...base, authoritative: null }).status, 'NOT_VERIFIED');
   assert.equal(verification.evaluateInsulinPlanVerification({ ...base, sharedSettingsStatus: { pendingCount: 1, conflictCount: 0 } }).status, 'NOT_VERIFIED');
   assert.equal(verification.evaluateInsulinPlanVerification({ ...base, sharedSettingsStatus: { pendingCount: 0, conflictCount: 1 } }).status, 'NOT_VERIFIED');
+  // A local record conflict alone (total conflictCount 1, no shared-settings
+  // conflict) must not block verification of a matching plan.
+  assert.equal(verification.evaluateInsulinPlanVerification({
+    ...base,
+    syncState: { ...base.syncState, conflictCount: 1 },
+    sharedSettingsStatus: { pendingCount: 0, conflictCount: 0 },
+  }).status, 'VERIFIED');
+  // The scoped shared-settings count nested on syncState still gates.
+  assert.equal(verification.evaluateInsulinPlanVerification({
+    ...base,
+    syncState: { ...base.syncState, conflictCount: 1, sharedSettingsStatus: { conflictCount: 1 } },
+    sharedSettingsStatus: { pendingCount: 0, conflictCount: 0 },
+  }).status, 'NOT_VERIFIED');
   assert.equal(verification.evaluateInsulinPlanVerification({ ...base, sharedSettingsStatus: { pendingCount: 0, conflictCount: 0, lastFetchError: 'JWT issued at future' } }).status, 'NOT_VERIFIED');
   assert.equal(verification.evaluateInsulinPlanVerification({ ...base, syncState: { ...base.syncState, lastErrorCategory: 'authentication' } }).status, 'VERIFIED');
   assert.equal(verification.evaluateInsulinPlanVerification({ ...base, authoritative: { settings: { version: 26, insulinPlan: { ...plan, temporaryEatingAdjustment: undefined } }, sourcePlan: { ...plan, temporaryEatingAdjustment: undefined } } }).status, 'NOT_VERIFIED');
@@ -2874,6 +2887,9 @@ test('settings diagnostics exporter is structured, bounded, sanitized, and read-
   assert.equal(diagnostics.sections.localBackup.fullPayloadIncluded, false);
   assert.equal(diagnostics.sections.recentlyDeleted.fullRecordsIncluded, false);
   assert.equal(diagnostics.sections.insulinPlanVerification.mismatchedPaths !== undefined, true);
+  assert.deepEqual(Array.from(diagnostics.sections.syncStatus.conflictDetails), []);
+  assert.deepEqual(Array.from(diagnostics.sections.syncDiagnostics.conflictDetails), []);
+  assert.deepEqual(Array.from(diagnostics.sections.insulinPlanVerification.conflictDetails), []);
   assert.equal(diagnostics.sections.insulinDoseGuidance.persistedActivePlan !== undefined, true);
   assert.equal(diagnostics.sections.patientAndClinicInfo.patientName, undefined);
   const text = JSON.stringify(diagnostics).toLowerCase();

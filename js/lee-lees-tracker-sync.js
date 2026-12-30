@@ -1529,6 +1529,8 @@
           id: conflict.id,
           recordId: conflict.recordId,
           entityType: conflict.entityType || 'record',
+          recordType: conflict.localRecord?.type || conflict.sharedRecord?.type || '',
+          recordTimestamp: conflict.localRecord?.recordTimestamp || conflict.sharedRecord?.recordTimestamp || '',
           operationType: conflict.operation?.type || '',
           createdAt: conflict.createdAt || '',
           localVersion: Number(conflict.localRecord?.version || 1),
