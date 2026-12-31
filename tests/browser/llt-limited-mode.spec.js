@@ -40,7 +40,11 @@ async function prepare(page, { storedSession = true, identity = true, mode = 'ex
           createdAt: now, updatedAt: now, version: 1,
         }],
         settings: { patientName: 'CANARY-SETTINGS-NAME' },
-        insulinPlans: [{ id: 'canary-plan', name: 'CANARY-PLAN-NAME', createdAt: now, updatedAt: now }],
+        insulinPlans: [{
+          id: 'canary-plan', name: 'CANARY-PLAN-NAME', insulinCarbRatioGrams: 987.65,
+          doseRoundingMode: 'up', doseIncrementUnits: 5, minimumAllowableDoseUnits: 9,
+          createdAt: now, updatedAt: now,
+        }],
         foodLibrary: [{
           id: 'food-oats', name: 'Synthetic Oats', carbs: 27, servingLabel: '1 cup',
           favorite: true, createdAt: now, updatedAt: now, version: 1,
@@ -64,6 +68,12 @@ async function prepare(page, { storedSession = true, identity = true, mode = 'ex
     const expiredSession = () => ({ user: { id: 'synthetic-user' }, expires_at: Math.floor(Date.now() / 1000) - 60 });
     window.__mockExpire = () => { window.__mockMode = 'expired'; listener?.('TOKEN_REFRESHED', expiredSession()); };
     window.__mockRestore = () => { window.__mockMode = 'usable'; listener?.('TOKEN_REFRESHED', usableSession()); };
+    window.__mockDeny = () => {
+      window.__mockMode = 'none';
+      localStorage.removeItem(storedSessionKey);
+      localStorage.setItem('mock-mode-override', 'none');
+      listener?.('SIGNED_OUT', null);
+    };
     window.supabase = {
       createClient() {
         return {
@@ -134,6 +144,29 @@ async function openLimited(page, options) {
   await page.goto(`${baseURL}/#/lee-lees-tracker`);
   await expect.poll(() => state(page)).toBe('offline-calculator');
   await expect(root(page).locator('[data-limited-mode]')).toBeVisible();
+}
+
+const ratioInput = (page) => root(page).locator('[data-limited-manual-ratio]');
+const ratioResult = (page) => root(page).locator('[data-limited-manual-ratio-result]');
+
+async function addManualAmount(page, carbs) {
+  await root(page).getByRole('button', { name: '+ Add Manual Amount' }).click();
+  await root(page).locator('[name="carbItemCarbs"]').fill(String(carbs));
+  await root(page).getByRole('button', { name: 'Add Item', exact: true }).click();
+}
+
+async function forgeRatioInput(page, value) {
+  await page.evaluate((ratio) => {
+    const form = document.querySelector('[data-lee-lee-editor]');
+    const input = document.createElement('input');
+    input.name = 'limitedManualRatioGrams';
+    input.dataset.limitedManualRatio = '';
+    input.value = ratio;
+    form.appendChild(input);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.remove();
+  }, value);
 }
 
 test('limited landing: banner, three-item nav, calculator works, canaries and protected actions stay locked', async ({ page }) => {
@@ -345,4 +378,215 @@ test('queue write failure: retry reuses the saved food ID, no duplicate, origina
   expect(matches[0].id).toBe(retainedId);
   expect(afterRetry.queue.filter((operation) => operation.recordId === retainedId)).toHaveLength(1);
   await page.evaluate(() => window.__restoreSetItem());
+});
+
+test('manual ratio: carb coverage only, validation, and same-episode preservation', async ({ page }) => {
+  await openLimited(page);
+  await expect(ratioInput(page)).toBeVisible();
+  await expect(ratioInput(page)).toHaveValue('');
+  await expect(root(page).locator('[data-limited-manual-ratio-block]')).toContainText('Insulin-to-carb ratio (optional)');
+  await expect(root(page).locator('[data-limited-manual-ratio-block]')).toContainText('1 unit per');
+  await expect(root(page).locator('[data-limited-manual-ratio-block]')).toContainText('Entered only for this Limited Mode session. It is not read from or saved to the insulin plan.');
+  await expect(ratioResult(page)).toContainText('Add foods and enter a ratio to calculate carb coverage.');
+  const landingHtml = await root(page).innerHTML();
+  for (const canary of ['CANARY-RECORD-NOTE', 'CANARY-SETTINGS-NAME', 'CANARY-PLAN-NAME', '987.65']) {
+    expect(landingHtml).not.toContain(canary);
+  }
+  expect(await page.evaluate(() => window.__mockDataCalls)).toEqual([]);
+
+  await root(page).locator('[name="carbFoodSearch"]').fill('Synthetic Oats');
+  await root(page).locator('[data-action="add-food-to-carb-calculator"]').first().click();
+  await addManualAmount(page, 13);
+  await expect(root(page).locator('[data-carb-calculator-total]')).toContainText('40');
+  await expect(ratioInput(page)).toHaveValue('');
+  await expect(ratioResult(page)).toContainText('Enter a ratio to calculate carb coverage.');
+  await expect(ratioResult(page)).not.toContainText('units');
+
+  const documentBeforeRatio = await page.evaluate((key) => localStorage.getItem(key), TRACKER_KEY);
+  await ratioInput(page).fill('10');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 40 g ÷ 10 = 4 units');
+  await expect(ratioResult(page)).toContainText('Carb coverage only. Correction insulin and other plan adjustments are not included. Sign in for the full suggested dose.');
+  expect(await page.evaluate((key) => localStorage.getItem(key), TRACKER_KEY)).toBe(documentBeforeRatio);
+  expect(await page.evaluate(() => window.__mockDataCalls)).toEqual([]);
+
+  // Typing updates only the result: focus, caret, and calculator scroll stay put.
+  await ratioInput(page).fill('');
+  await ratioInput(page).scrollIntoViewIfNeeded();
+  await ratioInput(page).focus();
+  const scrollBeforeTyping = await page.evaluate(() => document.querySelector('[data-carb-calculator-body]')?.scrollTop || 0);
+  await page.keyboard.type('12.5');
+  await expect(ratioInput(page)).toBeFocused();
+  await expect(ratioInput(page)).toHaveValue('12.5');
+  expect(await ratioInput(page).evaluate((input) => input.selectionStart)).toBe(4);
+  expect(await page.evaluate(() => document.querySelector('[data-carb-calculator-body]')?.scrollTop || 0)).toBe(scrollBeforeTyping);
+  await expect(ratioResult(page)).toContainText('Carb coverage: 40 g ÷ 12.5 = 3.2 units');
+
+  await page.keyboard.press('Enter');
+  await expect.poll(() => state(page)).toBe('offline-calculator');
+  await expect(root(page).locator('[data-carb-calculator-row]')).toHaveCount(2);
+  await expect(ratioInput(page)).toHaveValue('12.5');
+  await expect(ratioResult(page)).toContainText('3.2 units');
+
+  // Quantity taps update coverage in place.
+  await root(page).getByRole('button', { name: 'Increase quantity for Synthetic Oats' }).click();
+  await expect(root(page).locator('[data-carb-calculator-total]')).toContainText('67');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 67 g ÷ 12.5 = 5.36 units');
+  await root(page).getByRole('button', { name: 'Decrease quantity for Synthetic Oats' }).click();
+  await expect(ratioResult(page)).toContainText('Carb coverage: 40 g ÷ 12.5 = 3.2 units');
+
+  // Item-editor return preserves the ratio; editing the item recalculates.
+  await root(page).getByRole('button', { name: 'Edit Manual Amount' }).click();
+  await expect(ratioInput(page)).toHaveCount(0);
+  await root(page).locator('[name="carbItemCarbs"]').fill('20');
+  await root(page).getByRole('button', { name: 'Save Item', exact: true }).click();
+  await expect(ratioInput(page)).toHaveValue('12.5');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 47 g ÷ 12.5 = 3.76 units');
+
+  await root(page).getByRole('button', { name: 'Remove Manual Amount' }).click();
+  await expect(ratioResult(page)).toContainText('Carb coverage: 27 g ÷ 12.5 = 2.16 units');
+
+  await root(page).locator('[name="carbFoodSearch"]').fill('Synthetic Meal');
+  await root(page).locator('[data-action="add-saved-meal-to-carb-calculator"]').first().click();
+  await expect(root(page).locator('[data-carb-calculator-total]')).toContainText('57');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 57 g ÷ 12.5 = 4.56 units');
+
+  for (const invalid of ['0', '-5', 'abc']) {
+    await ratioInput(page).fill(invalid);
+    await expect(ratioInput(page)).toHaveAttribute('aria-invalid', 'true');
+    await expect(ratioResult(page)).toContainText('Ratio must be greater than zero.');
+    await expect(ratioResult(page)).not.toContainText('Carb coverage:');
+  }
+  await ratioInput(page).fill('');
+  await expect(ratioInput(page)).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(ratioResult(page)).toContainText('Enter a ratio to calculate carb coverage.');
+
+  await ratioInput(page).fill('57');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 57 g ÷ 57 = 1 unit');
+  await ratioInput(page).fill('15');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 57 g ÷ 15 = 3.8 units');
+
+  // Foods and the Limited sign-in detour keep the same episode's ratio.
+  await nav(page).getByRole('button', { name: 'Foods', exact: true }).click();
+  await expect(ratioInput(page)).toHaveCount(0);
+  await nav(page).getByRole('button', { name: 'Carb Calc', exact: true }).click();
+  await expect(ratioInput(page)).toHaveValue('15');
+  await expect(ratioResult(page)).toContainText('3.8 units');
+
+  await nav(page).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(ratioInput(page)).toHaveCount(0);
+  await root(page).getByRole('button', { name: 'Back to Carb Calculator', exact: true }).click();
+  await expect(ratioInput(page)).toHaveValue('15');
+
+  await nav(page).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await root(page).locator('[name="email"]').fill('synthetic@example.test');
+  await root(page).locator('[name="password"]').fill('wrong');
+  await root(page).getByRole('button', { name: 'Sign In', exact: true }).click();
+  await root(page).getByRole('button', { name: 'Back to Carb Calculator', exact: true }).click();
+  await expect(ratioInput(page)).toHaveValue('15');
+  await expect(ratioResult(page)).toContainText('3.8 units');
+
+  // Clear keeps the ratio for this episode but shows no dose for zero carbs.
+  await root(page).getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(root(page).locator('[data-carb-calculator-row]')).toHaveCount(0);
+  await expect(ratioInput(page)).toHaveValue('15');
+  await expect(ratioResult(page)).toContainText('Add foods and enter a ratio to calculate carb coverage.');
+  await expect(ratioResult(page)).not.toContainText('0 units');
+
+  await addManualAmount(page, 60);
+  await ratioInput(page).fill('13.7');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 60 g ÷ 13.7 = 4.38 units');
+  const storageValues = await page.evaluate(() => [
+    ...Object.entries(localStorage).flat(),
+    ...Object.entries(sessionStorage).flat(),
+  ].join('\n'));
+  expect(storageValues).not.toContain('limitedManualRatio');
+  expect(storageValues).not.toContain('13.7');
+  const documentAfterRatio = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), TRACKER_KEY);
+  expect(documentAfterRatio.records[0].notes).toBe('CANARY-RECORD-NOTE');
+  expect(documentAfterRatio.settings.patientName).toBe('CANARY-SETTINGS-NAME');
+  expect(documentAfterRatio.insulinPlans[0].insulinCarbRatioGrams).toBe(987.65);
+  expect(await page.evaluate(() => window.__mockDataCalls)).toEqual([]);
+
+  await page.reload();
+  await expect.poll(() => state(page)).toBe('offline-calculator');
+  await expect(ratioInput(page)).toHaveValue('');
+  await expect(ratioResult(page)).toContainText('Add foods and enter a ratio to calculate carb coverage.');
+});
+
+test('manual ratio: auth transitions discard it and forged inputs outside Limited Mode do nothing', async ({ page }) => {
+  await prepare(page, { mode: 'usable' });
+  await page.goto(`${baseURL}/#/lee-lees-tracker`);
+  await expect.poll(() => state(page)).toBe('production-authorized');
+  await dismissMigrationPrompt(page);
+  await nav(page).getByRole('button', { name: 'Carb Calc', exact: true }).click();
+  await expect(ratioInput(page)).toHaveCount(0);
+  await addManualAmount(page, 17);
+  await forgeRatioInput(page, '13.7');
+  await expect(ratioInput(page)).toHaveCount(0);
+
+  await page.evaluate(() => window.__mockExpire());
+  await expect.poll(() => state(page)).toBe('offline-calculator');
+  await expect(root(page).locator('[data-carb-calculator-row]')).toHaveCount(1);
+  await expect(ratioInput(page)).toHaveValue('');
+  await expect(ratioResult(page)).toContainText('Enter a ratio to calculate carb coverage.');
+
+  await ratioInput(page).fill('8.5');
+  await expect(ratioResult(page)).toContainText('Carb coverage: 17 g ÷ 8.5 = 2 units');
+  await page.evaluate(() => window.__mockRestore());
+  await expect.poll(() => state(page)).toBe('production-authorized');
+  await expect(root(page).locator('[data-carb-calculator-row]')).toHaveCount(1);
+  await expect(ratioInput(page)).toHaveCount(0);
+  await forgeRatioInput(page, '13.7');
+
+  await page.evaluate(() => window.__mockExpire());
+  await expect.poll(() => state(page)).toBe('offline-calculator');
+  await expect(ratioInput(page)).toHaveValue('');
+
+  await ratioInput(page).fill('8.5');
+  await nav(page).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await root(page).locator('[name="email"]').fill('synthetic@example.test');
+  await root(page).locator('[name="password"]').fill('synthetic-password');
+  await root(page).getByRole('button', { name: 'Sign In', exact: true }).click();
+  await expect.poll(() => state(page)).toBe('production-authorized');
+  await dismissMigrationPrompt(page);
+  await expect(ratioInput(page)).toHaveCount(0);
+  await nav(page).getByRole('button', { name: 'Carb Calc', exact: true }).click();
+  await expect(root(page).locator('[data-carb-calculator-row]')).toHaveCount(1);
+  await expect(ratioInput(page)).toHaveCount(0);
+
+  await page.evaluate(() => window.__mockExpire());
+  await expect.poll(() => state(page)).toBe('offline-calculator');
+  await expect(ratioInput(page)).toHaveValue('');
+
+  // Entry-editor calculator never shows the field, and a forged ratio there
+  // cannot seed the next Limited Mode episode.
+  await page.evaluate(() => window.__mockRestore());
+  await expect.poll(() => state(page)).toBe('production-authorized');
+  await nav(page).getByRole('button', { name: 'Today', exact: true }).click();
+  await root(page).getByRole('button', { name: 'Log Entry', exact: true }).click();
+  if (await root(page).locator('[data-action="toggle-context-panel"][aria-expanded="false"]').count()) {
+    await root(page).locator('[data-action="toggle-context-panel"]').click();
+  }
+  await root(page).getByRole('button', { name: 'Snacks', exact: true }).click();
+  await root(page).locator('[data-action="open-carb-calculator"]').click();
+  await expect(root(page).locator('[data-carb-calculator]')).toBeVisible();
+  await expect(ratioInput(page)).toHaveCount(0);
+  await forgeRatioInput(page, '13.7');
+  await page.evaluate(() => window.__mockExpire());
+  await expect.poll(() => state(page)).toBe('offline-calculator');
+  await expect(ratioInput(page)).toHaveValue('');
+
+  await ratioInput(page).fill('13.7');
+  await addManualAmount(page, 27.4);
+  await expect(ratioResult(page)).toContainText('Carb coverage: 27.4 g ÷ 13.7 = 2 units');
+  await page.evaluate(() => window.__mockDeny());
+  await expect.poll(() => state(page)).toBe('denied');
+  await expect(root(page).getByRole('heading', { name: 'Sign In', exact: true })).toBeVisible();
+  await expect(ratioInput(page)).toHaveCount(0);
+  const storageValues = await page.evaluate(() => [
+    ...Object.entries(localStorage).flat(),
+    ...Object.entries(sessionStorage).flat(),
+  ].join('\n'));
+  expect(storageValues).not.toContain('limitedManualRatio');
+  expect(storageValues).not.toContain('13.7');
 });

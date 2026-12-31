@@ -2613,6 +2613,67 @@
   color: var(--lee-lee-green);
 }
 
+.lee_lee_diabetes_limited_ratio {
+  display: grid;
+  gap: 0.55rem;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0.85rem 0.35rem 0;
+  padding: 1rem;
+  border: 1px solid var(--lee-lee-border);
+  border-radius: 20px;
+  background: var(--lee-lee-panel);
+  color: var(--lee-lee-text);
+}
+
+.lee_lee_diabetes_limited_ratio_label {
+  color: var(--lee-lee-text);
+  font-size: var(--llt-field-label-size);
+  font-weight: var(--llt-field-label-weight);
+}
+
+.lee_lee_diabetes_limited_ratio_label span {
+  color: var(--lee-lee-muted);
+  font-weight: 600;
+}
+
+.lee_lee_diabetes_limited_ratio_control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.lee_lee_diabetes_limited_ratio_input.lee_lee_diabetes_input {
+  width: 6.5rem;
+  max-width: 42vw;
+  min-height: 50px;
+  padding-inline: 0.65rem;
+  text-align: center;
+}
+
+.lee_lee_diabetes_limited_ratio_message {
+  padding-top: 0;
+}
+
+.lee_lee_diabetes_limited_ratio_message.lee_lee_diabetes_error {
+  color: var(--lee-lee-danger-text);
+  font-weight: 600;
+}
+
+.lee_lee_diabetes_limited_ratio_result {
+  margin: 0;
+  color: var(--lee-lee-text);
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+
+.lee_lee_diabetes_limited_ratio_result strong:last-child {
+  color: var(--lee-lee-green);
+}
+
 .lee_lee_diabetes_status_grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
