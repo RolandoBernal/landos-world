@@ -81,7 +81,9 @@
   ]);
   // The complete set of click actions reachable without a usable session.
   // Everything else — records, history, reports, settings, plans, sensor,
-  // entry editor, dose math, Log Entry, Use-total — stays locked.
+  // entry editor, plan-based dose math, Log Entry, Use-total — stays locked.
+  // The only Limited Mode calculation is manual carb-coverage division from
+  // a ratio typed during that episode; it needs no click action.
   const LIMITED_ACTIONS = new Set([
     'toggle-add-menu',
     'open-standalone-carb-calculator', 'clear-standalone-carb-calculator', 'close-carb-calculator',
@@ -382,6 +384,10 @@
   });
   let currentEditor = null;
   let standaloneCarbCalculatorSession = null;
+  // Page-memory only for one Limited Mode episode. Deliberately separate
+  // from standaloneCarbCalculatorSession so sign-in cannot carry it into
+  // the full app, an entry, Settings, or the insulin plan.
+  let limitedManualRatioDraft = '';
   let carbDiscoveryPointer = null;
   let pendingCarbCalculatorFocusRowId = '';
   let pendingCarbCalculatorFocusFieldName = '';
@@ -573,6 +579,76 @@
     return getRoot() || (isLimitedMode() ? getGateRoot() : null);
   }
 
+  function clearLimitedManualRatio() {
+    limitedManualRatioDraft = '';
+  }
+
+  function captureLimitedManualRatio(form) {
+    if (!isLimitedMode() || currentEditor?.calculatorSession?.context !== 'standalone') return;
+    const input = form?.querySelector?.('[data-limited-manual-ratio]');
+    if (input) limitedManualRatioDraft = input.value;
+  }
+
+  function getLimitedManualRatioState(totalCarbs) {
+    const draft = String(limitedManualRatioDraft || '').trim();
+    const total = normalizeNumber(totalCarbs);
+    if (!draft) return { status: 'blank', totalCarbs: total, ratioGrams: null, units: null };
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(draft)) {
+      return { status: 'invalid', totalCarbs: total, ratioGrams: null, units: null };
+    }
+    const ratioGrams = Number(draft);
+    if (!Number.isFinite(ratioGrams) || ratioGrams <= 0) {
+      return { status: 'invalid', totalCarbs: total, ratioGrams: null, units: null };
+    }
+    if (total == null || total <= 0) {
+      return { status: 'empty-total', totalCarbs: total, ratioGrams, units: null };
+    }
+    return { status: 'calculated', totalCarbs: total, ratioGrams, units: total / ratioGrams };
+  }
+
+  function renderLimitedManualRatioResult(totalCarbs) {
+    const state = getLimitedManualRatioState(totalCarbs);
+    if (state.status === 'invalid') {
+      return '<p class="lee_lee_diabetes_error lee_lee_diabetes_limited_ratio_message">Ratio must be greater than zero.</p>';
+    }
+    if (state.status === 'blank') {
+      return state.totalCarbs > 0
+        ? '<p class="lee_lee_diabetes_help lee_lee_diabetes_limited_ratio_message">Enter a ratio to calculate carb coverage.</p>'
+        : '<p class="lee_lee_diabetes_help lee_lee_diabetes_limited_ratio_message">Add foods and enter a ratio to calculate carb coverage.</p>';
+    }
+    if (state.status === 'empty-total') {
+      return '<p class="lee_lee_diabetes_help lee_lee_diabetes_limited_ratio_message">Add foods and enter a ratio to calculate carb coverage.</p>';
+    }
+    const formattedUnits = formatDoseNumber(state.units);
+    return `<p class="lee_lee_diabetes_limited_ratio_result"><strong>Carb coverage:</strong> ${renderNumeric(formatCarbAmount(state.totalCarbs))} g ÷ ${renderNumeric(String(state.ratioGrams))} = <strong>${renderNumeric(formattedUnits)} ${formattedUnits === '1' ? 'unit' : 'units'}</strong></p>
+      <p class="lee_lee_diabetes_help lee_lee_diabetes_limited_ratio_message">Carb coverage only. Correction insulin and other plan adjustments are not included. Sign in for the full suggested dose.</p>`;
+  }
+
+  function renderLimitedManualRatio(totalCarbs) {
+    const state = getLimitedManualRatioState(totalCarbs);
+    return `<section class="lee_lee_diabetes_limited_ratio" data-limited-manual-ratio-block aria-labelledby="lee-lee-limited-ratio-label">
+                  <label class="lee_lee_diabetes_limited_ratio_label" id="lee-lee-limited-ratio-label" for="lee-lee-limited-manual-ratio">Insulin-to-carb ratio <span>(optional)</span></label>
+                  <div class="lee_lee_diabetes_limited_ratio_control">
+                    <span>1 unit per</span>
+                    <input class="lee_lee_diabetes_input lee_lee_diabetes_limited_ratio_input" id="lee-lee-limited-manual-ratio" name="limitedManualRatioGrams" data-limited-manual-ratio type="text" inputmode="decimal" autocomplete="off" aria-describedby="lee-lee-limited-ratio-help lee-lee-limited-ratio-result" ${state.status === 'invalid' ? 'aria-invalid="true"' : ''} value="${escapeHtml(limitedManualRatioDraft)}">
+                    <span>g carbs</span>
+                  </div>
+                  <p class="lee_lee_diabetes_help lee_lee_diabetes_limited_ratio_message" id="lee-lee-limited-ratio-help">Entered only for this Limited Mode session. It is not read from or saved to the insulin plan.</p>
+                  <div id="lee-lee-limited-ratio-result" data-limited-manual-ratio-result aria-live="polite">${renderLimitedManualRatioResult(totalCarbs)}</div>
+                </section>`;
+  }
+
+  function refreshLimitedManualRatioResult(form, totalCarbs = calculateCarbCalculatorMealTotal(getCarbCalculatorRowsFromState())) {
+    const result = form?.querySelector?.('[data-limited-manual-ratio-result]');
+    if (!result) return;
+    result.innerHTML = renderLimitedManualRatioResult(totalCarbs);
+    const input = form.querySelector('[data-limited-manual-ratio]');
+    if (input) {
+      if (getLimitedManualRatioState(totalCarbs).status === 'invalid') input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+  }
+
   function isLimitedScreenRendered() {
     return Boolean(getGateRoot()?.querySelector('[data-limited-mode]'));
   }
@@ -625,6 +701,15 @@
     syncStatus = nextStatus;
     accessState = resolveAccess();
     const authorized = ['production-authorized', 'local-development-authorized'].includes(accessState);
+    // A typed Limited Mode ratio belongs to one offline-calculator episode
+    // only. Clear it before any authorized/denied rendering, and also when
+    // entering Limited Mode from the full app so the field starts blank.
+    if ((previousState === 'offline-calculator' && accessState !== 'offline-calculator')
+      || (wasAuthorized && accessState === 'offline-calculator')
+      || authorized
+      || accessState === 'denied') {
+      clearLimitedManualRatio();
+    }
     const headerToggle = document.getElementById('lee_lee_settings_toggle');
     if (headerToggle) headerToggle.hidden = !authorized || !shouldShowProtectedApp();
     if (wasAuthorized && !authorized) {
@@ -1413,6 +1498,7 @@
   function rememberStandaloneCarbCalculatorState() {
     if (currentEditor?.calculatorSession?.context !== 'standalone') return;
     const form = getLibraryRoot()?.querySelector('[data-standalone-calculator]');
+    captureLimitedManualRatio(form);
     currentEditor.carbCalculatorRows = collectCarbCalculatorRowsFromForm(form);
     if (currentEditor.carbCalculatorItemEditorMode && form) {
       currentEditor.carbCalculatorItemDraft = normalizeCarbCalculatorRow({
@@ -1443,6 +1529,7 @@
   function renderStandaloneCarbCalculator(options = {}) {
     const root = getLibraryRoot();
     if (!root) return;
+    if (!isLimitedMode()) clearLimitedManualRatio();
     standaloneCarbCalculatorSession ||= createCarbCalculatorSession('standalone');
     const state = standaloneCarbCalculatorSession.state;
     currentEditor = { mode: 'standalone-calculator', ...state, ...Object.fromEntries(
@@ -6506,6 +6593,7 @@
                   <span>Total Carbs</span>
                   <strong data-carb-calculator-total aria-label="Meal Total">${renderCarbGrams(formatCarbAmount(mealTotal))}</strong>
                 </div>
+                ${standalone && isLimitedMode() ? renderLimitedManualRatio(mealTotal) : ''}
                 ${hasReusableFoodSelection(normalizedRows) ? `
                   <div class="lee_lee_diabetes_carb_secondary_action">
                     <button type="button" class="lee_lee_diabetes_timeline_edit" data-action="open-carb-meal-editor">Save as My Meal</button>
@@ -6522,6 +6610,7 @@
   function refreshCarbCalculatorSelection(form) {
     const selection = form?.querySelector('[data-carb-calculator-selection]');
     if (!selection) return;
+    captureLimitedManualRatio(form);
     const name = selection.querySelector('[name="savedMealName"]');
     if (name) currentEditor.carbCalculatorMealNameDraft = name.value;
     selection.innerHTML = renderCarbCalculatorSelection(getCarbCalculatorRowsFromState(), currentEditor.calculatorSession?.context === 'standalone');
@@ -6539,8 +6628,10 @@
     row.querySelector('.lee_lee_diabetes_carb_calc_row_total').innerHTML = renderCarbGrams(formatCarbAmount(calculateCarbCalculatorRowTotal(item)));
     row.querySelector('[data-action="decrease-carb-calculator-quantity"]').disabled = Number(item.qty) <= 1;
     row.querySelector('[data-action="increase-carb-calculator-quantity"]').disabled = Number(item.qty) >= CARB_CALCULATOR_MAX_QTY;
-    const total = formatCarbAmount(calculateCarbCalculatorMealTotal(rows));
+    const mealTotal = calculateCarbCalculatorMealTotal(rows);
+    const total = formatCarbAmount(mealTotal);
     form.querySelector('[data-carb-calculator-total]').innerHTML = renderCarbGrams(total);
+    refreshLimitedManualRatioResult(form, mealTotal);
     const useButton = form.querySelector('[data-action="use-carb-calculator-total"]');
     if (useButton) {
       useButton.textContent = `Use ${total} g`;
@@ -12177,6 +12268,14 @@
     root.addEventListener('input', (event) => {
       const limited = isLimitedMode();
       if (!shouldShowProtectedApp() && !limited) return;
+      if (event.target.matches?.('[data-limited-manual-ratio]')) {
+        const form = event.target.closest('[data-standalone-calculator]');
+        if (limited && form && currentEditor?.calculatorSession?.context === 'standalone') {
+          limitedManualRatioDraft = event.target.value;
+          refreshLimitedManualRatioResult(form);
+        }
+        return;
+      }
       if (mealBuilderState && event.target.name === 'mealBuilderName') {
         mealBuilderState.name = event.target.value;
         mealBuilderState.error = '';
@@ -12271,6 +12370,14 @@
     root.addEventListener('change', (event) => {
       const limited = isLimitedMode();
       if (!shouldShowProtectedApp() && !limited) return;
+      if (event.target.matches?.('[data-limited-manual-ratio]')) {
+        const form = event.target.closest('[data-standalone-calculator]');
+        if (limited && form && currentEditor?.calculatorSession?.context === 'standalone') {
+          limitedManualRatioDraft = event.target.value;
+          refreshLimitedManualRatioResult(form);
+        }
+        return;
+      }
       const foodLibraryPanel = event.target.closest('[data-food-library-editor]');
       if (foodLibraryPanel) {
         currentEditor.foodLibraryEditorDraft = collectFoodLibraryEditorDraft(foodLibraryPanel);
