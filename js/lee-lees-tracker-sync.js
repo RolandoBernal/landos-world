@@ -1644,6 +1644,10 @@
           const { data, error } = await client.auth.getSession();
           if (error) throw error;
           if (revision === sessionRevision) acceptSession(data?.session);
+          // The session is known now. Tell subscribers before the sequential
+          // reconciles below, which can hang offline/slow: the tracker must
+          // render and wire its controls while reconciliation continues.
+          emit();
       if (isUsableSession(session) && !isAuthenticationPreview()) {
         subscribeRealtime();
         subscribeSharedSettingsRealtime();

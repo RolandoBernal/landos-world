@@ -759,6 +759,12 @@
       clearPrivatePresentation();
       limitedSignInReturn = false;
       renderSignIn();
+      return;
+    }
+    if (previousState === 'resolving' && accessState !== 'resolving') {
+      // First known session: render the authorized, Limited, or sign-in
+      // screen now, even if startup reconciliation is still running.
+      renderInitialRoute();
     }
   }
 
@@ -11353,8 +11359,19 @@
         updateAccessBoundary(nextStatus);
         refreshCurrentViewForSync();
       });
-      await syncRepository.initialize();
-      syncStatus = syncRepository.getSyncStatus();
+      // Do not await startup reconciliation before wiring the root
+      // listeners below: offline/slow reconciles can hang, and a rendered
+      // screen with dead tabs is the failure this prevents. The session
+      // emit renders the first screen; reconciliation finishes behind it.
+      const settleInitialization = () => {
+        syncStatus = syncRepository.getSyncStatus();
+        updateAccessBoundary(syncStatus);
+        // Only a still-gated screen needs the initial route. Never yank
+        // the user off Settings, an editor, or the tab they already chose
+        // while reconciliation was running.
+        if (root.querySelector('[data-access-gate]')) renderInitialRoute();
+      };
+      syncRepository.initialize().then(settleInitialization, settleInitialization);
     }
     if (!syncRepository) syncStatus.authResolved = true;
     updateAccessBoundary(syncStatus);
